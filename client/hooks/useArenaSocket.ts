@@ -15,7 +15,6 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { useRouter } from 'next/navigation';
 import { EventEmitter } from 'events';
 import { Vector3, type PositionalAudio } from 'three';
 import socket from '@/lib/socket';
@@ -103,11 +102,9 @@ export interface UseArenaSocket {
 
 const PING_CHECK_INTERVAL = 1000;
 const RESPAWN_TIMEOUT = 5000;
-const GAME_OVER_EXIT_DELAY = 5000;
 
 export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   const { onLocalDeath, playerDataRef, crosshairRef, onKillCredited } = options;
-  const router = useRouter();
 
   // Trigger refs: server events the page's scene consumes imperatively, not as
   // state. The hook writes; a component's frame loop reads. See landmine 2.
@@ -271,15 +268,14 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().addPlayers([player]);
     };
 
-    // --- gameOver: stop sounds, then disconnect and route home. The nav guards
-    // in page.tsx stand down once `gameOver` is set.
+    // --- gameOver: stop sounds and leave the room, which the server is wiping.
+    // The page shows the final scores until the player exits, and its nav guards
+    // stand down once `gameOver` is set.
     const handleGameOver = () => {
       setGameOver(true);
       stopAllSounds();
-      setTimeout(() => {
-        socket.disconnect();
-        router.push('/');
-      }, GAME_OVER_EXIT_DELAY);
+      socket.disconnect();
+      document.exitPointerLock(); // the exit button needs the mouse
     };
 
     // hit — one event, two effects: HitImpact's particle burst (via the trigger
@@ -480,7 +476,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerHealthChanged', handlePlayerHealthChanged);
       usePlayerStore.getState().setSocketId('');
     };
-  }, [router, playerDataRef, crosshairRef, addRemotePlayer, removeRemotePlayer, remoteDeathEvent, remoteShootEvent, remoteHitEvent, remoteAbilityEvent, remoteHealthEvent]);
+  }, [playerDataRef, crosshairRef, addRemotePlayer, removeRemotePlayer, remoteDeathEvent, remoteShootEvent, remoteHitEvent, remoteAbilityEvent, remoteHealthEvent]);
 
   return {
     hitTriggerRef,
@@ -516,7 +512,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerDead          | { killerSocketId, victimSocketId, killerName,   | useArenaSocket — killcam, Scoreboard
  *                     |   victimName }                                  |   tally/feed, GameInfo killer name,
  *                     |                                                 |   RemoteOpponents death anim + removal
- * gameOver            | —                                               | useArenaSocket → gameOver (+ exit)
+ * gameOver            | —                                               | useArenaSocket → gameOver (+ disconnect)
  * hit                 | { health, rayOrigin, ... }                      | useArenaSocket → gameInfoStore.health
  *                     |                                                 |   + hitTriggerRef (particles)
  * receiveMessage      | chat message                                    | useArenaSocket → gameInfoStore.chatMessages

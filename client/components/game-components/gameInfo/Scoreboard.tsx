@@ -5,6 +5,7 @@ import { Users, X, Skull } from 'lucide-react';
 import { Vector3 } from 'three';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
+import { sortByScore } from './sortByScore';
 
 interface ScoreboardProps {
   roomId: string | null;
@@ -61,12 +62,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 
   // Sort players by kills (descending), then by deaths (ascending)
   const players = useRoomStore.getState().players;
-  const sortedPlayers = [...players].sort((a, b) => {
-    if (b.kills !== a.kills) {
-      return b.kills - a.kills;
-    }
-    return a.deaths - b.deaths;
-  });
+  const sortedPlayers = sortByScore(players);
 
   // Calculate K/D ratio
   const getKDRatio = (kills: number, deaths: number): string => {

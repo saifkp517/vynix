@@ -13,6 +13,12 @@ import type { Vector3 } from 'three';
 import socket from '@/lib/socket';
 import { useRoomStore } from '@/hooks/useRoomStore';
 
+// socket.io queues emits while disconnected and replays them on the next connect,
+// which would leak this match's messages into the next one. Drop them instead.
+function send(event: string, payload: unknown) {
+  if (socket.connected) socket.emit(event, payload);
+}
+
 // The arena page publishes roomId on mount. If it's missing, the match isn't
 // really running -- drop the emit rather than send it to an empty room.
 function currentRoomId(event: string): string | null {
@@ -27,35 +33,35 @@ function currentRoomId(event: string): string | null {
 export function emitPositionAndCamera(position: Vector3, velocity: Vector3, cameraDirection: Vector3) {
   const roomId = currentRoomId('updatePositionAndCamera');
   if (!roomId) return;
-  socket.emit('updatePositionAndCamera', { position, velocity, cameraDirection, roomId });
+  send('updatePositionAndCamera', { position, velocity, cameraDirection, roomId });
 }
 
 export function emitPlayerWalking(userId: string) {
-  socket.emit('playerWalking', { userId });
+  send('playerWalking', { userId });
 }
 
 export function emitPlayerStopped(userId: string) {
-  socket.emit('playerStopped', { userId });
+  send('playerStopped', { userId });
 }
 
 export function emitShoot(userId: string, shootObject: unknown) {
   const roomId = currentRoomId('shoot');
   if (!roomId) return;
-  socket.emit('shoot', { userId, shootObject, roomId });
+  send('shoot', { userId, shootObject, roomId });
 }
 
 export function emitUseAbility() {
   const roomId = currentRoomId('useAbility');
   if (!roomId) return;
-  socket.emit('useAbility', { roomId });
+  send('useAbility', { roomId });
 }
 
 export function emitSendMessage(userId: string, message: string) {
   const roomId = currentRoomId('sendMessage');
   if (!roomId) return;
-  socket.emit('sendMessage', { roomId, userId, message });
+  send('sendMessage', { roomId, userId, message });
 }
 
 export function emitPing(startTime: number) {
-  socket.emit('ping-check', startTime);
+  send('ping-check', startTime);
 }

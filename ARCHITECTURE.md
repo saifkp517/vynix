@@ -242,7 +242,7 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 RoomsService.scheduleGameEnd's setTimeout fires (10 min after room creation)
   onExpiry callback (set up in GameGateway.handleRequestMatchmaking):
     BotsService.stopRoom, CombatService.stopRegen
-    emit 'gameOver' to room
+    emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
   RoomsService.removeRoom(roomId) — wipes ALL Redis state for this room
 ```
 
