@@ -3,16 +3,12 @@ flowchart TD
 %% ============================ CLIENT ============================
 subgraph CLIENT["🖥️ Client — Next.js + React Three Fiber"]
   direction TB
-  AUTH["Sign in\n(Supabase)"]
-  SOCK["Open socket\nwith login token"]
+  SOCK["Find Match:\nopen socket"]
   LOOP["Game loop\n(read input, render frame)"]
   SEND["Send player actions\n(move, shoot, ability,\nchat, find match)"]
   RECV["Apply server updates\n(positions, hits, room state)\nto local scene"]
-  FETCH["Fetch profile & stats\n(with login token)"]
-  AUTH --> SOCK
   LOOP --> SEND
   RECV --> LOOP
-  AUTH --> FETCH
 end
 
 CONN(["Live game connection\n(one socket, stays open)"])
@@ -26,14 +22,9 @@ subgraph GW["🖧 Server — real-time game logic"]
 
   subgraph H0["① New connection"]
     direction TB
-    T0["1. Check login token"]
-    V0["2. Verify with Supabase"]
-    P0["3. Load or create\nplayer profile"]
-    S0["4. Mark player online"]
-    T0 -->|"no token"| REJECT0["Disconnect"]
-    T0 --> V0
-    V0 -->|"invalid"| REJECT0
-    V0 -->|"valid"| P0 --> S0
+    T0["1. Set default name"]
+    S0["2. Mark player online"]
+    T0 --> S0
   end
 
   subgraph H1["② Find a match"]
@@ -75,11 +66,9 @@ subgraph GW["🖧 Server — real-time game logic"]
 
   subgraph H5["⑥ Match ends"]
     direction TB
-    READ["1. Collect final scores"]
-    STOP["2. Stop bots & regen"]
-    REC["3. Save stats\nto player profiles"]
-    WIPE["4. Clear the room"]
-    READ --> STOP --> REC --> WIPE
+    STOP["1. Stop bots & regen"]
+    WIPE["2. Clear the room"]
+    STOP --> WIPE
   end
 
   H0 ~~~ H1 ~~~ H2 ~~~ H3 ~~~ H4 ~~~ H5
@@ -88,28 +77,14 @@ end
 CONN -->|"move, shoot, chat,\nfind match ..."| GW
 GW -->|"match started, player moved,\nyou got hit, someone died ..."| CONN
 
-%% ============================ REST ============================
-subgraph REST["🌐 Server — profile & stats API"]
-  direction TB
-  RC1["How many players\nare online"]
-  RC2["Get / update\nplayer profile"]
-  RC3["Tree placement data\n(client-only, no server)"]
-end
-FETCH --> RC1
-FETCH --> RC2
-
 %% ============================ DATA STORES ============================
 subgraph STORES["🗄️ Where things are stored"]
   direction TB
   REDIS[("REDIS\nLive match state\n(cleared when match ends)")]
-  PG[("POSTGRES\nPlayer stats\n(kills, deaths, matches — permanent)")]
   MEM[("IN-MEMORY (server RAM)\nWorking memory\n(who's near whom, bot behavior)")]
-  SUPA[("SUPABASE\nLogin accounts")]
   POSJSON[("STATIC FILE (POS.json)\nTree map\n(where trees are placed)")]
 end
 
-V0 -.-> SUPA
-P0 --> PG
 CREATE --> REDIS
 BOTS --> REDIS
 START --> REDIS
@@ -121,7 +96,4 @@ REWIND --> MEM
 OCCL --> POSJSON
 DMG --> REDIS
 KILL --> REDIS
-READ --> REDIS
-REC --> PG
 WIPE -.->|"clears"| REDIS
-RC2 --> PG

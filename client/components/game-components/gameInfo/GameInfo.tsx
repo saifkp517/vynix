@@ -8,6 +8,7 @@ import { Vector3 } from 'three';
 import { emitUseAbility, emitSendMessage } from '@/lib/arenaEmit';
 import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
+import GameOverScreen from './GameOverScreen';
 import { Crosshair } from '../crosshair/CrossHair';
 
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
@@ -16,7 +17,6 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 
 interface Player {
   socketId: string;
-  userId: string;
   room: string;
   username: string;
   position: Vector3;
@@ -41,6 +41,7 @@ interface GameInfoProps {
   playerDataRef?: RefObject<{ [playerId: string]: { user: any; position: Vector3; velocity: Vector3, cameraDirection: Vector3 } }>;
   isPlayerDead?: RefObject<boolean>;
   gameOver: boolean;
+  onExit: () => void;
 }
 
 interface HitEffect {
@@ -53,7 +54,7 @@ interface HitEffect {
 const LOW_HEALTH_THRESHOLD = 80;
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
-  ({ controlsRef, crosshairRef, bulletsAvailable, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver }) => {
+  ({ controlsRef, crosshairRef, bulletsAvailable, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
     const userid = usePlayerStore((s) => s.socketId);
@@ -125,6 +126,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const abilityReady = abilityCooldownRemainingMs <= 0;
 
     useEffect(() => {
+      if (gameOver) return;
       const handleAbilityKeyDown = (event: KeyboardEvent) => {
         if (event.key.toLowerCase() === 'q' && !showChat) {
           emitUseAbility();
@@ -132,7 +134,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       };
       window.addEventListener('keydown', handleAbilityKeyDown);
       return () => window.removeEventListener('keydown', handleAbilityKeyDown);
-    }, [showChat]);
+    }, [showChat, gameOver]);
 
     const ammo = useGameInfoStore((state) => state.ammo);
     const isScoped = useGameInfoStore((state) => state.isScoped);
@@ -171,6 +173,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     };
 
     useEffect(() => {
+      if (gameOver) return; // Tab has to reach the exit button
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key.toLowerCase() === 'c' && !showChat) {
           event.preventDefault();
@@ -219,7 +222,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return () => {
         document.removeEventListener('keydown', handleKeyDown, { capture: true });
       };
-    }, [showChat, showScoreboard, chatMessage, handleSendMessage]);
+    }, [showChat, showScoreboard, chatMessage, handleSendMessage, gameOver]);
 
     const getPingColor = (ping: number) => {
       if (ping < 50) return 'text-emerald-400';
@@ -301,6 +304,8 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       0,
       Math.min(1, (LOW_HEALTH_THRESHOLD - healthInfo) / LOW_HEALTH_THRESHOLD),
     );
+
+    if (gameOver) return <GameOverScreen currentUserId={userid} onExit={onExit} />;
 
     return (
       <>
@@ -502,20 +507,10 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         )}
 
-        {/* Game Over */}
-        {gameOver && (
-          <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center z-50">
-            <div className="text-center">
-              {/* <div className="w-6 h-6 border-2 border-red-400/30 border-t-red-500 rounded-full animate-spin mx-auto mb-3" /> */}
-              <h1 className="text-white text-xl font-light">Game Over</h1>
-            </div>
-          </div>
-        )}
-
         {/* Crosshair — stays mounted (so youHit still reaches it) but visually
             hidden behind the scope overlay while scoped in */}
         {
-          !gameOver && !isPlayerDead?.current && (
+          !isPlayerDead?.current && (
             <Crosshair ref={crosshairRef} hidden={isScoped} />
           )
         }
@@ -525,7 +520,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
             the visible area only spans out to r=50 on the shorter screen
             axis — the housing has to live inside that or it renders
             off-screen (which is what a much larger radius here did before). */}
-        {isScoped && !gameOver && !isPlayerDead?.current && (
+        {isScoped && !isPlayerDead?.current && (
           <div className="fixed inset-0 z-40 pointer-events-none">
             <svg
               width="100%"

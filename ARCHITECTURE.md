@@ -14,14 +14,13 @@ map, real-time PvP with AI bots filling empty slots.
 
 Full interactive diagram (pan/zoom, full-screen): **https://claude.ai/code/artifact/ebcb7566-bab3-4b7a-acbe-94299e4a261f**
 
-It traces the same causal chain covered in §3–§9b below: auth setup on the client, the socket.io
-connection, every `GameGateway` handler's internal call chain, the REST side, and the data stores
+It predates the removal of login and Postgres, so ignore its auth, profile and REST branches. The rest
+traces the causal chain covered in §3–§9b below: the socket.io connection, every `GameGateway` handler's internal call chain, and the data stores
 each path writes to.
 
-**Everything real-time** (position, shooting, health, chat, room state) goes over one
-`socket.io` connection. **Everything durable-identity** (who are you, your lifetime K/D) goes over
-REST, guarded by the same Supabase token. Redis is scratch space for *the current match only* and
-is wiped when a room ends; Postgres is the only thing that outlives a match.
+**Everything** between client and server (position, shooting, health, chat, room state) goes over one
+`socket.io` connection. There are no accounts and no database: Redis is scratch space for *the current
+match only* and is wiped when a room ends, so nothing outlives a match.
 
 ---
 
@@ -43,52 +42,21 @@ vynix/
 
 ---
 
-## 3. Identity & auth, end to end
+## 3. Identity
 
-There is **no guest mode anymore**. Every player is a Supabase Auth user — including "anonymous"
-players, who are real Supabase anonymous-auth sessions (`supabase.auth.signInAnonymously()` in
-`client/hooks/useAuth.ts`), not a fabricated `guest-{id}` string like older builds used.
+There is **no login**. Anyone can open a socket, and a player's only identity is their socket id plus
+a callsign.
 
-**Client side:**
+1. `client/app/page.tsx` fills the callsign with a random `Guest_xxxxxx` on load; the player can
+   type over it. It lives in `usePlayerStore` (in memory only), so a page reload picks a new one.
+2. "Find Match" calls `findMatch` in `client/hooks/useMatchmaking.ts`, which opens the socket
+   (`client/lib/socket.ts`, `autoConnect: false`) and emits `requestMatchmaking` with the callsign.
+3. `GameGateway.handleConnection` sets a fallback `socket.username` (`Guest_` + first 6 characters
+   of the socket id) and calls `SocketStateService.add(socket)`.
+4. `handleRequestMatchmaking` replaces the fallback with the callsign if one was sent.
 
-1. `client/lib/supabase.ts` creates one `supabase` client (public anon key — safe to expose, it
-   only lets the client ask Supabase to *issue* a session, not bypass verification).
-2. `client/hooks/useAuth.ts` wraps `signUp` / `signInWithPassword` / `signInAnonymously` /
-   `signOut`, and subscribes to `supabase.auth.onAuthStateChange` to track the live session.
-3. `client/lib/socket.ts` constructs the socket.io client with `autoConnect: false` and an `auth`
-   callback (not a static value!) that calls `supabase.auth.getSession()` **fresh on every
-   (re)connect attempt** — so a token refreshed mid-session, or a login that just completed, is
-   always picked up instead of baking in a stale token from module load time.
-4. `client/app/page.tsx` calls `socket.connect()` only once a session actually exists.
-
-**Server side (`server/src/game/gateway/game.gateway.ts` → `handleConnection`):**
-
-1. Reads `socket.handshake.auth.token`.
-2. Missing token → `socket.disconnect(true)` immediately, no further processing. **Hard reject**,
-   not a guest fallback.
-3. `verifySupabaseToken(token)` (`server/src/auth/supabase-auth.util.ts`) calls
-   `supabase.auth.getUser(token)` — a **live network round-trip to Supabase**, not local JWT
-   verification. This project is on Supabase's newer "JWT Signing Keys" model, so a locally-held
-   HS256 secret can no longer verify tokens offline; `SUPABASE_JWT_SECRET` in `.env`/
-   `docker-compose.yml` is legacy/vestigial. The extra network hop is cheap here because it only
-   runs once per socket connect, never per game event.
-4. Invalid/expired token → same hard disconnect, with a logged reason.
-5. Valid token → `claims.sub` (Supabase's durable user id) becomes `socket.userId`;
-   `usernameFromClaims` derives a display name (`user_metadata.username` → email prefix →
-   `player-{id prefix}` fallback) as `socket.username`.
-6. `ProfilesService.findOrCreate(claims.sub, username)` — lazily inserts a `profiles` row on this
-   user's **very first connection ever**; every later connection just reads/uses the existing row.
-7. `SocketStateService.add(socket)` — now counted as "online."
-
-**REST side:** `ProfilesController` (`GET /profiles/me`, `GET /profiles/:userId`,
-`PATCH /profiles/me`) is guarded by `SupabaseAuthGuard`, which does the exact same
-`verifySupabaseToken` call against the `Authorization: Bearer <token>` header and stamps
-`request.userId`. Socket and REST auth are two separate code paths that both terminate in the same
-`verifySupabaseToken` function — if you fix a bug in one, check the other still matches.
-
-Why this matters for debugging: **"connection immediately drops"** almost always means the client
-isn't sending a live token (session expired, not logged in, `getSession()` returned null) — check
-`handshake.auth.token` on the wire before assuming server-side auth logic is broken.
+Nothing checks that a callsign is unique or that a socket came from the real client; the CORS origin
+list only restrains browsers. A reconnect gets a new socket id and is therefore a new player.
 
 ---
 
@@ -128,7 +96,7 @@ shape) is the single most common way client and server silently stop talking to 
 | `cancelledMatchmaking`              | —                                                                      | caller only                     | `hooks/useSocketHandlersMain.ts`                                                           |
 | `playerLeft`                        | `{ id }`                                                              | room                            | (roster cleanup)                                                                             |
 | `playerDisconnected`                | `socketId, username` (positional!)                                    | broadcast (all)                 | `opponents/RemoteOpponents.tsx`                                                            |
-| `playerMoved`                       | `{ id, userId, username, position, velocity, cameraDirection }`       | nearby (grid-filtered)          | `opponents/RemoteOpponents.tsx`                                                            |
+| `playerMoved`                       | `{ id, username, position, velocity, cameraDirection }`       | nearby (grid-filtered)          | `opponents/RemoteOpponents.tsx`                                                            |
 | `playerShot`                        | `{ id, rayOrigin, rayDirection }`                                     | nearby (grid-filtered)          | `opponents/RemoteOpponents.tsx` — tracer VFX only, never the hit itself                   |
 | `hit`                               | `{ rayOrigin, health }`                                               | victim only                     | `gameInfo/GameInfo.tsx`, `player/HitImpact.tsx` — **authoritative health**        |
 | `hitBlocked`                        | `{ rayOrigin }`                                                       | victim only                     | (blocked-shot spark VFX, victim was invincible)                                              |
@@ -154,11 +122,9 @@ if you add a listener for it, don't destructure it like the others.
 
 | Method & path               | Auth                  | Handler                               | Purpose                                                                                                                  |
 | --------------------------- | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `GET /game/onlinePlayers` | none                  | `GameController.getOnlinePlayers`   | `{ players: number }` — backs a lobby counter                                                                         |
-| `GET /profiles/me`        | `SupabaseAuthGuard` | `ProfilesController.getOwnProfile`  | Caller's own profile, id from verified token                                                                             |
-| `GET /profiles/:userId`   | `SupabaseAuthGuard` | `ProfilesController.getProfile`     | Any player's public profile (rank/K-D viewing)                                                                           |
-| `PATCH /profiles/me`      | `SupabaseAuthGuard` | `ProfilesController.updateUsername` | Update own username                                                                                                      |
 | `GET /api/data`           | none (client-local)   | `client/app/api/data/route.ts`      | Next.js route handler serving vegetation placement data to the client's own forest scene — never touches`server-nest` |
+
+`server-nest` itself only serves `GET /` (a hello string).
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
 `@WebSocketGateway({ cors: ... })`) independently allow-list the same three origins
@@ -175,11 +141,9 @@ with `credentials: true`, so a new deploy domain needs updating in two places.
 ```
 Client                                          Server
 ──────                                          ──────
-app/page.tsx: signInAnonymously() or login
-socket.connect() (auth token now available)
+useMatchmaking.findMatch: socket.connect()
                                           ──────► GameGateway.handleConnection
-                                                    verify token, findOrCreate profile,
-                                                    SocketStateService.add
+                                                    set fallback name, SocketStateService.add
 socket.emit('requestMatchmaking', username)
                                           ──────► GameGateway.handleRequestMatchmaking
                                                     emit 'searchingForMatch'
@@ -272,25 +236,18 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 'spawnPoint', 'playerRespawned'  ◄────── (after 5s)
 ```
 
-### 5d. Game over → durable stats
+### 5d. Game over
 
 ```
 RoomsService.scheduleGameEnd's setTimeout fires (10 min after room creation)
   onExpiry callback (set up in GameGateway.handleRequestMatchmaking):
-    read all room players from Redis (BEFORE Redis state is wiped)
-    filter out bots → results: [{ userId, kills, deaths }]
     BotsService.stopRoom, CombatService.stopRegen
-    emit 'gameOver' to room
-    if results.length > 0:
-      ProfilesService.recordMatchResults(results)
-        → for each real player: increment totalKills/totalDeaths/matchesPlayed
-          on their `profiles` Postgres row (TypeORM)
+    emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
   RoomsService.removeRoom(roomId) — wipes ALL Redis state for this room
 ```
 
-This is the only point where per-match Redis state and durable Postgres state touch. If a server
-process crashes before this timer fires, **the match's stats are lost** — `scheduleGameEnd` is an
-in-process `setTimeout`, not a persisted job; a restart forgets it entirely (see §8, known gaps).
+Final scores are not saved anywhere. `scheduleGameEnd` is an in-process `setTimeout`, not a persisted
+job; a restart forgets it entirely (see §9, known gaps).
 
 ---
 
@@ -326,16 +283,14 @@ stops working (a startup warning logs why, nothing else breaks).
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (start time/duration), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
-| **Postgres** (`profiles` table, Supabase-hosted)                  | One row per Supabase Auth user:`id` (= Supabase `sub`), `username`, `totalKills`, `totalDeaths`, `matchesPlayed`, `rank`, `createdAt`                                                                                                | Durable — survives every match/restart                                                                     | `ProfilesService` via TypeORM (`DatabaseModule`)                     |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
-| **Supabase Auth** (hosted, separate from the app's Postgres tables) | User accounts/sessions (including anonymous), JWTs                                                                                                                                                                                                   | Managed by Supabase                                                                                         | `client/lib/supabase.ts`, `server/src/auth/*`                        |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
 
 **The in-memory grid is the load-bearing scaling limit of this whole architecture**: `PhysicsService`'s
 spatial grid and lag-compensation history are plain JS `Map`s inside one Node process.
 Running more than one `server-nest` instance (for horizontal scaling) would silently break
 proximity broadcasts and hit detection for players split across instances — there's no
-cross-instance sync for this state. Redis holds the durable player data, but not the grid.
+cross-instance sync for this state. Redis holds the player data, but not the grid.
 
 ---
 
@@ -365,8 +320,7 @@ bot-specific code anywhere in `client/`.
   single-process memory. Scaling past one server instance needs this moved to Redis or a shared
   store first.
 - **Match timers don't survive a restart.** `RoomsService.scheduleGameEnd` is a plain
-  `setTimeout` — a crash mid-match loses the game-over timer, the eventual `gameOver` emit, and
-  the stats flush to Postgres for that match.
+  `setTimeout` — a crash mid-match loses the game-over timer, and the eventual `gameOver` emit.
 - **Real player Y is client-authoritative.** `TerrainService`/terrain occlusion is only used for
   bots and shot-occlusion math — a modified client could in principle report an off-terrain
   position; there's no server-side rejection of impossible positions today.
@@ -374,14 +328,10 @@ bot-specific code anywhere in `client/`.
   room under the player cap; `MIN_PLAYERS_TO_START = 1` means a solo player always gets a room
   immediately (filled with bots), so there's effectively no "waiting for players" state in
   practice despite the event existing.
-- **`rank` on `Profile` is unused.** Column exists, nothing computes or writes it yet.
 - **Shot-diagnostics tooling exists but is disabled by default** (`CombatService`,
   `PhysicsService.describeOcclusion`) — a per-shot JSONL tracer, commented out because it costs a
   synchronous disk write per shot. It's the fastest path to re-diagnosing a hit-detection
   regression; see the inline comments in `combat.service.ts` for how to re-enable it.
-- **`GameService`'s startup self-test prints a stale "not yet implemented" list** — it still
-  claims no auth, no stats persistence, no REST controllers exist. All three are now built. Trust
-  the code (and this doc), not that printout.
 - **`GameLoggerService` is dead code** — defined, never injected anywhere.
 
 ---

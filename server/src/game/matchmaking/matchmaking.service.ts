@@ -49,7 +49,6 @@ export class MatchmakingService {
    */
   async enrollPlayer(
     socketId: string,
-    userId: string,
     username: string,
     roomId: string,
   ): Promise<{ player: Player; spawnPoint: Vector3 }> {
@@ -57,7 +56,6 @@ export class MatchmakingService {
 
     const player: Player = {
       socketId,
-      userId,
       room: roomId,
       position: spawnPoint,
       velocity: new Vector3(0, 0, 0),

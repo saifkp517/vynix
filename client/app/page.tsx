@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Users, Trophy, Settings, X, Lock, Swords, Loader2, LogOut, Pencil, Check, ChevronLeft, ChevronRight, Monitor } from "lucide-react";
+import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, ChevronRight, Monitor } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
-import { useAuth } from "@/hooks/useAuth";
 import {
   MIN_GRAPHICS_LEVEL,
   MAX_GRAPHICS_LEVEL,
@@ -24,8 +23,7 @@ const LOBBY_TIPS = [
   "Use Q to activate invincibility.",
 ];
 
-// The forest key art + darkening scrim that both the menu and the auth screen
-// sit on. One component so the two surfaces can never drift apart.
+// The forest key art + darkening scrim behind the menu and the desktop-only gate.
 function ArenaBackdrop() {
   return (
     <div className="absolute inset-0">
@@ -73,9 +71,6 @@ export default function GameLoadoutMenu() {
 }
 
 function GameLoadoutMenuInner() {
-
-  const { session, user, isGuest, loading: authLoading, profile, updateUsername, signOut } = useAuth();
-
   const {
     status: matchmakingStatus,
     isMatchmaking: isMatchMaking,
@@ -88,9 +83,6 @@ function GameLoadoutMenuInner() {
   const { username, setUsername, setDerivedUsername } = usePlayerStore();
 
   const [showSettings, setShowSettings] = useState(false);
-  const [isEditingName, setIsEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState("");
-  const [savingName, setSavingName] = useState(false);
   const [graphicsLevel, setGraphicsLevelState] = useState(DEFAULT_GRAPHICS_LEVEL);
 
   useEffect(() => {
@@ -104,75 +96,23 @@ function GameLoadoutMenuInner() {
 
   const inLobby = isMatchMaking && !!roomId;
 
-  // Callsign defaults to the account's display name (profile username, falling
-  // back to email if that's ever empty) or a random Guest_ id for anonymous
-  // sessions — never persisted, so it's re-derived fresh each session.
-  // setDerivedUsername no-ops once the player types their own (see usePlayerStore).
+  // Default the callsign to a random Guest_ name so "Find Match" works without
+  // typing anything. Runs in an effect, not at render, to avoid an SSR mismatch;
+  // skipped when a name is already set so returning from a match keeps it.
   useEffect(() => {
-    if (isGuest) {
-      setDerivedUsername(`Guest_${(user?.id ?? Math.random().toString(36).slice(2)).slice(0, 6)}`);
-    } else if (profile) {
-      setDerivedUsername(profile.username?.trim() || user?.email || "Player");
+    if (!usePlayerStore.getState().username) {
+      setDerivedUsername(`Guest_${Math.random().toString(36).slice(2, 8)}`);
     }
-  }, [isGuest, user, profile, setDerivedUsername]);
-
-  const startEditingName = () => {
-    setNameDraft(profile?.username ?? "");
-    setIsEditingName(true);
-  };
-
-  const saveProfileName = async () => {
-    const trimmed = nameDraft.trim();
-    if (!trimmed) {
-      setIsEditingName(false);
-      return;
-    }
-    setSavingName(true);
-    try {
-      await updateUsername(trimmed);
-      setIsEditingName(false);
-    } catch (err) {
-      console.error("Error updating profile name:", err);
-    } finally {
-      setSavingName(false);
-    }
-  };
+  }, [setDerivedUsername]);
 
   const handleMatchmaking = () => {
     if (isMatchMaking) cancelMatch();
     else findMatch(username);
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-[100svh] flex items-center justify-center bg-black">
-        <Loader2 className="h-6 w-6 text-emerald-400 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!session) {
-    return <AuthScreen />;
-  }
-
   return (
     <div className="h-[100svh] relative flex items-center justify-center px-6 py-8 overflow-hidden">
       <ArenaBackdrop />
-
-      {/* Signed-in-as / sign out */}
-      <div className="absolute top-5 right-5 z-20 flex items-center gap-3">
-        <span className="text-[11px] text-neutral-300 font-medium">
-          {isGuest ? "Playing as Guest" : user?.email}
-        </span>
-        <button
-          type="button"
-          onClick={() => signOut()}
-          className={`p-1.5 rounded-lg bg-white/[0.03] border border-white/10 hover:bg-white/[0.08] hover:border-red-400/40 group transition-colors ${FOCUS_RING}`}
-          title="Sign out"
-        >
-          <LogOut className="h-3.5 w-3.5 text-neutral-300 group-hover:text-red-400 transition-colors" />
-        </button>
-      </div>
 
       {/* Settings modal — kept as a modal because the graphics panel needs
           protected focus; the locked nav items no longer open one. */}
@@ -256,51 +196,6 @@ function GameLoadoutMenuInner() {
                 )}
               </div>
 
-              {/* Profile name (persisted account identity, separate from the per-match callsign above) */}
-              {!isGuest && (
-                <div className="flex items-center justify-center gap-2">
-                  {isEditingName ? (
-                    <>
-                      <input
-                        type="text"
-                        autoFocus
-                        aria-label="Display name"
-                        value={nameDraft}
-                        onChange={(e) => setNameDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") saveProfileName();
-                          if (e.key === "Escape") setIsEditingName(false);
-                        }}
-                        className={`text-xs text-center text-white bg-black/20 border border-emerald-400/40 rounded-full px-3.5 py-1.5 focus:outline-none ${FOCUS_RING}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={saveProfileName}
-                        disabled={savingName}
-                        aria-label="Save display name"
-                        className={`p-1.5 rounded-full bg-emerald-400/10 border border-emerald-400/20 hover:bg-emerald-400/20 disabled:opacity-50 transition-colors ${FOCUS_RING}`}
-                      >
-                        {savingName
-                          ? <Loader2 className="h-3 w-3 text-emerald-300 animate-spin" />
-                          : <Check className="h-3 w-3 text-emerald-300" />}
-                      </button>
-                    </>
-                  ) : profile ? (
-                    <button
-                      type="button"
-                      onClick={startEditingName}
-                      className={`flex items-center gap-1.5 text-xs text-neutral-400 hover:text-emerald-300 transition-colors font-normal rounded-full px-1 ${FOCUS_RING}`}
-                    >
-                      <span className="text-neutral-500">Display name:</span>
-                      {profile.username?.trim() || "Set one"}
-                      <Pencil className="h-3 w-3 text-neutral-500" />
-                    </button>
-                  ) : (
-                    <div className="h-4 w-32 rounded-full bg-white/[0.06] animate-pulse" />
-                  )}
-                </div>
-              )}
-
               {/* Matchmaking Button */}
               <button
                 type="button"
@@ -323,27 +218,6 @@ function GameLoadoutMenuInner() {
                   )}
                 </div>
               </button>
-
-              {/* Lifetime record */}
-              <div className="flex items-center justify-center gap-6 pt-1">
-                {([
-                  { label: "Matches", value: profile?.matchesPlayed },
-                  { label: "Kills", value: profile?.totalKills },
-                  { label: "K/D", value: profile?.kdRatio?.toFixed(2) },
-                ] as const).map((stat, i) => (
-                  <React.Fragment key={stat.label}>
-                    {i > 0 && <div className="w-px h-8 bg-white/[0.1]" />}
-                    <div className="text-center">
-                      <p className="text-neutral-400 text-[10px] uppercase tracking-wider mb-1 font-normal">
-                        {stat.label}
-                      </p>
-                      <p className="font-display text-neutral-100 text-sm font-medium tabular-nums">
-                        {stat.value ?? "—"}
-                      </p>
-                    </div>
-                  </React.Fragment>
-                ))}
-              </div>
             </div>
 
             {/* Bottom navigation */}
@@ -540,151 +414,6 @@ function GraphicsSettingsCard({
           Applies next match
         </p>
       </div>
-    </div>
-  );
-}
-
-function AuthScreen() {
-  const { signIn, signUp, signInAsGuest } = useAuth();
-  const [mode, setMode] = useState<"login" | "signup">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [guestLoading, setGuestLoading] = useState(false);
-
-  const handleGuest = async () => {
-    setError(null);
-    setGuestLoading(true);
-    try {
-      await signInAsGuest();
-    } catch (err: any) {
-      setError(err?.message ?? "Couldn't start a guest session");
-      setGuestLoading(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setInfo(null);
-    setSubmitting(true);
-
-    try {
-      if (mode === "signup") {
-        await signUp(email, password);
-        setInfo("Account created — check your email to confirm, then log in.");
-        setMode("login");
-      } else {
-        await signIn(email, password);
-      }
-    } catch (err: any) {
-      setError(err?.message ?? "Something went wrong");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="h-[100svh] relative flex items-center justify-center px-6 py-8 overflow-hidden">
-      <ArenaBackdrop />
-
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 w-full max-w-sm"
-      >
-        <div className="text-center mb-6">
-          <h1
-            className="font-display text-4xl md:text-5xl font-medium text-white mb-1.5 leading-none"
-            style={{ letterSpacing: "-0.04em" }}
-          >
-            Zentra<span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-teal-300">.io</span>
-          </h1>
-          <p className="text-neutral-300 text-sm font-normal tracking-wide">
-            {mode === "login" ? "Sign in to play" : "Create an account"}
-          </p>
-        </div>
-
-        <form
-          onSubmit={handleSubmit}
-          className="rounded-3xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-2xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] p-5 sm:p-6 space-y-4"
-        >
-          <div className="rounded-2xl border border-white/[0.08] bg-black/20 focus-within:border-emerald-400/50 transition-colors px-4 py-3">
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full text-sm text-white bg-transparent focus:outline-none placeholder:text-neutral-400 font-normal"
-            />
-          </div>
-
-          <div className="rounded-2xl border border-white/[0.08] bg-black/20 focus-within:border-emerald-400/50 transition-colors px-4 py-3">
-            <input
-              type="password"
-              required
-              minLength={6}
-              autoComplete={mode === "login" ? "current-password" : "new-password"}
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full text-sm text-white bg-transparent focus:outline-none placeholder:text-neutral-400 font-normal"
-            />
-          </div>
-
-          {error && <p className="text-xs text-red-300 text-center font-normal" role="alert">{error}</p>}
-          {info && <p className="text-xs text-emerald-300 text-center font-normal" role="status">{info}</p>}
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className={`w-full group relative overflow-hidden rounded-full transition-transform hover:scale-[1.01] active:scale-[0.985] shadow-[0_10px_30px_-8px_rgba(16,185,129,0.5)] disabled:opacity-60 ${FOCUS_RING}`}
-          >
-            <div className="absolute inset-0 bg-gradient-to-r from-emerald-400 to-teal-300" />
-            <div className="relative px-6 py-3.5 flex items-center justify-center gap-2.5">
-              {submitting ? (
-                <Loader2 className="h-4 w-4 text-emerald-950 animate-spin" />
-              ) : (
-                <span className="font-display text-emerald-950 text-sm font-semibold tracking-wide">
-                  {mode === "login" ? "Sign In" : "Sign Up"}
-                </span>
-              )}
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setMode(mode === "login" ? "signup" : "login");
-              setError(null);
-              setInfo(null);
-            }}
-            className={`w-full text-center text-xs text-neutral-400 hover:text-emerald-300 transition-colors font-normal rounded-full py-1 ${FOCUS_RING}`}
-          >
-            {mode === "login" ? "Need an account? Sign up" : "Already have an account? Sign in"}
-          </button>
-
-          <div className="flex items-center gap-3 pt-1">
-            <div className="h-px flex-1 bg-white/[0.08]" />
-            <span className="text-[10px] text-neutral-400 uppercase tracking-wider font-normal">or</span>
-            <div className="h-px flex-1 bg-white/[0.08]" />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleGuest}
-            disabled={guestLoading}
-            className={`w-full rounded-full border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.06] transition-colors py-3 text-xs font-normal text-neutral-200 tracking-wide disabled:opacity-60 ${FOCUS_RING}`}
-          >
-            {guestLoading ? "Starting…" : "Continue as Guest"}
-          </button>
-        </form>
-      </motion.div>
     </div>
   );
 }

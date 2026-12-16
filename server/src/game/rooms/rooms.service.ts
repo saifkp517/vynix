@@ -115,8 +115,8 @@ export class RoomsService {
 
     /**
      * Starts the game-over countdown for a room.
-     * Calls onExpiry first (while player data is still in Redis, so the Gateway
-     * can flush match stats), then wipes the room's Redis state.
+     * Calls onExpiry first (while the room's data is still in Redis), then wipes
+     * the room's Redis state.
      */
     scheduleGameEnd(
         roomId: string,

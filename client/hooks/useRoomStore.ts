@@ -6,7 +6,6 @@ import { Vector3 } from "three";
 
 export interface Player {
     socketId: string;
-    userId: string;
     room: string;
     position: Vector3;
     velocity: Vector3;

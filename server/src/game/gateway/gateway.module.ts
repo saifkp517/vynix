@@ -9,7 +9,6 @@ import { MovementModule } from '../movement/movement.module';
 import { CombatModule } from '../combat/combat.module';
 import { PhysicsModule } from '../physics/physics.module';
 import { BotsModule } from '../bots/bots.module';
-import { ProfilesModule } from '../../profiles/profiles.module';
 
 @Module({
   imports: [
@@ -21,7 +20,6 @@ import { ProfilesModule } from '../../profiles/profiles.module';
     CombatModule,
     PhysicsModule,
     BotsModule,
-    ProfilesModule,
   ],
   providers: [GameGateway],
   exports: [GameGateway],

@@ -16,7 +16,6 @@ On Linux, you need:
 
 * Node.js / Bun
 * Redis
-* PostgreSQL
 
 Install Redis:
 
@@ -27,33 +26,19 @@ sudo systemctl enable redis
 sudo systemctl start redis
 ```
 
-Install PostgreSQL:
-
-```bash
-sudo apt install postgresql postgresql-contrib -y
-sudo systemctl enable postgresql
-sudo systemctl start postgresql
-```
-
 ---
 
 ## 2. Environment Variables
 
-Create a `.env` file in your project root:
+Create `server/.env`:
 
 ```env
-REDIS_HOST=127.0.0.1
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
+REDIS_URL=redis://127.0.0.1:6379
 ```
 
 ### Notes
 
-* `REDIS_HOST` should point to your Redis server (default is localhost)
-* `DATABASE_URL` follows format:
-
-```
-postgresql://USER:PASSWORD@HOST:PORT/DATABASE
-```
+* `REDIS_URL` should point to your Redis server (default is localhost)
 
 ---
 
@@ -68,71 +53,6 @@ This starts:
 * REST API server
 * Socket server
 
----
-
-# ⚙️ Production Setup
-
-Production uses:
-
-* PM2 (process manager)
-* Nginx (reverse proxy)
-* SSL via Let's Encrypt
-
----
-
-## 1. Install Dependencies
-
-```bash
-sudo apt update
-sudo apt install nginx redis-server postgresql -y
-npm install -g pm2
-```
-
----
-
-## 2. Environment Variables
-
-Ensure your `.env` is set correctly:
-
-```env
-REDIS_HOST=127.0.0.1
-DATABASE_URL=postgresql://postgres:yourpassword@127.0.0.1:5432/postgres
-```
-
-Make sure your app loads env variables (e.g. using `dotenv`).
-
----
-
-## 3. Run with PM2
-
-Create `ecosystem.config.cjs`:
-
-```js
-module.exports = {
-  apps: [
-    {
-      name: "rest-api",
-      script: "bun",
-      args: "run ./rest-api/index.ts",
-      max_memory_restart: "200M"
-    },
-    {
-      name: "socket-server",
-      script: "bun",
-      args: "run ./socket-server/index.ts",
-      max_memory_restart: "200M"
-    }
-  ]
-};
-```
-
-Start services:
-
-```bash
-pm2 start ecosystem.config.cjs
-pm2 save
-pm2 startup
-```
 ---
 
 ## Run Client (Frontend)
@@ -157,171 +77,32 @@ npm run build
 npm start
 ```
 
-> Make sure the backend server is running for API and socket connections.
+> Make sure the backend server is running for socket connections.
 
 ---
 
-## 4. Nginx Configuration
+# Production
 
-Example config:
+* **Client:** Vercel deploys it on every push to `main`. `NEXT_PUBLIC_SOCKET_URL` points at the server.
+* **Server:** `.github/workflows/server.yml` builds, tests and bundles it on GitHub, then uploads the
+  bundle to the VPS over SSH. The VPS never installs or compiles anything during a deploy.
 
-```nginx
-server {
-    server_name thryp.duckdns.org;
+On the VPS the server is a systemd service, `vynix`, on port 4000. Releases live in
+`/opt/vynix/releases`. If a new one doesn't come up healthy, the deploy fails and the previous one is
+restored. A deploy restarts the server, which ends any match in progress.
 
-    location /socket.io/ {
-        proxy_pass http://127.0.0.1:4000/socket.io/;
-        proxy_http_version 1.1;
+## One-time setup
 
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
+1. Run `deploy/setup-vps.sh "<deploy public key>"` as root on the VPS.
+2. Point the domain at the VPS, run `deploy/setup-nginx.sh <domain>` there as root, then
+   `certbot --nginx -d <domain>` for HTTPS.
+3. In the GitHub repository settings, add the secrets `VPS_SSH_KEY` (the private key) and
+   `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <domain>`), and the variable `GAME_DOMAIN`. Deploys are
+   skipped until the variable exists.
 
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-
-        proxy_read_timeout 86400;
-        proxy_send_timeout 86400;
-        proxy_buffering off;
-    }
-
-    location /api/ {
-        proxy_pass http://127.0.0.1:3001;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
-    listen 443 ssl;
-    ssl_certificate /etc/letsencrypt/live/thryp.duckdns.org/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/thryp.duckdns.org/privkey.pem;
-}
-
-server {
-    listen 80;
-    server_name thryp.duckdns.org;
-
-    return 301 https://$host$request_uri;
-}
-```
-
----
-
-## 5. Enable Nginx Site
+## Operating it
 
 ```bash
-sudo mv nginx-conf /etc/nginx/sites-available/thryp
-sudo ln -s /etc/nginx/sites-available/thryp /etc/nginx/sites-enabled/thryp
-sudo rm /etc/nginx/sites-enabled/default
-sudo nginx -t
-sudo systemctl restart nginx
+systemctl status vynix
+journalctl -u vynix -f
 ```
-
----
-
-## 6. SSL Certificate (Let's Encrypt)
-
-Generate certificate:
-
-```bash
-sudo certbot certonly --nginx -d thryp.duckdns.org
-```
-
-Reload nginx:
-
-```bash
-sudo systemctl reload nginx
-```
-
-Test renewal:
-
-```bash
-sudo certbot renew --dry-run
-```
-
----
-
-## 7. DuckDNS Setup (Testing Domain)
-
-`thryp.duckdns.org` is used as a **test domain**.
-
-To use your own:
-
-1. Create a DuckDNS domain
-2. Point it to your VPS IP
-3. Replace domain in nginx config
-4. Regenerate SSL certificate
-
-Check DNS:
-
-```bash
-ping yourdomain.duckdns.org
-```
-
----
-
-# 🧪 Troubleshooting
-
-## Redis Errors (ESERVFAIL)
-
-Ensure:
-
-```env
-REDIS_HOST=127.0.0.1
-```
-
-And Redis is running:
-
-```bash
-redis-cli ping
-```
-
----
-
-## Nginx 404
-
-* Ensure config is enabled
-* Remove default site
-* Check proxy_pass paths
-
----
-
-## Check Services
-
-```bash
-pm2 list
-pm2 logs
-sudo systemctl status nginx
-```
-
----
-
-# 🧠 Notes
-
-* Use `127.0.0.1` instead of `localhost` for consistency
-* Avoid watch mode in production (saves memory)
-* Use swap on low RAM servers
-
----
-
-# ✅ Summary
-
-Development:
-
-```bash
-npm run dev
-```
-
-Production:
-
-* PM2 for processes
-* Nginx for routing
-* Certbot for SSL
-
----
-
-You now have a full setup for running the application in both development and production environments.

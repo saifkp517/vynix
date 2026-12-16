@@ -4,7 +4,7 @@ import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Canvas } from '@react-three/fiber';
 import { Vector3, Mesh, SRGBColorSpace, AudioListener } from 'three';
 import { PointerLockControls, Stats } from '@react-three/drei';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 
 import type { Vegetation } from '../../types/types';
 
@@ -68,6 +68,8 @@ const Game: React.FC = () => {
   const TOAST_TIMEOUT = 3000;
 
   const params = useParams<{ tag: string; id: string }>();
+  const router = useRouter();
+  const handleExit = useCallback(() => router.push('/'), [router]);
 
   // roomId is just the route — no need to wait for the socket to learn it.
   const roomId = params.id;
@@ -317,6 +319,7 @@ const Game: React.FC = () => {
             pingRef={pingRef}
             isPlayerDead={isPlayerDead}
             gameOver={gameOver}
+            onExit={handleExit}
           />
           <div
             ref={canvasContainerRef}
@@ -333,13 +336,15 @@ const Game: React.FC = () => {
                   outputColorSpace: SRGBColorSpace,
                 }}
                 dpr={dpr}
+                frameloop={gameOver ? 'demand' : 'always'} // hold the last frame behind the scores
                 style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
                 camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 1000 }}
               >
                 <ambientLight intensity={0.5} />
                 <pointLight position={[10, 10, 10]} intensity={1} />
                 <Ground {...groundProps}>
-                  <PointerLockControls ref={controlsRef} />
+                  {/* Unmounted at game over: it re-captures the mouse on any click */}
+                  {!gameOver && <PointerLockControls ref={controlsRef} />}
                   <PlayerWithGroundHeight
                     obstacles={obstacles.current}
                     otherPlayers={playerDataRef}

@@ -1,0 +1,86 @@
+name: Server
+
+# Builds, tests and bundles the game server here, so the VPS never installs or
+# compiles anything: a deploy there only unpacks the bundle and restarts.
+# The client is deployed separately by Vercel.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'shared/**'
+      - 'client/public/POS.json'
+      - 'deploy/**'
+      - '.github/workflows/server.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'shared/**'
+      - 'client/public/POS.json'
+      - 'deploy/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.30.3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: server/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: server
+      - run: pnpm test
+        working-directory: server
+      - run: deploy/bundle.sh vynix.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-bundle
+          path: vynix.tar.gz
+          retention-days: 7
+
+  deploy:
+    needs: build
+    # Skipped until the GAME_DOMAIN repository variable exists.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.GAME_DOMAIN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-server
+      cancel-in-progress: false
+    env:
+      TARGET: vynix-deploy@${{ vars.GAME_DOMAIN }}
+      RELEASE: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-bundle
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Upload bundle
+        run: scp vynix.tar.gz "$TARGET:/opt/vynix/incoming.tar.gz"
+      - name: Activate release
+        run: ssh "$TARGET" "bash -s -- $RELEASE" < deploy/activate.sh
+      - name: Check the public address
+        env:
+          URL: https://${{ vars.GAME_DOMAIN }}/socket.io/?EIO=4&transport=polling
+        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "$URL"
