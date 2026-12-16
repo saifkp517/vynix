@@ -54,7 +54,6 @@ export class GameService implements OnModuleInit {
   private makePlayer(socketId: string, room: string, n: number) {
     return {
       socketId,
-      userId: `test-user-${n}`,
       room,
       username: `TestPlayer${n}`,
       position: new Vector3(n * 20, 0, n * 10),
@@ -317,7 +316,6 @@ export class GameService implements OnModuleInit {
       const mmRoomId = await this.roomsService.createRoom();
       const { player, spawnPoint } = await this.matchmakingService.enrollPlayer(
         'enroll-socket-test',
-        'enroll-user-test',
         'EnrollTestPlayer',
         mmRoomId,
       );
@@ -354,9 +352,6 @@ export class GameService implements OnModuleInit {
       'PhysicsService              — rayIntersectsSphere, getCellKey, in-memory grid',
       'MovementService             — updatePositionAndCamera orchestration',
       'CombatService               — shoot / hit / death / respawn',
-      'Auth on socket connect      — handleConnection has no session validation (BUG-01)',
-      'Stats flush on game-over    — blocked on PrismaService',
-      'REST API                    — no controllers exist yet',
     ].forEach((item) => console.log(`[Diag]      - ${item}`));
 
     // ── Cleanup ───────────────────────────────────────────────────────────────────

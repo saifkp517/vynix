@@ -20,15 +20,9 @@ import { MovementService } from '../movement/movement.service';
 import { CombatService } from '../combat/combat.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
-import { type AuthenticatedSocket, type ShootObject } from '../players/players.types';
+import { type PlayerSocket, type ShootObject } from '../players/players.types';
 import { MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
-import { ProfilesService } from '../../profiles/profiles.service';
-import {
-    InvalidTokenError,
-    usernameFromClaims,
-    verifySupabaseToken,
-} from '../../auth/supabase-auth.util';
 
 interface MovementPayload {
     position: { x: number; y: number; z: number };
@@ -68,7 +62,6 @@ export class GameGateway
         private readonly combatService: CombatService,
         private readonly physicsService: PhysicsService,
         private readonly botsService: BotsService,
-        private readonly profilesService: ProfilesService,
     ) {}
 
     afterInit() {
@@ -108,42 +101,19 @@ export class GameGateway
         }
     }
 
-    async handleConnection(socket: AuthenticatedSocket) {
-        // Client must connect with `io(url, { auth: { token: supabaseAccessToken } })`.
-        // No more guest fallback — a missing/invalid/expired token is a hard reject.
-        const token = socket.handshake.auth?.token as string | undefined;
-
-        if (!token) {
-            console.log(`[Gateway] Rejected ${socket.id}: no auth token`);
-            socket.disconnect(true);
-            return;
-        }
-
-        let claims;
-        try {
-            claims = await verifySupabaseToken(token);
-        } catch (err) {
-            const reason = err instanceof InvalidTokenError ? err.message : 'auth error';
-            console.log(`[Gateway] Rejected ${socket.id}: ${reason}`);
-            socket.disconnect(true);
-            return;
-        }
-
-        const username = usernameFromClaims(claims);
-        socket.userId = claims.sub;
-        socket.username = username;
-
-        // Ensures a profile row exists on this user's very first connection ever.
-        await this.profilesService.findOrCreate(claims.sub, username);
-
+    // No accounts: anyone can connect. A player is identified by their socket id,
+    // and their name is the callsign sent with `requestMatchmaking` — this default
+    // only shows if they send none.
+    handleConnection(socket: PlayerSocket) {
+        socket.username = `Guest_${socket.id.slice(0, 6)}`;
         this.socketState.add(socket);
 
         console.log(
-            `[Gateway] Connected: ${socket.id} as ${socket.userId} (${this.socketState.count()} total)`,
+            `[Gateway] Connected: ${socket.id} (${this.socketState.count()} total)`,
         );
     }
 
-    handleDisconnect(socket: AuthenticatedSocket) {
+    handleDisconnect(socket: PlayerSocket) {
         this.socketState.remove(socket.id);
         this.physicsService.removeFromGrid(socket.id);
         void this.matchmakingService.removeFromWaitPool(socket.id);
@@ -194,7 +164,7 @@ export class GameGateway
 
     @SubscribeMessage('debug:connections')
     handleDebugConnections(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
     ) {
         socket.emit('debug:connections', {
             count: this.socketState.count(),
@@ -203,7 +173,7 @@ export class GameGateway
 
     @SubscribeMessage('ping-check')
     handlePing(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() clientTime: number,
     ) {
         socket.emit('pong-check', clientTime);
@@ -213,7 +183,7 @@ export class GameGateway
 
     @SubscribeMessage('requestMatchmaking')
     async handleRequestMatchmaking(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() username: string,
     ) {
         if (username?.trim()) socket.username = username.trim();
@@ -244,7 +214,7 @@ export class GameGateway
         for (const socketId of socketIds) {
             const playerSocket = this.server.sockets.sockets.get(
                 socketId,
-            ) as AuthenticatedSocket | undefined;
+            ) as PlayerSocket | undefined;
 
             // Skip stale socket IDs left in Redis across server restarts (KU-06)
             if (!playerSocket) continue;
@@ -261,26 +231,15 @@ export class GameGateway
         this.server.to(roomId).emit('gameStarted', { startTime, duration: gameDurationMs });
 
         this.roomsService.scheduleGameEnd(roomId, async (expiredRoomId) => {
-            // Runs before RoomsService wipes the room's Redis state (see
-            // RoomsService.scheduleGameEnd), so player data is still readable here.
-            const roomPlayers = await this.playersService.getAllPlayersFromRoom(expiredRoomId);
-            const results = Object.values(roomPlayers)
-                .filter((p) => !p.isBot)
-                .map((p) => ({ userId: p.userId, kills: p.kills, deaths: p.deaths }));
-
             this.botsService.stopRoom(expiredRoomId);
             this.combatService.stopRegen(expiredRoomId);
             this.server.to(expiredRoomId).emit('gameOver');
-
-            if (results.length > 0) {
-                await this.profilesService.recordMatchResults(results);
-            }
         }, gameDurationMs);
     }
 
     @SubscribeMessage('cancelMatchmaking')
     async handleCancelMatchmaking(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
     ) {
         await this.matchmakingService.removeFromWaitPool(socket.id);
         socket.emit('cancelledMatchmaking');
@@ -293,7 +252,7 @@ export class GameGateway
     // The legacy server used multiple positional args which NestJS @MessageBody cannot receive.
     @SubscribeMessage('updatePositionAndCamera')
     async handleUpdatePositionAndCamera(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: MovementPayload,
     ) {
         const { position, velocity, cameraDirection, roomId } = payload;
@@ -321,7 +280,6 @@ export class GameGateway
         for (const id of nearbySocketIds) {
             this.server.to(id).emit('playerMoved', {
                 id: socket.id,
-                userId: socket.userId,
                 username: socket.username,
                 position: pos,
                 velocity: vel,
@@ -334,7 +292,7 @@ export class GameGateway
 
     @SubscribeMessage('shoot')
     async handleShoot(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: ShootPayload,
     ) {
         await this.combatService.handleShoot(
@@ -347,7 +305,7 @@ export class GameGateway
 
     @SubscribeMessage('useAbility')
     async handleUseAbility(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: { roomId: string },
     ) {
         await this.combatService.activateInvincibility(
@@ -361,7 +319,7 @@ export class GameGateway
 
     @SubscribeMessage('playerWalking')
     handlePlayerWalking(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: { userId: string },
     ) {
         socket.broadcast.emit('playerWalking', { userId: payload.userId });
@@ -369,7 +327,7 @@ export class GameGateway
 
     @SubscribeMessage('playerStopped')
     handlePlayerStopped(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: { userId: string },
     ) {
         socket.broadcast.emit('playerStopped', { userId: payload.userId });
@@ -377,7 +335,7 @@ export class GameGateway
 
     @SubscribeMessage('sendMessage')
     handleSendMessage(
-        @ConnectedSocket() socket: AuthenticatedSocket,
+        @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: { roomId: string; userId: string; message: string },
     ) {
         this.server
@@ -395,12 +353,11 @@ export class GameGateway
      * required events to the joining player and existing room members.
      */
     private async joinSocketToRoom(
-        socket: AuthenticatedSocket,
+        socket: PlayerSocket,
         roomId: string,
     ): Promise<void> {
         const { spawnPoint } = await this.matchmakingService.enrollPlayer(
             socket.id,
-            socket.userId,
             socket.username,
             roomId,
         );

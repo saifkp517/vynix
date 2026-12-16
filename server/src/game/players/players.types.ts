@@ -3,7 +3,6 @@ import { Socket } from 'socket.io';
 
 export interface Player {
     socketId: string;
-    userId: string;
     room: string;
     username: string;
     position: Vector3;
@@ -65,8 +64,7 @@ export interface Vegetation {
     scale: number;
 }
 
-export interface AuthenticatedSocket extends Socket {
-    userId: string;
+export interface PlayerSocket extends Socket {
     username: string;
 }
 

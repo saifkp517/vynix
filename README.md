@@ -16,7 +16,6 @@ On Linux, you need:
 
 * Node.js / Bun
 * Redis
-* PostgreSQL
 
 Install Redis:
 
@@ -27,14 +26,6 @@ sudo systemctl enable redis
 sudo systemctl start redis
 ```
 
-Install PostgreSQL:
-
-```bash
-sudo apt install postgresql postgresql-contrib -y
-sudo systemctl enable postgresql
-sudo systemctl start postgresql
-```
-
 ---
 
 ## 2. Environment Variables
@@ -43,17 +34,11 @@ Create a `.env` file in your project root:
 
 ```env
 REDIS_HOST=127.0.0.1
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres
 ```
 
 ### Notes
 
 * `REDIS_HOST` should point to your Redis server (default is localhost)
-* `DATABASE_URL` follows format:
-
-```
-postgresql://USER:PASSWORD@HOST:PORT/DATABASE
-```
 
 ---
 
@@ -84,7 +69,7 @@ Production uses:
 
 ```bash
 sudo apt update
-sudo apt install nginx redis-server postgresql -y
+sudo apt install nginx redis-server -y
 npm install -g pm2
 ```
 
@@ -96,7 +81,6 @@ Ensure your `.env` is set correctly:
 
 ```env
 REDIS_HOST=127.0.0.1
-DATABASE_URL=postgresql://postgres:yourpassword@127.0.0.1:5432/postgres
 ```
 
 Make sure your app loads env variables (e.g. using `dotenv`).

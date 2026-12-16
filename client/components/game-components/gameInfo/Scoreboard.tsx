@@ -16,7 +16,6 @@ interface ScoreboardProps {
 
 interface Player {
   socketId: string;
-  userId: string;
   room: string;
   position: Vector3;
   velocity: Vector3;

@@ -2,8 +2,8 @@
 
 Quick lookup for "which file do I open to fix X." Read this instead of grepping the whole
 codebase. Keep it updated when you add/move functions — it goes stale fast otherwise (the
-previous version of this doc predated auth, profiles, Postgres, canopy/trunk occlusion, lag
-compensation, and the bot FSM rewrite — all of that is real and shipped, not hypothetical).
+previous version of this doc predated canopy/trunk occlusion, lag compensation, and the bot FSM
+rewrite). Login, profiles and Postgres were removed on 2026-12-16.
 
 ---
 
@@ -11,19 +11,9 @@ compensation, and the bot FSM rewrite — all of that is real and shipped, not h
 
 ```mermaid
 flowchart TB
-  Client(["Client — Socket.io, auth token required"])
-  Supabase[("Supabase Auth
-  token verification")]
+  Client(["Client — Socket.io, no login"])
   Gateway["GameGateway
   (@SubscribeMessage handlers)"]
-
-  Auth["auth/
-  supabase-auth.util + .guard"]
-  Profiles["ProfilesService
-  findOrCreate · getProfile
-  recordMatchResults"]
-  DB[("Postgres (Supabase)
-  via TypeORM — profiles table")]
 
   Matchmaking["MatchmakingService
   wait pool → enrollPlayer"]
@@ -53,11 +43,7 @@ flowchart TB
   Redis[("Redis
   player hashes · room sets/meta")]
 
-  Client -- "handshake.auth.token" --> Gateway
-  Gateway --> Auth
-  Auth --> Supabase
-  Gateway --> Profiles
-  Profiles --> DB
+  Client --> Gateway
   Gateway --> SocketState
   Gateway --> Matchmaking
   Gateway --> Rooms
@@ -90,33 +76,27 @@ flowchart TB
   classDef terrain fill:#5c4a8f,stroke:#5c4a8f,color:#fff,font-weight:600;
   classDef data fill:none,stroke:#8b958f,color:#4d5a56,stroke-dasharray: 3 3;
   classDef client fill:none,stroke:#4d5a56,color:#14201d,stroke-width:1.5px;
-  classDef auth fill:#8f5c5c,stroke:#8f5c5c,color:#fff,font-weight:600;
 
   class Client client;
   class Gateway gateway;
-  class Matchmaking,Rooms,SocketState,Movement,Combat,Players,Physics,Profiles service;
+  class Matchmaking,Rooms,SocketState,Movement,Combat,Players,Physics service;
   class Bots bot;
   class Terrain terrain;
-  class Redis,DB data;
-  class Auth,Supabase auth;
+  class Redis data;
 ```
 
 Green = real client path through `GameGateway`. Amber = bot path — `BotsService` drives bots
 through the same `MovementService`/`CombatService` calls a real client's socket events would
-trigger, just invoked directly on its own per-room tick. Red = auth/identity — every socket
-connection is now a hard reject without a valid Supabase token; there is no more guest fallback.
-Purple = `TerrainService`. Both main paths bottom out in `PlayersService`/`PhysicsService`/`Redis`;
-match results additionally flow into Postgres via `ProfilesService` when a room's timer expires.
+trigger, just invoked directly on its own per-room tick. Purple = `TerrainService`. Both main paths
+bottom out in `PlayersService`/`PhysicsService`/`Redis`.
 
 ---
 
 ## Request flow (who calls who)
 
 ```
-Client connects (socket.io, `io(url, { auth: { token } })`)
+Client connects (socket.io, no login)
   → GameGateway.handleConnection      [src/game/gateway/game.gateway.ts]
-      → verifySupabaseToken           [src/auth/supabase-auth.util.ts] — hard reject if missing/invalid
-      → ProfilesService.findOrCreate  [src/profiles/profiles.service.ts] — first-ever-connection row
       → SocketStateService.add
 
 Client (socket.io game events)
@@ -137,10 +117,8 @@ Client (socket.io game events)
           → RedisService               [atomic health/kill/death writes]
 
 RoomsService.scheduleGameEnd (10 min after room creation)
-  → reads final roomPlayers, filters out bots
   → BotsService.stopRoom + CombatService.stopRegen
   → emits `gameOver` to the room
-  → ProfilesService.recordMatchResults  [durable K/D/matches stat bump, Postgres]
   → RoomsService.removeRoom              [wipes Redis room state]
 
 BotsService (no socket — driven by its own setInterval, not GameGateway)
@@ -159,15 +137,9 @@ CombatService.handleShoot
     sphere, so horizontal aim stays PLAYER_RADIUS-accurate while vertical aim is forgiving)
   → PhysicsService.isPathOccluded (terrain, tree canopy ellipsoids, top-canopy crown,
     and trunk cylinders — all real cover now, not terrain-only)
-
-Client (REST, axios)
-  → GameController                  [GET /game/onlinePlayers]
-  → ProfilesController              [GET /profiles/me, GET /profiles/:userId,
-                                      PATCH /profiles/me — all behind SupabaseAuthGuard]
 ```
 
-Everything game-state ultimately bottoms out in `RedisService` (ephemeral, per-match). Durable
-player identity/stats bottom out in `ProfilesService` → TypeORM → Postgres (Supabase-hosted).
+Everything ultimately bottoms out in `RedisService` (ephemeral, per-match). Nothing is stored durably.
 
 ---
 
@@ -183,7 +155,7 @@ always in the service it calls, not this file.
 | Function                                          | Socket event in                       | Events out                                                                                                                              | Calls                                                                                                                                                                |
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `afterInit`                                      | —                                       | —                                                                                                                                        | `reconcileGhostPlayers` — sweeps Redis player/room state left over from a previous process's crash/restart before accepting new connections |
-| `handleConnection`                              | connect                               | (disconnects the socket on failure)                                                                                                     | `verifySupabaseToken`. **Hard reject** if `handshake.auth.token` is missing/invalid/expired — no guest fallback anymore. On success: `ProfilesService.findOrCreate`, `SocketStateService.add` |
+| `handleConnection` | connect | — | Sets a fallback `Guest_xxxxxx` name, then `SocketStateService.add`. No auth: every connection is accepted |
 | `handleDisconnect`                              | disconnect                            | `playerLeft`, `playerDisconnected`                                                                                                  | `SocketStateService.remove`, `PhysicsService.removeFromGrid`, `MatchmakingService.removeFromWaitPool`, `PlayersService.deletePlayer`, `reapIfNoRealPlayersLeft`         |
 | `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleGameEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
 | `handleCancelMatchmaking`                       | `cancelMatchmaking`                 | `cancelledMatchmaking`                                                                                                                | `MatchmakingService.removeFromWaitPool`                                                                                                                            |
@@ -195,11 +167,8 @@ always in the service it calls, not this file.
 | `handleDebugConnections` / `handlePing`       | `debug:connections` / `ping-check` | same, targeted                                                                                                                          | `SocketStateService.count`                                                                                                                                          |
 | `joinSocketToRoom` (private helper)             | —                                    | `spawnPoint`, `roomAssigned`, `gameStarted` (if room already running), `roomSnapshot`, `playerJoined`                             | `MatchmakingService.enrollPlayer`, `RoomsService.getRoomStart`, `PlayersService.getAllPlayersFromRoom`                                                              |
 
-**Auth is now mandatory, not optional.** Client must connect with
-`io(url, { auth: { token: supabaseAccessToken } })`. A missing/invalid/expired token gets a hard
-`socket.disconnect(true)` — there is no more `guest-{id}` identity. `socket.userId` is the
-Supabase `sub` claim (durable across sessions); `socket.username` comes from
-`usernameFromClaims` (metadata username → email prefix → `player-{id prefix}` fallback).
+**There is no auth.** A player is identified by `socket.id`; `socket.username` is the callsign sent
+with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
 
 **Match duration is 10 minutes** (`gameDurationMs = 10 * 60_000`), not the 60s in earlier builds.
 `gameStarted { startTime, duration }` is broadcast on room creation and re-sent to anyone who
@@ -208,65 +177,6 @@ client can still render an accurate countdown.
 
 **Client payload gotcha:** `updatePositionAndCamera` expects ONE object
 `{ position, velocity, cameraDirection, roomId }`, not multiple args.
-
----
-
-### `auth/` — `src/auth/supabase-auth.util.ts`, `src/auth/supabase-auth.guard.ts`
-
-**What it is:** All Supabase identity verification lives here — nothing else in the codebase
-calls Supabase directly.
-
-- `verifySupabaseToken(token)` — calls `supabase.auth.getUser(token)` (a live network round-trip
-  to Supabase, **not** local JWT verification). This project is on Supabase's newer "JWT Signing
-  Keys" model, so a shared HS256 secret can't verify tokens locally anymore — `SUPABASE_JWT_SECRET`
-  in `docker-compose.yml`/`.env` is legacy/vestigial at this point. The network call is fine here
-  because it only runs once per socket connect, never per game event.
-- `usernameFromClaims(claims)` — `user_metadata.username` → email prefix → `player-{sub prefix}`.
-- `SupabaseAuthGuard` (`CanActivate`) — REST-side guard, used by `ProfilesController`. Reads
-  `Authorization: Bearer <token>`, calls the same `verifySupabaseToken`, and stamps
-  `request.userId` for the controller to read. Socket auth (`GameGateway.handleConnection`) does
-  **not** use this guard — it calls `verifySupabaseToken` directly, since Nest guards don't apply
-  to `handleConnection`.
-
----
-
-### `database/database.module.ts`
-
-**What it is:** `TypeOrmModule.forRoot(...)`, pointed at `DATABASE_URL` (Supabase's pooled
-Postgres connection string). SSL is forced on (`rejectUnauthorized: false`) since Supabase
-requires it and `pg` doesn't default to it. `synchronize` is on outside production — TypeORM
-auto-migrates the schema from entity decorators, no manual migration files yet.
-
-**There is now a real Postgres/TypeORM layer** — the previous version of this doc said "no
-Postgres, no Prisma, no ORM anywhere in this repo." That's no longer true; it's TypeORM, not
-Prisma, and it's wired into `AppModule` already.
-
----
-
-### `profiles/` — `profile.entity.ts`, `profiles.service.ts`, `profiles.controller.ts`, `profiles.module.ts`
-
-**What it is:** Durable player identity/stats, separate lifecycle from the per-match Redis player
-hashes. One row per Supabase Auth user (`Profile.id` = the Supabase `sub`), created lazily on
-first-ever connection (`ProfilesService.findOrCreate`, called from
-`GameGateway.handleConnection`) — no separate signup flow needed.
-
-| Function                    | Purpose                                                                                                                                                     |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findOrCreate`             | Get-or-insert a profile row for a Supabase user id                                                                                                          |
-| `getProfile`               | Returns a `PublicProfile` (adds a computed `kdRatio` — deliberately **not** a stored column, so it can never drift from the raw counters)                |
-| `updateUsername`           | Patch a user's own username                                                                                                                                 |
-| `recordMatchResults`       | Bumps `totalKills`/`totalDeaths`/`matchesPlayed` for every real (non-bot) player in a room, called from `RoomsService.scheduleGameEnd`'s expiry callback |
-
-REST surface (`ProfilesController`, all behind `SupabaseAuthGuard`):
-
-| Route                    | Purpose                                                                                     |
-| ------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /profiles/me`      | Caller's own profile — id comes from the verified token, never the URL                     |
-| `GET /profiles/:userId` | Any player's public profile (for viewing others' rank/stats)                                |
-| `PATCH /profiles/me`    | Update own username                                                                          |
-
-`rank` exists as a column on `Profile` but nothing currently computes/writes it — it's always
-whatever `synchronize`'s default (`0`) leaves it at until a ranking job is built.
 
 ---
 
@@ -302,7 +212,7 @@ check as a third backstop for paths neither of the above can see.
 | `findAvailableRoom`              | Returns a room with `playerCount < MAX_PLAYERS` (20). `MIN_PLAYERS_TO_START` is now **1** — a solo player can start a match on their own (bots fill the rest); this is a change from the old ≥2 requirement.                          |
 | `removeRoom`                     | Deletes all `player:{roomId}:*` keys + `roomPlayers:{roomId}` + `roomMeta:{roomId}` + removes from `rooms` SET                                                                                                                        |
 | `setRoomStart` / `getRoomStart` | Persists/reads `{ startTime, duration }` into `roomMeta:{roomId}` — lets a client that joins mid-match (or reconnects) render an accurate countdown instead of assuming the match just started                                        |
-| `scheduleGameEnd`                | `setTimeout` (default 10 min) → calls the caller's `onExpiry` callback **first** (while player data is still in Redis, so stats/results can be read), **then** wipes the room's Redis state via `removeRoom`                       |
+| `scheduleGameEnd`                | `setTimeout` (default 10 min) → calls the caller's `onExpiry` callback **first** (while player data is still in Redis, so it can still be read), **then** wipes the room's Redis state via `removeRoom`                       |
 
 Constants live in `rooms.constants.ts`: `MAX_PLAYERS = 20`, `MIN_PLAYERS_TO_START = 1`.
 
@@ -489,21 +399,17 @@ logic — add a one-line passthrough here for any new Redis command rather than 
 ### `SocketStateService` — `src/game/socket-state/socket-state.service.ts`
 
 In-memory `Map<socketId, Socket>` for "who's currently connected." Intentionally **not** in Redis.
-Backs `GET /game/onlinePlayers` and the `debug:connections` socket event.
+Backs the `debug:connections` socket event.
 
 ### `GameController` — `src/game/game.controller.ts`
 
-REST: `GET /game/onlinePlayers` → `{ players: number }`. Still the only endpoint here — everything
-account/profile-related now lives in `ProfilesController` instead.
+Empty controller — no routes today.
 
 ### `GameService` — `src/game/game.service.ts`
 
 **Not gameplay logic.** A startup self-test (`OnModuleInit`) that exercises Rooms/Players/
 Matchmaking services against throwaway Redis keys and prints PASS/FAIL diagnostics, then cleans up
-after itself. **Its "Not yet implemented" list is stale** — it still says "Auth on socket connect —
-no session validation," "Stats flush on game-over — blocked on PrismaService," and "REST API — no
-controllers exist yet," all of which are now built (Supabase auth, TypeORM-backed match-result
-flush, `ProfilesController`). Don't trust that list; trust this document (and the code) instead.
+after itself.
 Safe to delete before shipping to prod.
 
 ### `GameLoggerService` — `src/common/logger/game-logger.service.ts`
@@ -524,9 +430,7 @@ intended for future use. Most services use `console.log`/`console.error` directl
 | `player:{roomId}:{botId}`     | HASH            | Same as above — bots are ordinary `Player` hashes (`isBot: 'true'`, `socketId` = `bot-<uuid>`/`Guest_<uuid>`) written by `BotsService.spawnBot`                                        | Same readers as real players — nothing filters bots out                                                                              |
 | `waitPool`                    | SET of socketId | `MatchmakingService.addToWaitPool/removeFromWaitPool/drainPool`                                                                                                                          | `MatchmakingService.getPoolCount`                                                                                                    |
 
-Player match-result stats (kills/deaths/matchesPlayed) live durably in **Postgres**
-(`profiles` table via TypeORM), not Redis — Redis player hashes are wiped by `removeRoom` at
-game-over, after `ProfilesService.recordMatchResults` has already flushed the numbers that matter.
+Kills and deaths live only in these hashes and are wiped by `removeRoom` at game-over.
 
 ---
 
@@ -534,12 +438,6 @@ game-over, after `ProfilesService.recordMatchResults` has already flushed the nu
 
 - **"Players can't find a match"** → `MatchmakingService` + `RoomsService.findAvailableRoom`. Note
   `MIN_PLAYERS_TO_START` is now 1 — a solo player should get a room immediately (filled with bots).
-- **"Connection immediately drops / auth error"** → check `handshake.auth.token` is actually being
-  sent by the client and is a live Supabase access token; `GameGateway.handleConnection` hard-rejects
-  anything else now, no guest fallback.
-- **"Profile doesn't exist / 404 on /profiles/me"** → `ProfilesService.findOrCreate` runs on
-  connect, not on first profile fetch — if it's missing, the socket connect either failed or
-  `DatabaseModule`/Postgres itself is down. Check server boot logs for TypeORM connection errors.
 - **"I don't see other players move"** → `PhysicsService` grid. Check the player was actually
   inserted into a cell (`updatePlayerCell`) — enrollment does this now, but any new spawn entry
   point needs to call it too or they'll be invisible to nearby lookups.
@@ -561,8 +459,6 @@ game-over, after `ProfilesService.recordMatchResults` has already flushed the nu
   both list the same three allowed origins (`localhost:3000`, `vynix-kohl.vercel.app`,
   `zentra-io.vercel.app`) and must both include `credentials: true` with an explicit origin list,
   never `'*'` together with credentials.
-- **"404 on some /game/... or /profiles/... route"** → check `GameController`/`ProfilesController`
-  — those two are still the only REST controllers in the app.
 - **"Bots aren't moving/shooting"** → check `BotsService.roomIntervals` has an entry for that room
   (only set if `fillRoom` spawned ≥1 bot); if the interval exists but bots are idle, check which
   FSM state they're in — `ROAMING` bots without a nearby cluster barely move (centroid collapses to
@@ -583,7 +479,3 @@ game-over, after `ProfilesService.recordMatchResults` has already flushed the nu
   firing and that `RemoteOpponents.tsx` is passing its `healthEvent` prop through unchanged to
   `Opponent.tsx`, which filters by id (see `client/ARCHITECTURE.md`'s Change Guide). The local
   player's own HUD bar is a separate path (targeted `hit`/`healthRegen` only) and isn't affected.
-- **"Match stats (K/D) not showing up on a profile"** → check `RoomsService.scheduleGameEnd`'s
-  `onExpiry` callback actually ran (10-minute timer) and that `ProfilesService.recordMatchResults`
-  didn't throw — it iterates real (non-bot) players only, reading `userId`/`kills`/`deaths` off the
-  Redis player hash *before* `removeRoom` wipes it.

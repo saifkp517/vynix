@@ -16,7 +16,6 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 
 interface Player {
   socketId: string;
-  userId: string;
   room: string;
   username: string;
   position: Vector3;

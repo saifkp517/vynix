@@ -3,9 +3,9 @@ import { create } from "zustand";
 interface PlayerStore {
   /**
    * The local player's chosen callsign for this session's matches — the value
-   * sent in `requestMatchmaking`. Defaults are derived from the Supabase
-   * identity in page.tsx (guest id / profile name / email); `edited` latches
-   * once the player types their own so the derivation stops overwriting it.
+   * sent in `requestMatchmaking`. Defaults to a random Guest_
+   * name set in page.tsx; `edited` latches once the player types their own so
+   * the default stops overwriting it.
    */
   username: string;
   edited: boolean;

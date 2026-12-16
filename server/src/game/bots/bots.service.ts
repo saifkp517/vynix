@@ -162,7 +162,6 @@ export class BotsService implements OnModuleDestroy {
 
     const bot: Player = {
       socketId: botId,
-      userId: botId,
       room: roomId,
       username: `${BOT_ID_PREFIX}${botId.slice(BOT_ID_PREFIX.length, BOT_ID_PREFIX.length + 6)}`,
       position: spawnPoint,
@@ -458,7 +457,6 @@ export class BotsService implements OnModuleDestroy {
     for (const id of nearbySocketIds) {
       server.to(id).emit('playerMoved', {
         id: botId,
-        userId: botId,
         username: bot.username,
         position: newPosition,
         velocity,
@@ -521,7 +519,6 @@ export class BotsService implements OnModuleDestroy {
       for (const id of nearbySocketIds) {
         server.to(id).emit('playerMoved', {
           id: botId,
-          userId: botId,
           username: bot.username,
           position: newPosition,
           velocity,

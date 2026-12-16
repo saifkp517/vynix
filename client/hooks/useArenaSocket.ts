@@ -368,7 +368,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // playerDataRef/remoteSnapshotRef (landmine 2: never a store for this).
     const handlePlayerMoved = (payload: {
       id: string;
-      userId?: string;
       username?: string;
       position: { x: number; y: number; z: number };
       velocity: { x: number; y: number; z: number };
@@ -382,7 +381,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
 
       playerDataRef.current[id] = {
-        user: payload.userId ?? id,
+        user: id,
         position: new Vector3(position.x, position.y, position.z),
         velocity: new Vector3(velocity.x, velocity.y, velocity.z),
         cameraDirection: new Vector3(cameraDirection.x, cameraDirection.y, cameraDirection.z),

@@ -43,7 +43,6 @@ export function useMatchmaking() {
       useRoomStore.getState().addPlayers([
         {
           socketId: player.id,
-          userId: player.id,
           room: "",
           position: player.position,
           velocity: player.velocity,

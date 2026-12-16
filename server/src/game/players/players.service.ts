@@ -55,7 +55,6 @@ export class PlayersService {
 
     return {
       socketId: data.socketId,
-      userId: data.userId,
       room: data.room,
 
       position: new Vector3(

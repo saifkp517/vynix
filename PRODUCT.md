@@ -12,8 +12,8 @@ Primary users are casual browser gamers: people who want a quick, free first-per
 shooter in a browser tab with no install, playing short sessions between other things. They arrive
 from a link or a search, expect to be in a match within seconds, and judge the product in the
 first minute on how it *feels* to move and shoot. A secondary audience of competitive .io-shooter
-players (Krunker, Shell Shockers) is served by the retention layer — persistent K/D, abilities,
-ranks — but the design target is casual-first.
+players (Krunker, Shell Shockers) is served by the retention layer — abilities and in-match
+scores — but the design target is casual-first.
 
 ## Product Purpose
 
@@ -39,10 +39,10 @@ FSM as real players) is a supporting differentiator.
 - Two surfaces today: the lobby/loadout menu (`client/app/page.tsx`) and the in-match arena
   (`client/app/forest/[id]/page.tsx`), which renders a React Three Fiber scene with an HUD
   overlay (health, ability cooldown, kill feed, chat, ping, scoreboard).
-- Match lifecycle: authenticate → "Find Match" → lobby fills (real players + trickled-in bots) →
-  10-minute match → game over → durable K/D flushed to the player's profile.
-- Every player is a real Supabase Auth account, including "Guest" players (anonymous auth
-  sessions). There is no fabricated guest mode.
+- Match lifecycle: land → "Find Match" → lobby fills (real players + trickled-in bots) →
+  10-minute match → game over. Nothing is saved afterward.
+- There is no login and there are no accounts. A player is a socket connection plus a callsign, which
+  defaults to a random `Guest_` name.
 - In-match key affordances players are taught via lobby tips: Q for invincibility ability,
   C to chat, right-click for the red-dot / ADS scope, canopy-jumping for ambushes, health
   regen when out of combat.
@@ -50,29 +50,24 @@ FSM as real players) is a supporting differentiator.
 ## Capabilities and Constraints
 
 - Existing stack: Next.js 15 (canary) App Router, React 19, React Three Fiber / drei / rapier,
-  Tailwind v4, Radix primitives, framer-motion, GSAP, Zustand, socket.io-client, Supabase JS.
+  Tailwind v4, Radix primitives, framer-motion, GSAP, Zustand, socket.io-client.
   Design work extends this stack rather than choosing one.
-- Real-time transport is a single socket.io connection multiplexing ~11 event flows; durable
-  identity/stats go over a separate REST API; auth is Supabase. Redis holds per-match state only
-  and is wiped at game over — nothing about a finished match is queryable afterward except the
-  profile K/D totals.
+- All client–server traffic is a single socket.io connection multiplexing ~11 event flows. Redis holds
+  per-match state only and is wiped at game over — nothing about a finished match is queryable
+  afterward. There is no database, so do not design lifetime stats, ranks or history.
 - No horizontal scaling: the server's spatial grid and lag-comp history are single-process
   memory. This caps concurrent load and is a known architectural limit, not a design concern
   directly, but it bounds how many "live players online" style numbers can ever be real.
-- `rank` exists on the profile record but nothing computes or writes it yet — do not surface a
-  rank value as if it were real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
-- Client username model has two distinct fields: a per-match **callsign** (not persisted,
-  re-derived each session) and a persisted account **profile username**. Any UI touching names
-  must respect that these are separate.
+- The only player name is a per-match **callsign**, not persisted: a page reload picks a new default.
 
 ## Brand Commitments
 
 - Player-facing name is **Zentra**, styled **Zentra.io** (the `.io` set in the accent gradient).
   "Vynix" is the internal repo name / codename only and must not appear in player-facing UI.
 - `client/public/images/background.png` — the forest key art — is a fixed reference point for the
-  lobby/auth visual world and should be preserved as the anchor of that surface.
+  lobby visual world and should be preserved as the anchor of that surface.
 - The forest map itself (baked vegetation in `client/public/POS.json`, canopy/terrain geometry
   in `shared/treeConstants.ts`) is the established in-game visual world.
 - Voice in existing copy is terse and game-native ("Enter the arena", "Choose a callsign...",
@@ -82,8 +77,7 @@ FSM as real players) is a supporting differentiator.
 
 - Working game client and server; two live deploy origins referenced in code
   (`vynix-kohl.vercel.app`, `zentra-io.vercel.app`).
-- Real player stats exist per account (`totalKills`, `totalDeaths`, `matchesPlayed`, derived
-  `kdRatio`) and are shown in the lobby.
+- No lifetime player stats exist; kills and deaths are per match only.
 - No testimonials, player-count claims, press, reviews, or benchmark numbers exist — future
   work must not fabricate "N players online", "trusted by", ratings, or similar social proof.
 - Leaderboard and Friends are deliberately unbuilt and shown as "Coming Soon" / post-beta.
@@ -99,8 +93,7 @@ FSM as real players) is a supporting differentiator.
 3. **Feel over spectacle.** The differentiator is fidelity of control and hit-reg, not flashy
    menus. In-match HUD serves readability and reaction time first.
 4. **Honest beta.** Unbuilt features are shown as unbuilt; no fake stats, ranks, or social proof.
-5. **Two identities, kept straight.** Per-match callsign and persistent profile name are
-   distinct concepts and the UI must not blur them.
+5. **No accounts.** Never ask players to sign up or sign in; the callsign is the only identity.
 
 ## Accessibility & Inclusion
 

@@ -1,4 +1,4 @@
-import 'dotenv/config'; // must run before AppModule import — DatabaseModule reads process.env at module-load time
+import 'dotenv/config'; // must run before AppModule import — RedisModule reads process.env at module-load time
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
@@ -8,7 +8,7 @@ async function bootstrap() {
   app.enableCors({
     origin: ['http://localhost:3000', 'https://vynix-kohl.vercel.app', 'https://zentra-io.vercel.app'],
     credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    allowedHeaders: ['Content-Type'],
   });
 
   await app.listen(process.env.PORT ?? 4000);
