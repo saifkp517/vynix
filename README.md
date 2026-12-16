@@ -94,7 +94,8 @@ restored. A deploy restarts the server, which ends any match in progress.
 ## One-time setup
 
 1. Run `deploy/setup-vps.sh "<deploy public key>"` as root on the VPS.
-2. Proxy your domain's HTTPS traffic to `127.0.0.1:4000`, with WebSocket upgrades allowed.
+2. Point the domain at the VPS, run `deploy/setup-nginx.sh <domain>` there as root, then
+   `certbot --nginx -d <domain>` for HTTPS.
 3. In the GitHub repository settings, add the secrets `VPS_SSH_KEY` (the private key) and
    `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <domain>`), and the variable `GAME_DOMAIN`. Deploys are
    skipped until the variable exists.

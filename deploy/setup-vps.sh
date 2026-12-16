@@ -19,6 +19,8 @@ if ! systemctl is-active --quiet vynix && ss -Hltn "sport = :$port" | grep -q .;
 fi
 
 if ! ss -Hltn "sport = :6379" | grep -q .; then
+    # Keep Ubuntu from restarting the other app's services after the install.
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
     apt-get update
     apt-get install -y --no-install-recommends redis-server
 fi
