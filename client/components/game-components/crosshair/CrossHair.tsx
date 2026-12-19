@@ -173,7 +173,7 @@ export const Crosshair = React.memo(
           className="crosshair-container"
           ref={animationRef}
         >
-          {/* Main crosshair — hidden while scoped, but hit markers below stay visible */}
+          {/* Main crosshair — hit markers below stay visible even when it is hidden */}
           {!hidden && (
             <>
               <div className="crosshair-line horizontal-line"></div>

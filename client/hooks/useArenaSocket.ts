@@ -298,7 +298,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().setForestTarget([position.x, position.y, position.z]);
     };
 
-    // healthRegen / playerRespawned / abilityActivated — local-player-only
+    // healthRegen / playerRespawned — local-player-only
     // HUD state (GameInfo). Filtered against our own socket id since the
     // server broadcasts these room-wide.
     const handleHealthRegen = ({ id, health }: { id: string; health: number }) => {
@@ -313,7 +313,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
         useGameInfoStore.getState().setKillerName(null);
       }
       // Roomwide too — resets that player's health-bar overlay for everyone
-      // else (B5), same fan-out shape as handleAbilityActivated below.
+      // else (B5), same fan-out shape as handleShieldChanged below.
       remoteHealthEvent.emit('healthChanged', { id, health: health ?? 100 });
     };
 
@@ -326,21 +326,17 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       remoteHealthEvent.emit('healthChanged', payload);
     };
 
-    const handleAbilityActivated = ({
-      id,
-      invincibleUntil,
-      abilityCooldownUntil,
-    }: {
-      id: string;
-      invincibleUntil: number;
-      abilityCooldownUntil: number;
-    }) => {
-      // local half — GameInfo's own cooldown/invincibility HUD (B4)
-      if (id === socket.id) {
-        useGameInfoStore.getState().setAbilityState({ invincibleUntil, cooldownUntil: abilityCooldownUntil });
-      }
-      // remote half — fan out to whichever Opponent this id belongs to (B5)
-      remoteAbilityEvent.emit('abilityActivated', { id, invincibleUntil });
+    // shieldChanged — someone raised or lowered their shield. The local
+    // player's own state is already set optimistically by TPP, so this only
+    // fans out to whichever Opponent the id belongs to.
+    const handleShieldChanged = ({ id, up }: { id: string; up: boolean }) => {
+      if (id === socket.id) return;
+      remoteAbilityEvent.emit('shieldChanged', { id, up });
+    };
+
+    // hitBlocked — a shot landed on our raised shield; flash the arc.
+    const handleHitBlocked = () => {
+      useGameInfoStore.getState().bumpBlockSeq();
     };
 
     // receiveMessage — chat log; GameInfo renders the store's array directly.
@@ -441,7 +437,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('updateForest', handleUpdateForest);
     socket.on('healthRegen', handleHealthRegen);
     socket.on('playerRespawned', handlePlayerRespawned);
-    socket.on('abilityActivated', handleAbilityActivated);
+    socket.on('shieldChanged', handleShieldChanged);
+    socket.on('hitBlocked', handleHitBlocked);
     socket.on('receiveMessage', handleReceiveMessage);
     socket.on('youHit', handleYouHit);
     socket.on('playerMoved', handlePlayerMoved);
@@ -464,7 +461,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('updateForest', handleUpdateForest);
       socket.off('healthRegen', handleHealthRegen);
       socket.off('playerRespawned', handlePlayerRespawned);
-      socket.off('abilityActivated', handleAbilityActivated);
+      socket.off('shieldChanged', handleShieldChanged);
+      socket.off('hitBlocked', handleHitBlocked);
       socket.off('receiveMessage', handleReceiveMessage);
       socket.off('youHit', handleYouHit);
       socket.off('playerMoved', handlePlayerMoved);
@@ -522,8 +520,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  *                     |                                                 |   roomwide, from a hit or regen tick; drives
  *                     |                                                 |   every Opponent's floating health bar
  * healthRegen         | { health }                                      | useArenaSocket → gameInfoStore.health
- * abilityActivated    | { socketId, ability, ... }                      | useArenaSocket — local half → gameInfoStore,
- *                     |                                                 |   remote half → remoteAbilityEvent
+ * shieldChanged       | { id, up }                                      | useArenaSocket → remoteAbilityEvent (remote players only)
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players
  * playerMoved         | { id, position, velocity, cameraDirection }     | useArenaSocket → playerDataRef / remoteSnapshotRef
  * playerDisconnected  | { id }                                         | useArenaSocket → removeRemotePlayer

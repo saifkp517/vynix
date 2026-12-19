@@ -1,4 +1,4 @@
-// Local player's HUD/combat state (ammo, scope, health, ability, chat,
+// Local player's HUD/combat state (ammo, shield, health, chat,
 // hit-flash trigger). Written by useArenaSocket and Gun.tsx; read by GameInfo.
 import { create } from 'zustand';
 
@@ -9,11 +9,6 @@ export interface ChatMessage {
     timestamp: Date;
 }
 
-export interface AbilityState {
-    invincibleUntil: number;
-    cooldownUntil: number;
-}
-
 interface GameInfoStateType {
     roomId: string | null;
     userid: string | null;
@@ -22,22 +17,23 @@ interface GameInfoStateType {
     resetAmmo: (maxAmmo: number) => void;
     kills: number;
     setKills: (kills: number) => void;
-    isScoped: boolean;
-    scopeLevel: number;
-    // Percentage of the scope's zoom range, for display. The raw magnification
-    // (scopeLevel) is engine-facing only and never surfaced to the player.
-    scopePercent: number;
-    setScope: (isScoped: boolean, scopeLevel: number, scopePercent: number) => void;
+    // True while the local player holds their shield up (right mouse held).
+    // Set optimistically by TPP the moment the button goes down, so the gun
+    // stops firing immediately rather than waiting on the server round trip.
+    shieldUp: boolean;
+    setShieldUp: (shieldUp: boolean) => void;
+    // Bumped when the server reports a shot blocked by our shield ('hitBlocked');
+    // the shield arc flashes on change.
+    blockSeq: number;
+    bumpBlockSeq: () => void;
 
     // Local player's HUD state, pushed here by useArenaSocket ('hit',
-    // 'healthRegen', 'playerRespawned', 'abilityActivated', 'playerDead').
+    // 'healthRegen', 'playerRespawned', 'playerDead').
     // GameInfo reads these instead of listening to the socket directly.
     health: number;
     setHealth: (health: number) => void;
     killerName: string | null;
     setKillerName: (killerName: string | null) => void;
-    abilityState: AbilityState;
-    setAbilityState: (abilityState: AbilityState) => void;
 
     // Bumped on every 'hit' the local player takes, alongside health. GameInfo
     // watches this to spawn its screen-flash effect — a plain trigger ref
@@ -62,18 +58,15 @@ export const useGameInfoStore = create<GameInfoStateType>((set) => ({
   resetAmmo: (maxAmmo: number) => set({ ammo: maxAmmo }),
   kills: 0,
   setKills: (kills) => set({ kills }),
-  isScoped: false,
-  scopeLevel: 1,
-  scopePercent: 0,
-  setScope: (isScoped, scopeLevel, scopePercent) =>
-    set({ isScoped, scopeLevel, scopePercent }),
+  shieldUp: false,
+  setShieldUp: (shieldUp) => set({ shieldUp }),
+  blockSeq: 0,
+  bumpBlockSeq: () => set((s) => ({ blockSeq: s.blockSeq + 1 })),
 
   health: 100,
   setHealth: (health) => set({ health }),
   killerName: null,
   setKillerName: (killerName) => set({ killerName }),
-  abilityState: { invincibleUntil: 0, cooldownUntil: 0 },
-  setAbilityState: (abilityState) => set({ abilityState }),
 
   hitSeq: 0,
   lastHitRayOrigin: null,

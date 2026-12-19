@@ -50,7 +50,9 @@ export function getTopCanopyYOffset(): number {
 export const TreeVisual: React.FC<{
     positions: Vegetation[],
     getGroundHeight: (x: number, z: number) => number;
-}> = ({ positions, getGroundHeight }) => {
+    /** Aerial roots are decorative only; phones skip them entirely. */
+    showRoots?: boolean;
+}> = ({ positions, getGroundHeight, showRoots = true }) => {
 
     // Create realistic tree geometries
     const geometry = useMemo(() => {
@@ -235,95 +237,179 @@ export const TreeVisual: React.FC<{
         return texture;
     }
 
-    // Mesh references
+    // Group the bubble's trees into square world-space cells. Each tree lands
+    // in exactly one cell (floor of its x/z), so chunking never drops or
+    // duplicates a tree. A cell's array keeps its identity across refreshes
+    // while its membership is unchanged, so untouched chunks don't re-place
+    // their instances or recompute bounds when only the bubble's far edge moves.
+    const chunkCacheRef = useRef<Map<string, { sig: string; trees: Vegetation[] }>>(new Map());
+    const chunks = useMemo(() => {
+        const cells = new Map<string, Vegetation[]>();
+        for (const tree of positions) {
+            const key = `${Math.floor(tree.position[0] / CHUNK_SIZE)},${Math.floor(tree.position[2] / CHUNK_SIZE)}`;
+            let list = cells.get(key);
+            if (!list) {
+                list = [];
+                cells.set(key, list);
+            }
+            list.push(tree);
+        }
+
+        const prev = chunkCacheRef.current;
+        const next = new Map<string, { sig: string; trees: Vegetation[] }>();
+        const result: { key: string; trees: Vegetation[] }[] = [];
+        cells.forEach((trees, key) => {
+            const sig = trees.map(t => t.id ?? `${t.position[0]},${t.position[2]}`).join('|');
+            const cached = prev.get(key);
+            const entry = cached && cached.sig === sig ? cached : { sig, trees };
+            next.set(key, entry);
+            result.push({ key, trees: entry.trees });
+        });
+        chunkCacheRef.current = next;
+        return result;
+    }, [positions]);
+
+    return (
+        <group>
+            {chunks.map(chunk => (
+                <TreeChunk
+                    key={`${chunk.key}:${chunk.trees.length}`}
+                    positions={chunk.trees}
+                    geometry={geometry}
+                    materials={materials}
+                    getGroundHeight={getGroundHeight}
+                    showRoots={showRoots}
+                />
+            ))}
+        </group>
+    );
+};
+
+const CHUNK_SIZE = 50;
+const ROOTS_PER_TREE = 12;
+
+// Small seeded PRNG (mulberry32) so per-tree decoration is a pure function of
+// the tree's position instead of Math.random(), which re-rolled on every
+// bubble refresh and made roots/canopy rotation visibly jump.
+function mulberry32(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function seedFromPosition(x: number, z: number): number {
+    return (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+}
+
+type TreeGeometries = {
+    mainTrunk: THREE.BufferGeometry;
+    aerialRoot: THREE.BufferGeometry;
+    topCanopy: THREE.BufferGeometry;
+    canopyPlate: THREE.BufferGeometry;
+};
+type TreeMaterials = {
+    trunkMaterial: THREE.Material;
+    rootMaterial: THREE.Material;
+    canopyBaseMaterial: THREE.Material;
+    plateMaterial: THREE.Material;
+};
+
+// One grid cell's worth of trees: its own four InstancedMeshes sharing the
+// geometry/materials owned by TreeVisual. Bounds are recomputed after the
+// instance matrices are written, so three's frustum culling (which in r175
+// uses the InstancedMesh's own boundingSphere, lazily computed once and then
+// cached) sees the real extent of this cell's instances rather than a stale
+// or origin-based sphere.
+const TreeChunk: React.FC<{
+    positions: Vegetation[];
+    geometry: TreeGeometries;
+    materials: TreeMaterials;
+    getGroundHeight: (x: number, z: number) => number;
+    showRoots: boolean;
+}> = ({ positions, geometry, materials, getGroundHeight, showRoots }) => {
     const mainTrunkRef = useRef<THREE.InstancedMesh>(null);
     const aerialRootsRef = useRef<THREE.InstancedMesh>(null);
     const topCanopyRef = useRef<THREE.InstancedMesh>(null);
     const canopyPlateRef = useRef<THREE.InstancedMesh>(null);
     const dummy = useMemo(() => new THREE.Object3D(), []);
 
-    // No wind-sway animation on either canopy layer: both are now solid,
+    // No wind-sway animation on either canopy layer: both are solid,
     // collidable objects (see TreeColliders), placed once and never moved.
-    // The old per-frame wind sway (and the medium/small layers it drove) used
-    // Math.random()-seeded jitter computed independently on every client, so
-    // no two players ever agreed on exactly where the crown was — harmless
-    // while purely decorative, but not once it needs to be shootable/
-    // standable the same way for everyone. Static + deterministic keeps the
-    // visible mesh and the solid collider in permanent agreement, same
-    // reasoning as canopyPlate already used.
 
     useEffect(() => {
-        if (!mainTrunkRef.current || !aerialRootsRef.current ||
-            !topCanopyRef.current || !canopyPlateRef.current) return;
+        const trunk = mainTrunkRef.current;
+        const roots = aerialRootsRef.current;
+        const top = topCanopyRef.current;
+        const plate = canopyPlateRef.current;
+        if (!trunk || !top || !plate || (showRoots && !roots)) return;
 
-        // For each tree position
+        const trunkHalfHeight = (geometry.mainTrunk as THREE.CylinderGeometry).parameters.height / 2;
+
         positions.forEach((treePos, i) => {
             const { position, rotation, scale } = treePos;
             const baseScale = scale * 1.2;
+            const rand = mulberry32(seedFromPosition(position[0], position[2]));
 
             const groundHeight = getGroundHeight(position[0], position[2]);
 
             // --------- Main trunk ----------
             // CylinderGeometry is centered on its own origin, so the trunk
             // must be raised by half its (scaled) height to sit on top of
-            // the ground rather than being bisected by it. Roots/canopy
-            // below are already anchored relative to groundHeight as the
-            // trunk's base, so only the trunk's own placement needed this.
-            const trunkHalfHeight = (geometry.mainTrunk as THREE.CylinderGeometry).parameters.height / 2;
+            // the ground rather than being bisected by it.
             dummy.position.set(position[0], groundHeight + trunkHalfHeight * baseScale, position[2]);
             dummy.rotation.set(0, rotation, 0);
             dummy.scale.set(baseScale, baseScale, baseScale);
             dummy.updateMatrix();
-            mainTrunkRef.current ? mainTrunkRef.current.setMatrixAt(i, dummy.matrix) : null;
+            trunk.setMatrixAt(i, dummy.matrix);
 
-            // --------- Aerial roots ---------
-            // Create multiple aerial roots around the trunk
-            const numRoots = 12;
-            for (let r = 0; r < numRoots; r++) {
-                const rootIndex = i * numRoots + r;
-                const angle = (r / numRoots) * Math.PI * 2 + rotation;
-                const radiusOffset = 1.0 + Math.random() * 0.5;
-                const heightOffset = -1.0 + Math.random() * 2.0;
+            // --------- Aerial roots (decorative only: no collider, no shot blocking) ---------
+            if (roots) {
+                for (let r = 0; r < ROOTS_PER_TREE; r++) {
+                    const rootIndex = i * ROOTS_PER_TREE + r;
+                    const angle = (r / ROOTS_PER_TREE) * Math.PI * 2 + rotation;
+                    const radiusOffset = 1.0 + rand() * 0.5;
+                    const heightOffset = -1.0 + rand() * 2.0;
 
-                dummy.position.set(
-                    position[0] + Math.sin(angle) * radiusOffset * baseScale,
-                    groundHeight + heightOffset * baseScale,
-                    position[2] + Math.cos(angle) * radiusOffset * baseScale
-                );
+                    dummy.position.set(
+                        position[0] + Math.sin(angle) * radiusOffset * baseScale,
+                        groundHeight + heightOffset * baseScale,
+                        position[2] + Math.cos(angle) * radiusOffset * baseScale
+                    );
 
-                // Angle roots slightly outward from the center
-                dummy.rotation.set(
-                    Math.random() * 0.2 - 0.1,
-                    angle + Math.PI,
-                    Math.random() * 0.2 - 0.1
-                );
+                    // Angle roots slightly outward from the center
+                    dummy.rotation.set(
+                        rand() * 0.2 - 0.1,
+                        angle + Math.PI,
+                        rand() * 0.2 - 0.1
+                    );
 
-                // Varied scales for natural look
-                const rootScale = baseScale * (0.3 + Math.random() * 0.3);
-                dummy.scale.set(rootScale, baseScale * (0.8 + Math.random() * 0.4), rootScale);
+                    // Varied scales for natural look
+                    const rootScale = baseScale * (0.3 + rand() * 0.3);
+                    dummy.scale.set(rootScale, baseScale * (0.8 + rand() * 0.4), rootScale);
 
-                dummy.updateMatrix();
-                if (rootIndex < positions.length * numRoots) {
-                    aerialRootsRef.current ? aerialRootsRef.current.setMatrixAt(rootIndex, dummy.matrix) : null;
+                    dummy.updateMatrix();
+                    roots.setMatrixAt(rootIndex, dummy.matrix);
                 }
             }
 
             // --------- Canopy plate (spherical, at original position) ---------
-            // Create the distinctive horizontal spread of a banyan tree.
             // Deliberately NOT lifted with the crown cluster below — this is
             // the low, wide understory layer meant to hide the trunk and
-            // merge with neighboring trees into a dense canopy ceiling,
-            // rather than track the (now much taller) trunk's top.
+            // merge with neighboring trees into a dense canopy ceiling.
             dummy.position.set(position[0], groundHeight + getCanopyYOffset(treePos) * baseScale, position[2]);
-            dummy.rotation.set(0, rotation + Math.random() * 0.5, 0);
+            dummy.rotation.set(0, rotation + rand() * 0.5, 0);
             dummy.scale.set(baseScale * 8.0, baseScale * 1.6, baseScale * 8.0); // Wide and fat, not a thin flat leaf
             dummy.updateMatrix();
-            canopyPlateRef.current ? canopyPlateRef.current.setMatrixAt(i, dummy.matrix) : null;
+            plate.setMatrixAt(i, dummy.matrix);
 
             // --------- Top canopy (crown cluster) ---------
-            // Deterministic, like canopyPlate: no Math.random() in position
-            // or rotation, so every client places (and collides with) it
-            // identically. `canopyLift` is folded into TOP_CANOPY_Y_OFFSET.
+            // Deterministic, like canopyPlate: every client places (and
+            // collides with) it identically.
             dummy.position.set(position[0], groundHeight + getTopCanopyYOffset() * baseScale, position[2]);
             dummy.rotation.set(0, rotation, 0);
             dummy.scale.set(
@@ -332,15 +418,18 @@ export const TreeVisual: React.FC<{
                 baseScale * TOP_CANOPY_SCALE[2]
             );
             dummy.updateMatrix();
-            topCanopyRef.current ? topCanopyRef.current.setMatrixAt(i, dummy.matrix) : null;
+            top.setMatrixAt(i, dummy.matrix);
         });
 
-        // Update all instance matrices
-        mainTrunkRef.current.instanceMatrix.needsUpdate = true;
-        aerialRootsRef.current.instanceMatrix.needsUpdate = true;
-        topCanopyRef.current.instanceMatrix.needsUpdate = true;
-        canopyPlateRef.current.instanceMatrix.needsUpdate = true;
-    }, [positions]);
+        // Update all instance matrices, then recompute bounds so frustum
+        // culling uses this chunk's actual extent.
+        const meshes = [trunk, top, plate, ...(roots ? [roots] : [])];
+        for (const mesh of meshes) {
+            mesh.instanceMatrix.needsUpdate = true;
+            mesh.computeBoundingBox();
+            mesh.computeBoundingSphere();
+        }
+    }, [positions, showRoots, geometry, getGroundHeight, dummy]);
 
     return (
         <group>
@@ -350,17 +439,17 @@ export const TreeVisual: React.FC<{
                 args={[geometry.mainTrunk, materials.trunkMaterial, positions.length]}
                 castShadow
                 receiveShadow
-                frustumCulled={false}
             />
 
-            {/* Aerial roots - characteristic of banyan trees */}
-            <instancedMesh
-                ref={aerialRootsRef}
-                args={[geometry.aerialRoot, materials.rootMaterial, positions.length * 12]}
-                castShadow
-                receiveShadow
-                frustumCulled={false}
-            />
+            {/* Aerial roots - characteristic of banyan trees (skipped on touch) */}
+            {showRoots && (
+                <instancedMesh
+                    ref={aerialRootsRef}
+                    args={[geometry.aerialRoot, materials.rootMaterial, positions.length * ROOTS_PER_TREE]}
+                    castShadow
+                    receiveShadow
+                />
+            )}
 
             {/* Spherical canopy structure */}
             <instancedMesh
@@ -368,7 +457,6 @@ export const TreeVisual: React.FC<{
                 args={[geometry.canopyPlate, materials.plateMaterial, positions.length]}
                 castShadow
                 receiveShadow
-                frustumCulled={false}
             />
 
             {/* Top canopy (crown cluster) */}
@@ -377,7 +465,6 @@ export const TreeVisual: React.FC<{
                 args={[geometry.topCanopy, materials.canopyBaseMaterial, positions.length]}
                 castShadow
                 receiveShadow
-                frustumCulled={false}
             />
         </group>
     );

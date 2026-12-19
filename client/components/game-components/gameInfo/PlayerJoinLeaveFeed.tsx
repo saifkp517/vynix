@@ -43,7 +43,7 @@ const PlayerJoinLeaveFeed: React.FC<PlayerJoinLeaveFeedProps> = ({ events }) => 
                 item.type === "join"
                   ? "bg-green-500/10 text-green-200"
                   : "bg-red-500/10 text-red-200"
-              } backdrop-blur-sm`}
+              }`}
           >
             {item.message}
           </motion.div>
