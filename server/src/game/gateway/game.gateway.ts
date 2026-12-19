@@ -1,3 +1,4 @@
+import { PotionsService } from '../combat/potions.service';
 import { corsOrigins } from '../../cors-origins';
 import {
     ConnectedSocket,
@@ -62,6 +63,7 @@ export class GameGateway
         private readonly movementService: MovementService,
         private readonly combatService: CombatService,
         private readonly fireballService: FireballService,
+        private readonly potionsService: PotionsService,
         private readonly physicsService: PhysicsService,
         private readonly botsService: BotsService,
     ) {}
@@ -120,6 +122,7 @@ export class GameGateway
         this.physicsService.removeFromGrid(socket.id);
         this.fireballService.forgetCaster(socket.id);
         this.combatService.forgetPlayer(socket.id);
+        this.potionsService.forgetPlayer(socket.id);
         void this.matchmakingService.removeFromWaitPool(socket.id);
 
         const roomId = socket.data?.roomId as string | undefined;
@@ -190,6 +193,17 @@ export class GameGateway
         socket.emit('pong-check', clientTime);
     }
 
+    // The game page asks once it is listening: the flasks and active effects
+    // (the room-start broadcast can arrive before the page mounts).
+    @SubscribeMessage('requestPotions')
+    async handleRequestPotions(@ConnectedSocket() socket: PlayerSocket) {
+        const roomId = socket.data?.roomId as string | undefined;
+        if (!roomId) return;
+        this.potionsService.startRoom(roomId, this.server); // no-op once running
+        const roomPlayers = await this.playersService.getAllPlayersFromRoom(roomId);
+        socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
+    }
+
     // ─────────────────────── MATCHMAKING ───────────────────────
 
     @SubscribeMessage('requestMatchmaking')
@@ -235,6 +249,7 @@ export class GameGateway
 
         await this.botsService.fillRoom(roomId, BOT_FILL_TARGET, this.server);
         this.combatService.startRegen(roomId, this.server);
+        this.potionsService.startRoom(roomId, this.server);
 
         const gameDurationMs = 10 * 60_000;
         const startTime = Date.now();
@@ -244,6 +259,7 @@ export class GameGateway
         this.roomsService.scheduleGameEnd(roomId, async (expiredRoomId) => {
             this.botsService.stopRoom(expiredRoomId);
             this.combatService.stopRegen(expiredRoomId);
+            this.potionsService.stopRoom(expiredRoomId);
             this.server.to(expiredRoomId).emit('gameOver');
         }, gameDurationMs);
     }
@@ -391,6 +407,8 @@ export class GameGateway
         const roomPlayers =
             await this.playersService.getAllPlayersFromRoom(roomId);
         socket.emit('roomSnapshot', { roomPlayers });
+        // Potion flasks and active potion effects in the room.
+        socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
         // Streak levels of players already in the room (rune rings, fireball colours).
         for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
             socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });

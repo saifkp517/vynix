@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { VOLATILE_BLAST_SCALE, VOLATILE_DAMAGE_SCALE } from '../../../../shared/potions';
+import { PotionsService } from './potions.service';
 import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
@@ -117,6 +119,7 @@ export class CombatService {
     private readonly redisService: RedisService,
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
+    private readonly potionsService: PotionsService,
   ) {}
 
   private playerKey(roomId: string, socketId: string) {
@@ -214,13 +217,19 @@ export class CombatService {
     directTargetId: string | null;
     server: Server;
     players?: Record<string, Player>;
+    /** Overrides the caster's level blast size (volatile flask: 3x). */
+    radiusScale?: number;
+    /** Overrides the caster's level damage multiplier (volatile flask: 2x). */
+    damageScale?: number;
+    /** Shields don't help (volatile flask). */
+    ignoreShields?: boolean;
   }): Promise<ExplosionResult> {
     const { roomId, caster, center, directTargetId, server } = params;
     const players = params.players ?? (await this.playersService.getAllPlayersFromRoom(roomId));
     const result: ExplosionResult = { hits: [], knockbacks: [], blocked: [] };
     const casterLevel = this.levelOf(caster.id);
-    const radiusScale = LEVEL_BLAST_RADIUS[casterLevel];
-    const damageScale = LEVEL_DAMAGE[casterLevel];
+    const radiusScale = params.radiusScale ?? LEVEL_BLAST_RADIUS[casterLevel];
+    const damageScale = params.damageScale ?? LEVEL_DAMAGE[casterLevel];
 
     for (const [playerId, player] of Object.entries(players)) {
       if (player.isDead) continue;
@@ -241,7 +250,7 @@ export class CombatService {
         if (this.physicsService.isPathOccluded(center, toTarget, distance)) continue;
       }
 
-      if (playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
+      if (!params.ignoreShields && playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
         result.blocked.push(playerId);
         server.to(playerId).emit('hitBlocked', { rayOrigin: center });
         continue;
@@ -364,10 +373,41 @@ export class CombatService {
       });
 
       this.recordKill(roomId, shooter, playerId, player.username, server);
+
+      // Volatile flask: the dead player blows up where they fell, hurting
+      // (and pushing) everyone around them, their killer included.
+      if (this.potionsService.onDeath(roomId, playerId, server)) {
+        void this.volatileBlast(roomId, playerId, player.username, server);
+      }
       this.scheduleRespawn(key, roomId, playerId, server);
       return true;
     }
     return false;
+  }
+
+  private async volatileBlast(roomId: string, playerId: string, username: string, server: Server): Promise<void> {
+    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    const self = players[playerId];
+    if (!self) return;
+    const center = self.position.clone().setY(self.position.y - PLAYER_HITBOX_Y_OFFSET);
+    const result = await this.resolveExplosion({
+      roomId,
+      caster: { id: playerId, username, isBot: self.isBot },
+      center,
+      directTargetId: null,
+      server,
+      players,
+      radiusScale: VOLATILE_BLAST_SCALE,
+      damageScale: VOLATILE_DAMAGE_SCALE,
+      ignoreShields: true,
+    });
+    server.to(roomId).emit('fireballExploded', {
+      id: `volatile-${playerId}-${Date.now()}`,
+      point: { x: center.x, y: center.y, z: center.z },
+      hits: result.hits,
+      volatile: true,
+      radiusScale: VOLATILE_BLAST_SCALE,
+    });
   }
 
   private scheduleRespawn(

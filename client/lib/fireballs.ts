@@ -184,11 +184,13 @@ export interface PendingExplosion {
   fizzled: boolean;
   /** Who cast it, so the explosion can take their level's colour and size. */
   casterId: string;
+  /** Blast size override (volatile flask), else 0 to use the caster's level. */
+  radiusScale: number;
 }
 
 const MAX_PENDING_EXPLOSIONS = 16;
 export const pendingExplosions: PendingExplosion[] = Array.from({ length: MAX_PENDING_EXPLOSIONS }, () => ({
-  x: 0, y: 0, z: 0, fizzled: false, casterId: '',
+  x: 0, y: 0, z: 0, fizzled: false, casterId: '', radiusScale: 0,
 }));
 let pendingCount = 0;
 
@@ -202,6 +204,7 @@ export interface FireballExplodedPayload {
   id: string;
   point: Vec3Like;
   fizzled?: boolean;
+  radiusScale?: number;
 }
 
 /** 'fireballExploded': drop the fireball and queue its explosion for drawing. */
@@ -219,6 +222,7 @@ export function onFireballExploded(p: FireballExplodedPayload) {
     e.x = p.point.x; e.y = p.point.y; e.z = p.point.z;
     e.fizzled = p.fizzled === true;
     e.casterId = casterId;
+    e.radiusScale = p.radiusScale ?? 0;
   }
 }
 

@@ -96,8 +96,8 @@ function emitParticle(
   p.r = color.r; p.g = color.g; p.b = color.b;
 }
 
-interface Flash { active: boolean; x: number; y: number; z: number; age: number; level: number; }
-const flashes: Flash[] = Array.from({ length: MAX_FLASHES }, () => ({ active: false, x: 0, y: 0, z: 0, age: 0, level: 1 }));
+interface Flash { active: boolean; x: number; y: number; z: number; age: number; level: number; scale: number; }
+const flashes: Flash[] = Array.from({ length: MAX_FLASHES }, () => ({ active: false, x: 0, y: 0, z: 0, age: 0, level: 1, scale: 1 }));
 let nextFlash = 0;
 
 interface Scorch { active: boolean; x: number; y: number; z: number; nx: number; ny: number; nz: number; age: number; size: number; }
@@ -115,8 +115,8 @@ const _normal = new Vector3();
 const _grad = { x: 0, z: 0 };
 const ZERO_SCALE = new Matrix4().makeScale(0, 0, 0);
 
-function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number, level: number) {
-  const scale = (fizzled ? 0.35 : 1) * LEVEL_BLAST_RADIUS[level];
+function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number, level: number, blastScale: number) {
+  const scale = (fizzled ? 0.35 : 1) * blastScale;
   const main = LEVEL_COLORS[level];
   const dark = LEVEL_DARK[level];
 
@@ -145,6 +145,7 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
   flash.x = x; flash.y = y; flash.z = z;
   flash.age = fizzled ? FLASH_LIFE_S * 0.6 : 0;
   flash.level = level;
+  flash.scale = blastScale;
 
   if (fizzled) return;
 
@@ -159,7 +160,7 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
     s.x = x; s.y = ground + 0.12; s.z = z;
     s.nx = _normal.x; s.ny = _normal.y; s.nz = _normal.z;
     s.age = 0;
-    s.size = SCORCH_RADIUS * LEVEL_BLAST_RADIUS[level] * (0.85 + Math.random() * 0.3);
+    s.size = SCORCH_RADIUS * blastScale * (0.85 + Math.random() * 0.3);
   }
 
   // Camera shake, scaled by distance (the cap is MAX_SHAKE in lib/fireballs).
@@ -244,7 +245,11 @@ export const FireballRenderer: React.FC = () => {
     // Explosions queued by the socket since the last frame.
     while (explosionsPending() > 0) {
       const e = takeExplosion();
-      if (e) explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, levelOf(e.casterId));
+      if (e) {
+        // Volatile flask blasts are red and use their own (3x) size.
+        const level = e.radiusScale ? 3 : levelOf(e.casterId);
+        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, level, e.radiusScale || LEVEL_BLAST_RADIUS[level]);
+      }
     }
 
     const { cores, glows, particles: pm, flashes: fm, scorch } = meshes;
@@ -331,7 +336,7 @@ export const FireballRenderer: React.FC = () => {
       const t = f.age / FLASH_LIFE_S;
       const ease = 1 - (1 - t) * (1 - t);
       _pos.set(f.x, f.y, f.z);
-      _scale.setScalar(EXPLOSION_RADIUS * LEVEL_BLAST_RADIUS[f.level] * (0.2 + 0.8 * ease));
+      _scale.setScalar(EXPLOSION_RADIUS * f.scale * (0.2 + 0.8 * ease));
       fm.setMatrixAt(i, _m.compose(_pos, _qId, _scale));
       const k = (1 - t) * (1 - t) * 0.9;
       _color.copy(LEVEL_COLORS[f.level]).multiplyScalar(k);
