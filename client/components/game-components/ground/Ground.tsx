@@ -4,7 +4,7 @@
 // built from the height function shared with the server (shared/terrain.ts).
 import { useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Forest } from "../forest/ForestGenerator";
 import { useRoomStore } from "@/hooks/useRoomStore";
@@ -254,6 +254,7 @@ const GroundBase: React.FC<GroundProps> = ({
 
     logger.onStatusChange(statusChangeListenerId, handleStatusChange);
 
+
     return () => {
       logger.offStatusChange(statusChangeListenerId);
     };
@@ -351,13 +352,20 @@ const GroundBase: React.FC<GroundProps> = ({
   }), [getGroundHeight, addObstacleRef, removeObstacleRef]);
 
   // The ground counts as loaded once the chunks around the spawn point exist.
-  const onTerrainReady = useMemo(
-    () => () => {
-      logger.logStatus('Terrain Deformation', 'loaded');
-      markLoaded();
-    },
-    [markLoaded],
-  );
+  // TerrainMesh reports that from its own mount effect, which runs before
+  // this component's effects (useComponentLogger would then reset 'Ground'
+  // to 'loading' and the loading overlay, which covers the touch controls,
+  // would never clear). So record it in state and mark loaded from an
+  // effect here instead.
+  const [terrainReady, setTerrainReady] = useState(false);
+  const onTerrainReady = useCallback(() => setTerrainReady(true), []);
+  useEffect(() => {
+    if (!terrainReady) return;
+    logger.logStatus('Terrain Deformation', 'loaded');
+    markLoaded();
+    // markLoaded is recreated every render; run once per ready flip.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [terrainReady]);
   useEffect(() => {
     logger.logStatus('Terrain Deformation', 'loading');
     logger.logStatus('Ground Height Function', 'loaded');
