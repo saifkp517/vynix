@@ -1,7 +1,6 @@
 import React, { RefObject, useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
 import { useIsTouch } from "@/hooks/useIsTouch";
-import { getCompounds } from "@/lib/compounds";
 
 
 interface RadarUIProps {
@@ -11,7 +10,6 @@ interface RadarUIProps {
   cameraDirectionRef: RefObject<Vector3>;
 }
 interface player { playerId: string; x: number; y: number; distance: number; }
-interface radarCompound { id: string; x: number; y: number; }
 
 // Scratch vectors reused every frame so the rAF loop doesn't allocate.
 const toPlayerScratch = new Vector3();
@@ -88,7 +86,6 @@ export const RadarUI: React.FC<RadarUIProps> = ({
   };
 
   const [radarPlayers, setRadarPlayers] = useState<player[]>([]);
-  const [radarCompounds, setRadarCompounds] = useState<radarCompound[]>([]);
 
   // The enemy dot must rotate around the radar the instant the player's
   // mouse rotates the camera — that facing update happens every rendered
@@ -117,19 +114,6 @@ export const RadarUI: React.FC<RadarUIProps> = ({
           });
 
         setRadarPlayers(players);
-
-        // Compounds are fixed landmarks: plot them with the same angle/distance
-        // math as players, skipping any beyond the radar's range.
-        const landmarks: radarCompound[] = [];
-        for (const compound of getCompounds()) {
-          toPlayerScratch.set(compound.center[0], 0, compound.center[1]);
-          const distance = Math.hypot(compound.center[0] - myPosition.x, compound.center[1] - myPosition.z);
-          if (distance > maxWorldDistance) continue;
-          const angle = calculateAngleToPlayer(toPlayerScratch, myPosition, cameraDirection);
-          const { x, y } = angleDistanceToRadarCoords(angle, distance);
-          landmarks.push({ id: compound.id, x, y });
-        }
-        setRadarCompounds(landmarks);
       }
 
       frameId = requestAnimationFrame(tick);
@@ -235,20 +219,6 @@ export const RadarUI: React.FC<RadarUIProps> = ({
             top: radius - 8,
           }}
         />
-
-        {/* Compounds: small amber squares, fixed landmarks */}
-        {radarCompounds.map(({ id, x, y }) => (
-          <div
-            key={id}
-            className="absolute bg-amber-400/80 border border-amber-200/80"
-            style={{
-              width: isTouch ? 5 : 8,
-              height: isTouch ? 5 : 8,
-              left: radius + x - (isTouch ? 2.5 : 4),
-              top: radius + y - (isTouch ? 2.5 : 4),
-            }}
-          />
-        ))}
 
         {/* Other players */}
         {radarPlayers.map(({ playerId, x, y }) => (

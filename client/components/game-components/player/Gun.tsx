@@ -5,6 +5,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Raycaster, Vector3, Mesh, Group } from 'three';
+import { castShotRay } from '@/lib/shotRay';
 
 
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
@@ -238,16 +239,17 @@ const Gun: React.FC<GunProps> = ({
     const availableIndex = instanceData.current.findIndex(data => !data.active);
     if (availableIndex === -1) return;
 
+    // Tracer aims at whatever the shot really stops on (terrain and trunks, not
+    // canopies), the same thing the server resolves the shot against.
     raycaster.current.setFromCamera(mouse.current, camera);
 
     let bulletDirection = camera.getWorldDirection(new THREE.Vector3()).normalize();
-    const intersects = raycaster.current.intersectObjects(obstacles, false);
+    const aimHit = castShotRay(raycaster.current, raycaster.current.ray.origin, raycaster.current.ray.direction, obstacles);
 
     const barrelWorldPos = getBarrelWorldPos();
 
-    if (intersects.length > 0) {
-      const point = intersects[0].point;
-      bulletDirection = point.clone().sub(barrelWorldPos).normalize();
+    if (aimHit) {
+      bulletDirection = aimHit.point.clone().sub(barrelWorldPos).normalize();
     }
 
     const data = instanceData.current[availableIndex];
@@ -288,9 +290,9 @@ const Gun: React.FC<GunProps> = ({
     const barrelWorldPos = getBarrelWorldPos();
     const shootDirection = new Vector3();
     camera.getWorldDirection(shootDirection).normalize();
-    raycaster.current.set(camera.position, shootDirection);
-
-    const intersects = raycaster.current.intersectObjects(obstacles, true);
+    // Canopies are skipped and the terrain is tested (lib/shotRay.ts), so the
+    // impact here lands where the server's isPathOccluded would stop the shot.
+    const shotHit = castShotRay(raycaster.current, camera.position, shootDirection, obstacles);
 
     // Aim ray = the camera ray, unconditionally. This is the line the
     // crosshair actually covers in TPP, and it's what the server tests
@@ -303,12 +305,8 @@ const Gun: React.FC<GunProps> = ({
       timestamp: Date.now(),
     };
 
-    if (intersects.length > 0) {
-      const firstHit = intersects[0];
-      const hitPoint = firstHit.point;
-      const hitNormal = firstHit.face?.normal || new Vector3(0, 1, 0);
-      const worldNormal = hitNormal.clone().transformDirection(firstHit.object.matrixWorld);
-      createImpactParticles(hitPoint, worldNormal);
+    if (shotHit) {
+      createImpactParticles(shotHit.point, shotHit.normal);
     }
 
     emitShoot(userId, shootObject);

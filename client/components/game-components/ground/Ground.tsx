@@ -1,18 +1,19 @@
-// Terrain + drifting forest mesh. forestTarget comes from useRoomStore
+// Terrain + drifting forest. forestTarget comes from useRoomStore
 // (written by useArenaSocket's 'updateForest' handler); no socket import.
-import { useThree, useLoader, useFrame } from "@react-three/fiber";
-import { createNoise2D } from 'simplex-noise';
+// The ground itself is the faceted low-poly chunk mesh in TerrainMesh.tsx,
+// built from the height function shared with the server (shared/terrain.ts).
+import { useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
-import { useEffect, useMemo, useRef, forwardRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
-import { TextureLoader } from "three";
 import { Forest } from "../forest/ForestGenerator";
 import { useRoomStore } from "@/hooks/useRoomStore";
 import { Sky } from "@react-three/drei";
 import { Mountains } from "../elements/Mountains";
 import { RainEffect } from "../elements/Rain";
 import { getGraphicsLevel, getRainSettings } from "@/lib/graphicsSettings";
-import TallGrass from "../elements/Grass";
+import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN } from "./TerrainMesh";
+import { terrainHeight } from "../../../../shared/terrain";
 import Loot from "../player/Loot";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
 import type { Vegetation } from "@/app/types/types";
@@ -107,8 +108,6 @@ type GroundProps = {
   removeObstacleRef: (ref: THREE.Mesh) => void;
   onAllComponentsLoaded?: () => void;
   onComponentStatusChange?: (componentName: string, status: 'loading' | 'loaded' | 'failed' | 'unloaded', details?: { loadTime?: number; error?: string }) => void;
-  grassCount?: number;
-  grassRadius?: number;
 };
 
 // Enhanced ForestWrapper with logging
@@ -138,24 +137,6 @@ const ForestWrapper = memo(({ playerCenterRef, radius, density, getGroundHeight,
 });
 
 // Enhanced component wrappers
-const EnhancedTallGrass = memo((props: any) => {
-  const { markLoaded, markFailed } = useComponentLogger('TallGrass');
-
-  useEffect(() => {
-    try {
-      setTimeout(() => markLoaded(), 50);
-    } catch (error) {
-      markFailed(error as Error);
-    }
-  }, [markLoaded, markFailed]);
-
-  return (
-    <ComponentErrorBoundary componentName="TallGrass">
-      <TallGrass {...props} />
-    </ComponentErrorBoundary>
-  );
-});
-
 const EnhancedMountains = memo(({ addObstacleRef }: { addObstacleRef: (ref: THREE.Mesh | null) => void }) => {
   const { markLoaded, markFailed } = useComponentLogger('Mountains');
 
@@ -229,25 +210,22 @@ const EnhancedLoot = memo((props: any) => {
 });
 
 // Main Ground component implementation
-const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
+const GroundBase: React.FC<GroundProps> = ({
   children,
   fogDistance = 25,
   vegetationPositions,
-  fogColor = "#A8B8D0",
+  fogColor = "#b9d3ea",
   addObstacleRef,
   removeObstacleRef,
   playerCenterRef,
   onAllComponentsLoaded,
   onComponentStatusChange,
-  grassCount,
-  grassRadius
-}, ref) => {
+}) => {
 
   const componentsToTrack = [
     'Ground',
     'Textures',
     'Socket Connection',
-    'Roughness Texture Generation',
     'Ground Height Function',
     'Scene Fog',
     'Texture Processing',
@@ -257,7 +235,6 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
     'RainEffect',
     'Loot',
     'Forest', // Uncomment if ForestWrapper is used
-    'TallGrass' // Uncomment if TallGrass is used
   ];
 
   const statusChangeListenerId = useRef(`status-${Math.random().toString(36).slice(2)}`).current;
@@ -308,8 +285,6 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
 
 
   const { scene } = useThree();
-  const geometryRef = useRef<THREE.PlaneGeometry>(null);
-  const materialRef = useRef<THREE.MeshStandardMaterial>(null);
   // Server-pushed via 'updateForest'; useArenaSocket writes it into the store.
   const targetPosition = useRoomStore((s) => s.forestTarget);
   const rain = useMemo(
@@ -317,72 +292,16 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
     []
   );
   const initializedRef = useRef(false);
+  const isTouch = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
+  const terrainQuality = isTouch ? TOUCH_TERRAIN : DESKTOP_TERRAIN;
 
   // Main component logging
   const { markLoaded } = useComponentLogger('Ground');
 
 
-  // Roughness variation with logging
-  const roughnessVariation = useMemo(() => {
-    logger.logStatus('Roughness Texture Generation', 'loading');
-
-    try {
-      const noise2D = createNoise2D();
-      const size = 1024;
-      const data = new Uint8Array(size * size);
-
-      for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-          const value =
-            0.7 * noise2D(x / 40, y / 40) +
-            0.3 * noise2D(x / 10, y / 10);
-          const normalized = Math.floor((value + 1) * 127.5);
-          data[x + y * size] = normalized;
-        }
-      }
-
-      const texture = new THREE.DataTexture(
-        data, size, size, THREE.RedFormat, THREE.UnsignedByteType
-      );
-      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-      texture.repeat.set(1, 1);
-      texture.needsUpdate = true;
-
-      logger.logStatus('Roughness Texture Generation', 'loaded');
-      return texture;
-    } catch (error) {
-      logger.logStatus('Roughness Texture Generation', 'failed', error as Error);
-      return null;
-    }
-  }, []);
-
-  // Ground height function with logging
-  const SEED = 12345;
-  const getGroundHeight = useMemo(() => {
-    logger.logStatus('Ground Height Function', 'loading');
-
-    try {
-      const noise2D = createNoise2D(() => SEED);
-
-      const heightFunction = (x: number, z: number): number => {
-        const primaryFrequency = 0.005;
-        const secondaryFrequency = 0.01;
-        const amplitude = 25;
-        const noiseAmplitude = 3;
-
-        const baseHeight = noise2D(x * primaryFrequency, z * primaryFrequency) * amplitude;
-        const noise = noise2D(x * secondaryFrequency * 3.7, z * secondaryFrequency * 2.3) * noiseAmplitude;
-
-        return baseHeight + noise;
-      };
-
-      logger.logStatus('Ground Height Function', 'loaded');
-      return heightFunction;
-    } catch (error) {
-      logger.logStatus('Ground Height Function', 'failed', error as Error);
-      return (x: number, z: number) => 0; // Fallback function
-    }
-  }, []);
+  // Ground height: the one shared function (shared/terrain.ts), so the client
+  // and server always stand on exactly the same ground.
+  const getGroundHeight = terrainHeight;
 
   const groundHeightContextValue = useMemo(() => ({
     getGroundHeight
@@ -417,62 +336,7 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
   }, []);
 
   const sunMeshRef = useRef<THREE.Mesh>(null);
-  const sunPosition = useMemo(() => new THREE.Vector3(100, 1000, 100), []);
-
-  // Terrain deformation with logging
-  useEffect(() => {
-    logger.logStatus('Terrain Deformation', 'loading');
-
-    const geom = geometryRef.current;
-    if (!geom) {
-      logger.logStatus('Terrain Deformation', 'failed', new Error('No geometry ref'));
-      return;
-    }
-
-    if (geom.userData.deformed) {
-      logger.logStatus('Terrain Deformation', 'loaded');
-      return;
-    }
-
-    try {
-      const posAttr = geom.attributes.position;
-      const vertex = new THREE.Vector3();
-      let minHeight = Infinity;
-      let maxHeight = -Infinity;
-
-      for (let i = 0; i < posAttr.count; i++) {
-        vertex.fromBufferAttribute(posAttr, i);
-
-        const worldX = vertex.x;
-        const worldZ = -vertex.y;
-        const height = getGroundHeight(worldX, worldZ);
-
-        minHeight = Math.min(minHeight, height);
-        maxHeight = Math.max(maxHeight, height);
-
-        posAttr.setXYZ(i, vertex.x, vertex.y, height);
-      }
-
-      posAttr.needsUpdate = true;
-      geom.computeVertexNormals();
-      geom.computeBoundingBox();
-      geom.userData.deformed = true;
-
-      logger.logStatus('Terrain Deformation', 'loaded');
-      console.log(`Terrain deformed with height range: ${minHeight} to ${maxHeight}`);
-    } catch (error) {
-      logger.logStatus('Terrain Deformation', 'failed', error as Error);
-    }
-  }, [getGroundHeight]);
-
-  // Animation frame with logging
-  useFrame((state) => {
-    if (materialRef.current && roughnessVariation) {
-      roughnessVariation.offset.x = state.clock.elapsedTime * 0.01;
-      roughnessVariation.offset.y = state.clock.elapsedTime * 0.02;
-      roughnessVariation.needsUpdate = true;
-    }
-  });
+  const sunPosition = useMemo(() => new THREE.Vector3(260, 520, 180), []);
 
   // Forest props
   const forestProps = useMemo(() => ({
@@ -486,12 +350,18 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
     removeObstacleRef
   }), [getGroundHeight, addObstacleRef, removeObstacleRef]);
 
-  // Mark ground component as loaded when everything is ready
-  useEffect(() => {
-    if (geometryRef.current) {
+  // The ground counts as loaded once the chunks around the spawn point exist.
+  const onTerrainReady = useMemo(
+    () => () => {
+      logger.logStatus('Terrain Deformation', 'loaded');
       markLoaded();
-    }
-  }, [markLoaded]);
+    },
+    [markLoaded],
+  );
+  useEffect(() => {
+    logger.logStatus('Terrain Deformation', 'loading');
+    logger.logStatus('Ground Height Function', 'loaded');
+  }, []);
 
   return (
     <GroundHeightContext.Provider value={groundHeightContextValue}>
@@ -509,36 +379,21 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
 
       <EnhancedMountains addObstacleRef={addObstacleRef} />
 
-      {/* Terrain */}
-      <mesh
-        ref={ref}
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0, 0]}
-        receiveShadow
-      >
-        <planeGeometry ref={geometryRef} args={[2048, 2048, 512, 512]} />
-        <meshStandardMaterial
-          ref={materialRef}
-          color="#3E2723" // Deep rich muddy brown
-          roughness={0} // Wet look (0 is glossy, 1 is dry)
-          metalness={0.1} // Slight reflectiveness
-          flatShading={false}
-        />
-
-      </mesh>
+      {/* Terrain: faceted low-poly chunks around the player */}
+      <TerrainMesh playerCenterRef={playerCenterRef} quality={terrainQuality} onReady={onTerrainReady} />
 
       {/* Lighting */}
       <directionalLight
         position={sunPosition}
-        intensity={1.2}
+        intensity={2.2}
         castShadow
-        color="#bcd4e6"
+        color="#fff3dc"
       >
         <orthographicCamera attach="shadow-camera" args={[-100, 100, 100, -100, 0.1, 200]} />
       </directionalLight>
 
       <hemisphereLight
-        args={["#1a237e", "#0d3b66", 0.2]}
+        args={["#e8f4ff", "#a8c48a", 0.8]}
         position={[0, 200, 0]}
       />
 
@@ -566,16 +421,6 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
       />
 
 
-      {/* Enhanced Tall Grass */}
-      <Suspense fallback={<LoadingFallback componentName="TallGrass" />}>
-        <EnhancedTallGrass
-          getGroundHeight={getGroundHeight}
-          playerCenterRef={playerCenterRef}
-          count={grassCount}
-          radius={grassRadius}
-        />
-      </Suspense>
-
       {/* Enhanced Forest */}
       {vegetationPositions ? (
         <Suspense fallback={<LoadingFallback componentName="Forest" />}>
@@ -589,7 +434,7 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
       {children}
     </GroundHeightContext.Provider>
   );
-});
+};
 
 const Ground = memo(GroundBase);
 

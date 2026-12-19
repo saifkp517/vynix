@@ -13,6 +13,7 @@
 // scratch objects: no per-frame allocation, one raycast at most every
 // losRecheckMs for the chosen target.
 import { Raycaster, Vector3, type Object3D } from 'three';
+import { isRayBlocked } from './shotRay';
 import { PLAYER_RADIUS } from '@/types/types';
 
 const DEG = Math.PI / 180;
@@ -156,9 +157,8 @@ function resetTracking() {
 function lineOfSightClear(id: string, origin: Vector3, dirX: number, dirY: number, dirZ: number, dist: number, obstacles: Object3D[], now: number) {
   if (los.id === id && now - los.at < AIM_ASSIST.losRecheckMs) return los.clear;
   losDir.set(dirX, dirY, dirZ).normalize();
-  raycaster.set(origin, losDir);
-  raycaster.far = Math.max(0, dist - AIM_ASSIST.bodyRadius);
-  los.clear = raycaster.intersectObjects(obstacles, true).length === 0;
+  // Same occluders as a real shot: trunks and terrain block, canopies do not.
+  los.clear = !isRayBlocked(raycaster, origin, losDir, obstacles, Math.max(0, dist - AIM_ASSIST.bodyRadius));
   los.id = id;
   los.at = now;
   return los.clear;

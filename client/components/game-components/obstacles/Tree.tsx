@@ -6,7 +6,9 @@ import { useFrame } from '@react-three/fiber';
 import type { Vegetation } from '@/app/types/types';
 import { useColliderRefs } from './useColliderRef';
 import {
+    CANOPY_PLATE_RADIUS,
     CANOPY_PLATE_Y_OFFSET,
+    CANOPY_PLATE_SCALE,
     TOP_CANOPY_RADIUS,
     TOP_CANOPY_Y_OFFSET,
     TOP_CANOPY_SCALE,
@@ -465,12 +467,19 @@ const TreeChunk: React.FC<{
     );
 };
 
-// TreeColliders: only the trunk is solid. Canopies (the wide plate and the crown)
-// are drawn by TreeVisual but have no collider at all, so players walk and shoot
-// straight through them. That is deliberate and purely a CPU saving — collision
-// math and raycasts no longer pay for two ellipsoids per tree — the GPU still
-// draws every canopy. The server matches: PhysicsService only builds trunk
-// cylinders, so canopies block neither movement, sight nor shots anywhere.
+const CANOPY_USER_DATA = { kind: 'canopy' };
+
+// TreeColliders: the trunk, plus both canopies as solid ellipsoids (the plate
+// mirrors TreeVisual's canopyPlate transform: position groundHeight +
+// getCanopyYOffset(...)*baseScale, scale [baseScale*8, baseScale*1.6,
+// baseScale*8] on a radius-CANOPY_PLATE_RADIUS sphere). Canopies are solid to
+// STAND and WALK on (TPP.tsx) but do NOT stop shots: they are tagged
+// userData.kind === 'canopy' so Gun.tsx, aimAssist and the camera boom skip them,
+// and the server's shot occlusion ignores them too. The one deliberate difference: the collider skips the visual's
+// extra `+ Math.random() * 0.5` rotation jitter (that's non-seeded per-frame
+// randomness with no server-reproducible equivalent), so collision uses the
+// tree's plain deterministic `rotation` field instead — a few degrees off
+// from the rendered mesh, same tradeoff already made for rocks.
 
 export const TreeColliders: React.FC<{
     positions: Vegetation[],
@@ -483,13 +492,30 @@ export const TreeColliders: React.FC<{
         // Stable per-tree ref callbacks so a tree that scrolls out of view is
         // actually removed from the obstacle list instead of leaking forever
         // (see useColliderRefs for why that matters — this is what made rocks
-        // tank FPS).
+        // tank FPS, and the canopy collider below is exactly as susceptible).
         const getRefCallback = useColliderRefs(addObstacleRef, removeObstacleRef);
+
+        // Shared across every canopy collider instead of a fresh geometry per
+        // tree. Only the radius matters: contact (collectContacts /
+        // ellipsoidTopHeightAt) is analytic ellipsoid math, and nothing raycasts
+        // canopies, so the mesh can be as coarse as it likes.
+        const canopyColliderGeometry = useMemo(
+            () => new THREE.SphereGeometry(CANOPY_PLATE_RADIUS, 8, 6),
+            [],
+        );
+        const topCanopyColliderGeometry = useMemo(
+            () => new THREE.SphereGeometry(TOP_CANOPY_RADIUS, 8, 6),
+            [],
+        );
+        const canopyColliderMaterial = useMemo(
+            () => new THREE.MeshBasicMaterial({ visible: false }),
+            [],
+        );
 
         return (
             <>
                 {positions.map((treePos, index) => {
-                    const { position, scale } = treePos;
+                    const { position, rotation, scale } = treePos;
                     const baseScale = scale * 1.2;
                     const groundHeight = getGroundHeight(position[0], position[2]);
                     // Same centered-geometry issue as the visual trunk (see
@@ -504,17 +530,66 @@ export const TreeColliders: React.FC<{
                     const trunkColliderHalfHeight = (48 * baseScale) / 2;
 
                     return (
-                        <mesh
-                            key={`tree-collider-${index}`}
-                            name='tree'
-                            ref={getRefCallback(treePos.id ?? `tree-${index}`)}
-                            position={[position[0], groundHeight + trunkColliderHalfHeight, position[2]]}
-                            frustumCulled={false}
-                            scale={[baseScale * 0.8, baseScale, baseScale * 0.8]}
-                        >
-                            <cylinderGeometry args={[1.5, 1.5, 48, 8]} />
-                            <meshBasicMaterial visible={false} />
-                        </mesh>
+                        <React.Fragment key={`tree-collider-${index}`}>
+                            <mesh
+                                name='tree'
+                                ref={getRefCallback(treePos.id ?? `tree-${index}`)}
+                                position={[position[0], groundHeight + trunkColliderHalfHeight, position[2]]}
+                                frustumCulled={false}
+                                scale={[baseScale * 0.8, baseScale, baseScale * 0.8]}
+                            >
+                                <cylinderGeometry args={[1.5, 1.5, 48, 8]} />
+                                <meshBasicMaterial visible={false} />
+                            </mesh>
+                            {/* Bottom canopy — solid cover, same ellipsoid-collider
+                                treatment rocks used before they were removed. Generic
+                                contact resolution in TPP.tsx already handles standing on
+                                top of / sliding along any ellipsoid obstacle, so nothing
+                                canopy-specific is needed there beyond this mesh existing. */}
+                            <mesh
+                                name='canopy'
+                                userData={CANOPY_USER_DATA}
+                                ref={getRefCallback(`${treePos.id ?? `tree-${index}`}-canopy`)}
+                                geometry={canopyColliderGeometry}
+                                material={canopyColliderMaterial}
+                                position={[
+                                    position[0],
+                                    groundHeight + getCanopyYOffset(treePos) * baseScale,
+                                    position[2],
+                                ]}
+                                rotation={[0, rotation, 0]}
+                                frustumCulled={false}
+                                scale={[
+                                    CANOPY_PLATE_SCALE[0] * baseScale,
+                                    CANOPY_PLATE_SCALE[1] * baseScale,
+                                    CANOPY_PLATE_SCALE[2] * baseScale,
+                                ]}
+                            />
+                            {/* Top canopy — the crown cluster, now solid cover the
+                                same way the bottom canopy plate already is. Rotation
+                                uses the plain deterministic `rotation` field, matching
+                                the visual mesh exactly since it no longer has any
+                                per-frame jitter to diverge from. */}
+                            <mesh
+                                name='topCanopy'
+                                userData={CANOPY_USER_DATA}
+                                ref={getRefCallback(`${treePos.id ?? `tree-${index}`}-topCanopy`)}
+                                geometry={topCanopyColliderGeometry}
+                                material={canopyColliderMaterial}
+                                position={[
+                                    position[0],
+                                    groundHeight + getTopCanopyYOffset() * baseScale,
+                                    position[2],
+                                ]}
+                                rotation={[0, rotation, 0]}
+                                frustumCulled={false}
+                                scale={[
+                                    TOP_CANOPY_SCALE[0] * baseScale,
+                                    TOP_CANOPY_SCALE[1] * baseScale,
+                                    TOP_CANOPY_SCALE[2] * baseScale,
+                                ]}
+                            />
+                        </React.Fragment>
                     );
                 })}
             </>

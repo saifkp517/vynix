@@ -17,9 +17,6 @@ import { useArenaSocket } from '@/hooks/useArenaSocket';
 
 import Player from '@/components/game-components/player/TPP';
 import Ground, { useGroundHeight } from '@/components/game-components/ground/Ground';
-import { Compounds } from '@/components/game-components/obstacles/Compounds';
-import { fetchCompounds, setCompounds as storeCompounds } from '@/lib/compounds';
-import type { Compound } from '../../../../shared/compounds';
 import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import RemoteOpponents from '@/components/game-components/opponents/RemoteOpponents';
 import HitImpact from '@/components/game-components/player/HitImpact';
@@ -29,7 +26,7 @@ import RotateToLandscape from '@/components/game-components/touch/RotateToLandsc
 import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getGraphicsLevel, getDprForLevel, getGrassCount, getGrassRadius } from '@/lib/graphicsSettings';
+import { getGraphicsLevel, getDprForLevel } from '@/lib/graphicsSettings';
 
 interface Player {
   id: string;
@@ -66,7 +63,6 @@ const Game: React.FC = () => {
   // State
   const [loadedComponents, setLoadedComponents] = useState<Map<string, string>>(new Map());
   const [vegetationPositions, setVegetationPositions] = useState<Vegetation[] | undefined>(undefined);
-  const [compounds, setCompounds] = useState<Compound[] | undefined>(undefined);
   const [spawnPoint, setSpawnPoint] = useState<Vector3>();
 
   // Constants
@@ -181,20 +177,6 @@ const Game: React.FC = () => {
       });
   }, []);
 
-  // The hand-placed box compounds, shared with the server. A failed fetch must
-  // not block joining the match: the game just runs without them.
-  useEffect(() => {
-    fetchCompounds()
-      .then((list) => {
-        storeCompounds(list);
-        setCompounds(list);
-      })
-      .catch((err) => {
-        console.warn('Could not load compounds:', err);
-        setCompounds([]);
-      });
-  }, []);
-
   // Covers leaving the game by any path other than the handleGameOver flow
   // (closing the tab, in-app route change, back button) — stops looping
   // local sounds (walk, breeze) and, critically, disconnects the socket so
@@ -301,12 +283,6 @@ const Game: React.FC = () => {
 
   const graphicsLevel = useMemo(() => getGraphicsLevel(), []);
   const dpr = useMemo(() => getDprForLevel(graphicsLevel), [graphicsLevel]);
-  // Read once, synchronously: useIsTouch starts false and flips after mount,
-  // which would build the desktop grass patch first and then rebuild it.
-  const isTouchDevice = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
-  const grassRadius = getGrassRadius();
-  const grassCount = useMemo(() => getGrassCount(graphicsLevel, isTouchDevice), [graphicsLevel, isTouchDevice]);
-
   const groundProps = useMemo(() => ({
     playerCenterRef,
     addObstacleRef,
@@ -314,16 +290,14 @@ const Game: React.FC = () => {
     vegetationPositions: vegetationPositionsRef.current,
     onComponentStatusChange: handleComponentStatusChange,
     onAllComponentsLoaded: handleAllComponentsLoaded,
-    grassCount,
-    grassRadius,
-  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions, grassCount, grassRadius]);
+  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions]);
 
 
   // Calculated Values
   const canvasWidth = Math.floor(window.innerWidth * RESOLUTION_SCALE);
   const canvasHeight = Math.floor(window.innerHeight * RESOLUTION_SCALE);
   const scaleTransform = 1 / RESOLUTION_SCALE;
-  const isReady = roomId && Array.isArray(vegetationPositions) && vegetationPositions.length > 0 && compounds !== undefined;
+  const isReady = roomId && Array.isArray(vegetationPositions) && vegetationPositions.length > 0;
   const isGroundLoaded = loadedComponents.get('Ground') === 'loaded';
 
   return (
@@ -376,12 +350,6 @@ const Game: React.FC = () => {
                 <Ground {...groundProps}>
                   {/* Unmounted at game over: it re-captures the mouse on any click */}
                   {!gameOver && !isTouch && <PointerLockControls ref={controlsRef} />}
-                  <Compounds
-                    compounds={compounds ?? []}
-                    addObstacleRef={addObstacleRef}
-                    removeObstacleRef={removeObstacleRef}
-                    playerCenterRef={playerCenterRef}
-                  />
                   <PlayerWithGroundHeight
                     obstacles={obstacles.current}
                     otherPlayers={playerDataRef}

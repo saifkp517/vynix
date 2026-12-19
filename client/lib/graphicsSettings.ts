@@ -1,20 +1,14 @@
 // Graphics quality is a single 1-5 level stored in localStorage. Every
-// graphics-affecting setting (render resolution, grass density, ...) is
-// derived from that one level so they always move together.
+// graphics-affecting setting (render resolution, rain, ...) is derived from
+// that one level so they always move together.
 export const MIN_GRAPHICS_LEVEL = 1;
 export const MAX_GRAPHICS_LEVEL = 5;
 export const DEFAULT_GRAPHICS_LEVEL = 3;
 
 const STORAGE_KEY = "graphicsQuality";
 
-// Level 5 (high graphics) = dpr 1, 120000 grass blades; dpr scales linearly
-// down to 0.2 at level 1. Grass instead interpolates between a 60000 floor and
-// the 120000 ceiling — below 60000 the patch visibly thins into bare ground
-// rather than just looking lower-detail, so the lowest level still keeps a
-// full-looking field.
+// Level 5 (high graphics) = dpr 1; dpr scales linearly down to 0.2 at level 1.
 const MAX_DPR = 1;
-const MIN_GRASS_COUNT = 60000;
-const MAX_GRASS_COUNT = 120000;
 
 function clampLevel(level: number): number {
   return Math.min(MAX_GRAPHICS_LEVEL, Math.max(MIN_GRAPHICS_LEVEL, Math.round(level)));
@@ -36,11 +30,6 @@ export function getDprForLevel(level: number): number {
   return (clampLevel(level) / MAX_GRAPHICS_LEVEL) * MAX_DPR;
 }
 
-export function getGrassCountForLevel(level: number): number {
-  const t = (clampLevel(level) - MIN_GRAPHICS_LEVEL) / (MAX_GRAPHICS_LEVEL - MIN_GRAPHICS_LEVEL);
-  return Math.round(MIN_GRASS_COUNT + t * (MAX_GRASS_COUNT - MIN_GRASS_COUNT));
-}
-
 // Tree bubble: only trees within this many world units of the player are
 // rendered and given client colliders (the server keeps the full tree set for
 // shot blocking, so this never changes what exists — only what this client
@@ -58,20 +47,6 @@ export function getTreeRadius(isTouch: boolean): number {
 // range at all times so nothing visibly pops in.
 export function getTreeRefreshDistance(radius: number): number {
   return radius / 3;
-}
-
-// Grass is drawn in a circle of this radius around the player, on every device.
-const GRASS_RADIUS = 120;
-// Phones draw half the blades over the same circle (sparser grass, same reach).
-const TOUCH_GRASS_COUNT_SCALE = 0.5;
-
-export function getGrassRadius(): number {
-  return GRASS_RADIUS;
-}
-
-export function getGrassCount(level: number, isTouch: boolean): number {
-  const base = getGrassCountForLevel(level);
-  return Math.round(isTouch ? base * TOUCH_GRASS_COUNT_SCALE : base);
 }
 
 // Rain: off at the lowest level; phones get fewer drops over a smaller area
