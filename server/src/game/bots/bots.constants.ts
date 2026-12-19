@@ -48,16 +48,22 @@ export const BOT_HOLD_DISTANCE_MAX = 18;
 export const BOT_REACTION_DELAY_MIN_MS = 200;
 export const BOT_REACTION_DELAY_MAX_MS = 600;
 
-// Minimum time between shots once a bot is actively engaged with a locked
-// target — deliberately tight (a human's fastest sustained click rate, not
-// literal frame-perfect fire) so a bot reads as "out to kill" rather than
-// pausing between shots like something idly taking potshots. Scaled by
-// BOT_VENGEANCE_RATE (higher = faster).
-export const BOT_ENGAGED_FIRE_COOLDOWN_MIN_MS = 120;
-export const BOT_ENGAGED_FIRE_COOLDOWN_MAX_MS = 180;
+// Bots cast fireballs on the same server cooldown as players
+// (FIREBALL_COOLDOWN_MS, shared/fireball.ts). Each bot adds a random extra
+// delay up to this, fixed at spawn and scaled by BOT_VENGEANCE_RATE (higher =
+// shorter), so a room of bots does not all cast on the same beat.
+export const BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS = 300;
+
+// How much of its horizontal knockback speed a bot keeps from one tick
+// (BOT_TICK_MS) to the next; 0.5 plays a 25 u/s blast out over ~1 second.
+export const BOT_KNOCKBACK_DECAY = 0.5;
+
+// How far back (ms) a target's position history is read to estimate the
+// velocity a bot leads its fireball by.
+export const BOT_AIM_LEAD_WINDOW_MS = 400;
 
 // Baseline max random cone (radians) applied to a bot's aim direction so
-// shots aren't pixel-perfect every time. Scaled per-bot by BOT_VENGEANCE_RATE
+// fireballs aren't pixel-perfect every time. Scaled per-bot by BOT_VENGEANCE_RATE
 // at spawn (see BotState.aimErrorMaxRad) — higher vengeance narrows the cone
 // (more accurate), lower widens it (more deviation).
 export const BOT_AIM_ERROR_MAX_RAD = 0.05;

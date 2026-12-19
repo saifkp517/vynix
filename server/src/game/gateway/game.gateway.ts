@@ -19,17 +19,12 @@ import { RoomsService } from '../rooms/rooms.service';
 import { PlayersService } from '../players/players.service';
 import { MovementService } from '../movement/movement.service';
 import { CombatService } from '../combat/combat.service';
+import { FireballService } from '../combat/fireball.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
-import { type PlayerSocket, type ShootObject } from '../players/players.types';
+import { type PlayerSocket } from '../players/players.types';
 import { MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
-
-const GUN_MAX_AMMO = 30;
-const GUN_RELOAD_MS = 2000;
-const GUN_RELOAD_SLACK_MS = 300; // network jitter between 'reload' and the next shot
-const GUN_FIRE_INTERVAL_MS = 120;
-const GUN_BURST = 3;
 
 interface MovementPayload {
     position: { x: number; y: number; z: number };
@@ -38,10 +33,13 @@ interface MovementPayload {
     roomId: string;
 }
 
-interface ShootPayload {
-    userId: string;
-    shootObject: ShootObject;
+interface CastFireballPayload {
     roomId: string;
+    origin: { x: number; y: number; z: number };
+    direction: { x: number; y: number; z: number };
+    // Client-generated id, echoed in 'fireballSpawned' so the caster can match
+    // their predicted fireball to the authoritative one.
+    clientId?: string;
 }
 
 @Injectable()
@@ -63,6 +61,7 @@ export class GameGateway
         private readonly playersService: PlayersService,
         private readonly movementService: MovementService,
         private readonly combatService: CombatService,
+        private readonly fireballService: FireballService,
         private readonly physicsService: PhysicsService,
         private readonly botsService: BotsService,
     ) {}
@@ -119,6 +118,7 @@ export class GameGateway
     handleDisconnect(socket: PlayerSocket) {
         this.socketState.remove(socket.id);
         this.physicsService.removeFromGrid(socket.id);
+        this.fireballService.forgetCaster(socket.id);
         void this.matchmakingService.removeFromWaitPool(socket.id);
 
         const roomId = socket.data?.roomId as string | undefined;
@@ -300,55 +300,22 @@ export class GameGateway
 
     // ─────────────────────── COMBAT ───────────────────────
 
-    @SubscribeMessage('shoot')
-    async handleShoot(
+    // The fireball cooldown, the dead/shielded check and the origin sanity
+    // check all live in FireballService: a modified client gains nothing by
+    // skipping its own cooldown.
+    @SubscribeMessage('castFireball')
+    async handleCastFireball(
         @ConnectedSocket() socket: PlayerSocket,
-        @MessageBody() payload: ShootPayload,
+        @MessageBody() payload: CastFireballPayload,
     ) {
-        // The client enforces fire rate and ammo too, but only this check
-        // stops a modified client from firing faster or without reloading.
-        if (!this.allowShot(socket)) return;
-        await this.combatService.handleShoot(
+        const roomId = socket.data?.roomId as string | undefined;
+        // The room comes from the socket's membership, not the payload.
+        if (!roomId || !payload || payload.roomId !== roomId) return;
+        await this.fireballService.castFireball(
             { id: socket.id, username: socket.username, rttMs: socket.rttMs },
-            payload.roomId,
-            payload.shootObject,
+            payload,
             this.server,
         );
-    }
-
-    @SubscribeMessage('reload')
-    handleReload(@ConnectedSocket() socket: PlayerSocket) {
-        const gun = this.gunState(socket);
-        if (gun.reloadDoneAt || gun.ammo >= GUN_MAX_AMMO) return;
-        gun.reloadDoneAt = Date.now() + GUN_RELOAD_MS - GUN_RELOAD_SLACK_MS;
-    }
-
-    // Mirrors Gun.tsx: 30 rounds, 2 s reload, one shot per 120 ms. Starts empty
-    // like the client (its first trigger pull reloads).
-    private gunState(socket: PlayerSocket) {
-        if (!socket.gun) {
-            socket.gun = { ammo: 0, reloadDoneAt: 0, tokens: GUN_BURST, lastRefill: Date.now() };
-        }
-        return socket.gun;
-    }
-
-    private allowShot(socket: PlayerSocket): boolean {
-        const gun = this.gunState(socket);
-        const now = Date.now();
-        if (gun.reloadDoneAt) {
-            if (now < gun.reloadDoneAt) return false;
-            gun.ammo = GUN_MAX_AMMO;
-            gun.reloadDoneAt = 0;
-        }
-        if (gun.ammo <= 0) return false;
-        // Token bucket: one token per fire interval, a small burst allowed so
-        // packets bunched up by network jitter aren't dropped.
-        gun.tokens = Math.min(GUN_BURST, gun.tokens + (now - gun.lastRefill) / GUN_FIRE_INTERVAL_MS);
-        gun.lastRefill = now;
-        if (gun.tokens < 1) return false;
-        gun.tokens -= 1;
-        gun.ammo -= 1;
-        return true;
     }
 
     @SubscribeMessage('setShield')

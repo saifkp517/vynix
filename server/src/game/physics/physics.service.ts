@@ -11,7 +11,7 @@ import {
   TRUNK_COLLIDER_HEIGHT,
   TRUNK_COLLIDER_RADIAL_SCALE,
 } from '../../../../shared/treeConstants';
-import { isGentleGround, terrainRayDistance } from '../../../../shared/terrain';
+import { isGentleGround, terrainRayDistance, MAX_TERRAIN_HEIGHT } from '../../../../shared/terrain';
 
 type Grid = Map<string, Set<string>>;
 
@@ -63,13 +63,16 @@ interface PositionSnapshot {
 // and it caps how far back a shot can ever be tested against.
 const POSITION_HISTORY_MAX_AGE_MS = 400;
 
+// Spacing of the terrain samples along one fireball step (see firstBlockerDistance).
+const TERRAIN_SEGMENT_STEP = 0.75;
+
 @Injectable()
 export class PhysicsService {
   private readonly logger = new Logger(PhysicsService.name);
   private readonly grid: Grid = new Map();
   // Per-player recent position history, used to rewind a target to where
   // they were at shot-time instead of testing against their current (later)
-  // position — see getPositionAt / CombatService.handleShoot.
+  // position — see getPositionAt / FireballService.
   private readonly positionHistory = new Map<string, PositionSnapshot[]>();
   private readonly trunks: TrunkObstacle[] = [];
   private readonly boxes: BoxObstacle[] = [];
@@ -184,6 +187,11 @@ export class PhysicsService {
    * counted (a shooter wedged into a box edge shouldn't have every shot vetoed).
    */
   private isRayOccludedByBox(rayOrigin: Vector3, rayDirection: Vector3, distance: number, box: BoxObstacle): boolean {
+    return this.rayBoxEntry(rayOrigin, rayDirection, distance, box) !== null;
+  }
+
+  /** Distance along the ray at which it enters the box within `distance`, or null. */
+  private rayBoxEntry(rayOrigin: Vector3, rayDirection: Vector3, distance: number, box: BoxObstacle): number | null {
     const rx = rayOrigin.x - box.center.x;
     const ry = rayOrigin.y - box.center.y;
     const rz = rayOrigin.z - box.center.z;
@@ -204,7 +212,7 @@ export class PhysicsService {
     for (const [o, d, half] of slabs) {
       if (Math.abs(d) < 1e-12) {
         // Parallel to this slab: either inside it for the whole ray or never.
-        if (Math.abs(o) > half) return false;
+        if (Math.abs(o) > half) return null;
         continue;
       }
       let t0 = (-half - o) / d;
@@ -212,10 +220,10 @@ export class PhysicsService {
       if (t0 > t1) [t0, t1] = [t1, t0];
       if (t0 > tEnter) tEnter = t0;
       if (t1 < tExit) tExit = t1;
-      if (tEnter > tExit) return false;
+      if (tEnter > tExit) return null;
     }
 
-    return tEnter > 0 && tEnter < distance;
+    return tEnter > 0 && tEnter < distance ? tEnter : null;
   }
 
   /** Ray vs a single trunk, modeled as a vertical (Y-axis) cylinder. */
@@ -225,6 +233,16 @@ export class PhysicsService {
     distance: number,
     trunk: TrunkObstacle,
   ): boolean {
+    return this.rayTrunkEntry(rayOrigin, rayDirection, distance, trunk) !== null;
+  }
+
+  /** Distance along the ray at which it first touches the trunk within `distance`, or null. */
+  private rayTrunkEntry(
+    rayOrigin: Vector3,
+    rayDirection: Vector3,
+    distance: number,
+    trunk: TrunkObstacle,
+  ): number | null {
     // Solve the ray-vs-infinite-cylinder quadratic in the XZ plane, then
     // clip the resulting entry distance to both the cylinder's Y extent and
     // the [0, distance] segment actually being tested.
@@ -255,12 +273,12 @@ export class PhysicsService {
     if (a === 0) {
       // Ray travels straight up/down: inside the cylinder for its whole
       // length if its XZ origin falls within the radius, and never otherwise.
-      if (c > 0) return false;
+      if (c > 0) return null;
       tEnterCylinder = 0;
       tExitCylinder = Infinity;
     } else {
       const discriminant = b * b - 4 * a * c;
-      if (discriminant < 0) return false;
+      if (discriminant < 0) return null;
 
       const sqrtDisc = Math.sqrt(discriminant);
       const t0 = (-b - sqrtDisc) / (2 * a);
@@ -270,14 +288,14 @@ export class PhysicsService {
     }
 
     // Entirely behind the shooter, or beyond the point being tested.
-    if (tExitCylinder <= 0) return false;
-    if (tEnterCylinder >= distance) return false;
+    if (tExitCylinder <= 0) return null;
+    if (tEnterCylinder >= distance) return null;
 
     // Range of distances over which the ray is within the trunk's height.
     let tEnterBand: number;
     let tExitBand: number;
     if (Math.abs(rayDirection.y) < 1e-9) {
-      if (rayOrigin.y < trunk.bottomY || rayOrigin.y > trunk.topY) return false;
+      if (rayOrigin.y < trunk.bottomY || rayOrigin.y > trunk.topY) return null;
       tEnterBand = 0;
       tExitBand = Infinity;
     } else {
@@ -292,7 +310,7 @@ export class PhysicsService {
     const tEnter = Math.max(tEnterCylinder, tEnterBand, 0);
     const tExit = Math.min(tExitCylinder, tExitBand, distance);
 
-    return tEnter <= tExit;
+    return tEnter <= tExit ? tEnter : null;
   }
 
   /**
@@ -315,6 +333,61 @@ export class PhysicsService {
     }
 
     return false;
+  }
+
+  /**
+   * Distance along the segment (origin, unit direction, `length`) to the first
+   * thing solid in the way: terrain (marched in TERRAIN_SEGMENT_STEP steps,
+   * the end point included, so a short segment is never skipped), a trunk or a
+   * box. Infinity if the segment is clear. Used by fireballs, which test one
+   * short segment per tick and must never tunnel through a wall or a cliff.
+   * Canopies are not solid here either (same rule as isPathOccluded).
+   */
+  firstBlockerDistance(origin: Vector3, direction: Vector3, length: number): number {
+    let best = Infinity;
+
+    // Terrain. The origin is ignored (a projectile that starts on a ledge is
+    // above ground by definition); everything past it is tested.
+    const endY = origin.y + direction.y * length;
+    if (Math.min(origin.y, endY) <= MAX_TERRAIN_HEIGHT) {
+      const height = (x: number, z: number) => this.terrainService.getHeight(x, z);
+      let prevT = 0;
+      const steps = Math.max(1, Math.ceil(length / TERRAIN_SEGMENT_STEP));
+      for (let i = 1; i <= steps; i++) {
+        const t = (length * i) / steps;
+        const x = origin.x + direction.x * t;
+        const z = origin.z + direction.z * t;
+        if (origin.y + direction.y * t < height(x, z)) {
+          let lo = prevT;
+          let hi = t;
+          for (let k = 0; k < 10; k++) {
+            const mid = (lo + hi) / 2;
+            if (origin.y + direction.y * mid < height(origin.x + direction.x * mid, origin.z + direction.z * mid)) hi = mid;
+            else lo = mid;
+          }
+          best = hi;
+          break;
+        }
+        prevT = t;
+      }
+    }
+
+    // Trunks and boxes: exact entry distances. Trunks far from the segment are
+    // skipped before the quadratic (there are hundreds of them).
+    const mx = origin.x + direction.x * (length / 2);
+    const mz = origin.z + direction.z * (length / 2);
+    for (const trunk of this.trunks) {
+      const reach = length / 2 + trunk.radius + 0.01;
+      if (Math.abs(trunk.center.x - mx) > reach || Math.abs(trunk.center.z - mz) > reach) continue;
+      const entry = this.rayTrunkEntry(origin, direction, Math.min(length, best), trunk);
+      if (entry !== null && entry < best) best = entry;
+    }
+    for (const box of this.boxes) {
+      const entry = this.rayBoxEntry(origin, direction, Math.min(length, best), box);
+      if (entry !== null && entry < best) best = entry;
+    }
+
+    return best <= length ? best : Infinity;
   }
 
   // ── SHOT DIAGNOSTICS (disabled) ──
@@ -496,6 +569,28 @@ export class PhysicsService {
     }
 
     return last.position.clone();
+  }
+
+  /**
+   * Average velocity (units per second) over the last `windowMs` of buffered
+   * positions, or null if fewer than two samples cover a usable span. Players
+   * only report their vertical velocity, so aim prediction (bots leading a
+   * moving target) works from the position history instead.
+   */
+  getVelocityEstimate(socketId: string, windowMs: number): Vector3 | null {
+    const history = this.positionHistory.get(socketId);
+    if (!history || history.length < 2) return null;
+    const last = history[history.length - 1];
+    let first = history[0];
+    for (const sample of history) {
+      if (sample.time >= last.time - windowMs) {
+        first = sample;
+        break;
+      }
+    }
+    const span = (last.time - first.time) / 1000;
+    if (span < 0.02) return null;
+    return last.position.clone().sub(first.position).divideScalar(span);
   }
 
   // ── Spawn ─────────────────────────────────────────────────────────────────────

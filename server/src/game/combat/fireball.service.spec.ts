@@ -1,0 +1,149 @@
+import { Vector3 } from 'three';
+import { Logger } from '@nestjs/common';
+
+jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
+jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
+
+import { FireballService, FIREBALL_COOLDOWN_SLACK_MS, FIREBALL_MAX_ORIGIN_DISTANCE } from './fireball.service';
+import { CombatService } from './combat.service';
+import { PhysicsService } from '../physics/physics.service';
+import { PlayersService } from '../players/players.service';
+import { TerrainService } from '../terrain/terrain.service';
+import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
+import { FIREBALL_COOLDOWN_MS } from '../../../../shared/fireball';
+
+Logger.overrideLogger(false);
+
+const room = 'room1';
+
+function player(id: string, eye: [number, number, number], extra: Partial<Player> = {}): Player {
+  return {
+    socketId: id,
+    room,
+    username: id,
+    position: new Vector3(...eye),
+    velocity: new Vector3(),
+    health: 100,
+    isDead: false,
+    kills: 0,
+    deaths: 0,
+    cameraDirection: new Vector3(0, 0, -1),
+    lastHitAt: 0,
+    shieldUp: false,
+    ...extra,
+  };
+}
+
+function harness(players: Record<string, Player>) {
+  const playersService = {
+    getPlayerFromRoom: jest.fn(async (_room: string, id: string) => players[id] ?? null),
+    getAllPlayersFromRoom: jest.fn(async () => players),
+  } as unknown as PlayersService;
+  const physics = new PhysicsService(playersService, { getHeight: () => 0 } as unknown as TerrainService);
+  const resolveExplosion = jest.fn(async () => ({ hits: [], knockbacks: [], blocked: [] }));
+  const combat = { resolveExplosion } as unknown as CombatService;
+  const fireballs = new FireballService(playersService, physics, combat);
+
+  const emits: { to: string; event: string; payload: any }[] = [];
+  const server = {
+    to: (target: string) => ({
+      emit: (event: string, payload: unknown) => emits.push({ to: target, event, payload }),
+    }),
+  } as any;
+  return { fireballs, server, emits, resolveExplosion };
+}
+
+const cast = (origin: [number, number, number], direction: [number, number, number], clientId = 'c1') => ({
+  roomId: room,
+  origin: { x: origin[0], y: origin[1], z: origin[2] },
+  direction: { x: direction[0], y: direction[1], z: direction[2] },
+  clientId,
+});
+
+const wizard = { id: 'wiz', username: 'wiz' };
+
+afterEach(() => jest.clearAllTimers());
+
+describe('FireballService casting', () => {
+  it('rejects a cast made before the cooldown is over, and accepts it afterwards', async () => {
+    const { fireballs, server, emits } = harness({ wiz: player('wiz', [0, 10, 0]) });
+    const t0 = 1_000_000;
+
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], 'a'), server, t0)).not.toBeNull();
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], 'b'), server, t0 + 300)).toBeNull();
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], 'c'), server, t0 + FIREBALL_COOLDOWN_MS - FIREBALL_COOLDOWN_SLACK_MS - 5)).toBeNull();
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], 'd'), server, t0 + FIREBALL_COOLDOWN_MS)).not.toBeNull();
+
+    const spawned = emits.filter((e) => e.event === 'fireballSpawned');
+    expect(spawned.map((e) => e.payload.clientId)).toEqual(['a', 'd']);
+    fireballs.onModuleDestroy();
+  });
+
+  it('rejects casts from a shielded or dead caster', async () => {
+    const shielded = harness({ wiz: player('wiz', [0, 10, 0], { shieldUp: true }) });
+    expect(await shielded.fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1]), shielded.server)).toBeNull();
+
+    const dead = harness({ wiz: player('wiz', [0, 10, 0], { isDead: true }) });
+    expect(await dead.fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1]), dead.server)).toBeNull();
+  });
+
+  it('pulls a far-off origin back to near the caster', async () => {
+    const { fireballs, server, emits } = harness({ wiz: player('wiz', [0, 10, 0]) });
+    await fireballs.castFireball(wizard, cast([100, 10, 0], [0, 0, -1]), server);
+    const { origin } = emits.find((e) => e.event === 'fireballSpawned')!.payload;
+    expect(Math.hypot(origin.x, origin.y - 10, origin.z)).toBeCloseTo(FIREBALL_MAX_ORIGIN_DISTANCE, 5);
+    fireballs.onModuleDestroy();
+  });
+});
+
+describe('FireballService flight', () => {
+  it('detonates on the player it reaches, without tunnelling, even across a coarse tick', async () => {
+    const target = player('target', [0, 1.5 + PLAYER_HITBOX_Y_OFFSET, -40]);
+    const { fireballs, server, emits, resolveExplosion } = harness({
+      wiz: player('wiz', [0, 3, 0]),
+      target,
+    });
+    const t0 = 2_000_000;
+    // Level shot down -z at the target's body height (gravity makes it sag a little).
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 1.6, 0], [0, 0.0, -1]), server, t0);
+
+    // Ticks 0.25 s apart: each step is 11 units long, more than the target's
+    // 3-unit width, so only a swept test (not a point test) can find it.
+    for (const ms of [250, 500, 750]) {
+      await fireballs.tick(t0 + ms);
+      expect(resolveExplosion).not.toHaveBeenCalled();
+    }
+    await fireballs.tick(t0 + 1000);
+    expect(resolveExplosion).toHaveBeenCalledTimes(1);
+    const call = (resolveExplosion.mock.calls[0] as any[])[0];
+    expect(call.directTargetId).toBe('target');
+    expect(call.center.z).toBeLessThan(-37);
+    expect(call.center.z).toBeGreaterThan(-42);
+    expect(emits.find((e) => e.event === 'fireballExploded')).toBeTruthy();
+    fireballs.onModuleDestroy();
+  });
+
+  it('detonates on the ground', async () => {
+    const { fireballs, server, resolveExplosion } = harness({ wiz: player('wiz', [0, 3, 0]) });
+    const t0 = 3_000_000;
+    // Aimed down at about 30 degrees: lands within a second on flat ground at y = 0.
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 3, 0], [0, -0.5, -0.866]), server, t0);
+    await fireballs.tick(t0 + 1000);
+    expect(resolveExplosion).toHaveBeenCalledTimes(1);
+    const call = (resolveExplosion.mock.calls[0] as any[])[0];
+    expect(call.directTargetId).toBeNull();
+    expect(call.center.y).toBeLessThan(1);
+    expect(call.center.y).toBeGreaterThan(-1);
+    fireballs.onModuleDestroy();
+  });
+
+  it('never hits the caster directly', async () => {
+    const { fireballs, server, resolveExplosion } = harness({ wiz: player('wiz', [0, 1.5 + PLAYER_HITBOX_Y_OFFSET, 0]) });
+    const t0 = 4_000_000;
+    // Straight through the caster's own body, then on into the sky.
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 1.5, 2], [0, 0, -1]), server, t0);
+    await fireballs.tick(t0 + 200);
+    expect(resolveExplosion).not.toHaveBeenCalled();
+    fireballs.onModuleDestroy();
+  });
+});
