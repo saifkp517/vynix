@@ -1,12 +1,13 @@
 import 'dotenv/config'; // must run before AppModule import — RedisModule reads process.env at module-load time
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
+import { corsOrigins } from './cors-origins';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.enableCors({
-    origin: ['http://localhost:3000', 'https://vynix-kohl.vercel.app', 'https://zentra-io.vercel.app'],
+    origin: corsOrigins,
     credentials: true,
     allowedHeaders: ['Content-Type'],
   });

@@ -64,8 +64,7 @@ export class GameService implements OnModuleInit {
       kills: 0,
       deaths: 0,
       lastHitAt: Date.now(),
-      invincibleUntil: 0,
-      abilityCooldownUntil: 0,
+      shieldUp: false,
     };
   }
 

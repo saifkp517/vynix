@@ -66,8 +66,7 @@ export class MatchmakingService {
       deaths: 0,
       health: 100,
       lastHitAt: Date.now(),
-      invincibleUntil: 0,
-      abilityCooldownUntil: 0,
+      shieldUp: false,
     };
 
     await this.playersService.setPlayerInRoom(player);

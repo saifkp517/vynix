@@ -16,12 +16,11 @@ export interface Player {
     // ms timestamp of the last time this player took damage — drives
     // CombatService's regen loop (heals once 60s have passed with no hit).
     lastHitAt: number;
-    // ms timestamp (Date.now()-based) until which this player is immune to
-    // damage — 0/past means not invincible. Set by CombatService.activateInvincibility.
-    invincibleUntil: number;
-    // ms timestamp until which the invincibility ability is on cooldown for
-    // this player — enforced server-side so a client can't spam the trigger.
-    abilityCooldownUntil: number;
+    // True while the player holds their shield up. A raised shield blocks
+    // shots arriving within SHIELD_HALF_ARC_RAD of where the player faces
+    // (cameraDirection), and the player can't fire while it's up.
+    // Set by CombatService.setShield; dropped on death.
+    shieldUp: boolean;
 }
 
 export interface ShooterIdentity {
