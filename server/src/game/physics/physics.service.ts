@@ -4,20 +4,34 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 import { PlayersService } from '../players/players.service';
-import { TerrainService, MAX_TERRAIN_HEIGHT } from '../terrain/terrain.service';
+import { TerrainService } from '../terrain/terrain.service';
+import { PLAYER_HEIGHT } from '../players/players.types';
 import {
   TRUNK_COLLIDER_RADIUS,
   TRUNK_COLLIDER_HEIGHT,
   TRUNK_COLLIDER_RADIAL_SCALE,
 } from '../../../../shared/treeConstants';
-import { Compound, CompoundBox, CompoundsFile, insideBounds } from '../../../../shared/compounds';
+import { isGentleGround, terrainRayDistance } from '../../../../shared/terrain';
 
 type Grid = Map<string, Set<string>>;
 
 /**
- * A compound box (wall or crate) as a Y-rotated oriented box. The world->local
- * rotation is precomputed because a shot tests every box in the compounds near
- * its path.
+ * A solid box (a wall, a crate) in the world, given by its center, full
+ * extents and rotation about Y. Nothing loads any yet; setBoxObstacles is the
+ * entry point for when something does (and for tests).
+ */
+export interface BoxSpec {
+  /** World-space center. */
+  center: [number, number, number];
+  /** Full extents along the box's own local axes: [width(x), height(y), depth(z)]. */
+  size: [number, number, number];
+  /** Rotation about the Y axis (three.js convention), radians. */
+  rotationY: number;
+}
+
+/**
+ * A box as a Y-rotated oriented box. The world->local rotation is precomputed
+ * because a shot tests every box.
  */
 interface BoxObstacle {
   center: Vector3;
@@ -29,15 +43,6 @@ interface BoxObstacle {
   sin: number;
 }
 
-interface CompoundObstacle {
-  compound: Compound;
-  boxes: BoxObstacle[];
-  // World-space AABB around every box, used to skip the whole compound for
-  // shots that never come near it.
-  min: Vector3;
-  max: Vector3;
-}
-
 interface TrunkObstacle {
   // Ground-level (x, z) center; the cylinder is axis-aligned along Y, so
   // rotation doesn't affect it.
@@ -47,10 +52,6 @@ interface TrunkObstacle {
   bottomY: number;
   topY: number;
 }
-
-// Step size for walking a shot's ray to check whether terrain occludes it.
-// Small enough to catch ridgelines, large enough to stay cheap per shot.
-const TERRAIN_SAMPLE_STEP = 2;
 
 interface PositionSnapshot {
   position: Vector3;
@@ -71,17 +72,16 @@ export class PhysicsService {
   // position — see getPositionAt / CombatService.handleShoot.
   private readonly positionHistory = new Map<string, PositionSnapshot[]>();
   private readonly trunks: TrunkObstacle[] = [];
-  private readonly compounds: CompoundObstacle[] = [];
+  private readonly boxes: BoxObstacle[] = [];
 
   constructor(
     private readonly playersService: PlayersService,
     private readonly terrainService: TerrainService,
   ) {
     this.loadTrunks();
-    this.loadCompounds();
   }
 
-  // ── Static world data (trees, compounds) ─────────────────────────────────────
+  // ── Static world data (trees, boxes) ─────────────────────────────────────
 
   /**
    * Reads a file from the client's public/ folder (the single source of truth
@@ -161,61 +161,18 @@ export class PhysicsService {
     }
   }
 
-  /**
-   * Loads the hand-placed compounds from client/public/compounds.json — the
-   * same file the client renders and collides with. Every box carries an
-   * absolute world Y, so nothing here depends on this service's (1-unit
-   * rounded) terrain heights.
-   */
-  private loadCompounds(): void {
-    const file = this.readClientPublicFile('compounds.json');
-    if (file.raw === null) {
-      this.logger.warn(
-        `Could not find compounds.json in any candidate location (tried: ${file.tried.join(', ')}). Compounds won't block shots or bots until this is fixed.`,
-      );
-      return;
-    }
-
-    try {
-      this.setCompounds((JSON.parse(file.raw) as CompoundsFile).compounds);
-      const boxCount = this.compounds.reduce((n, c) => n + c.boxes.length, 0);
-      this.logger.log(`Loaded ${this.compounds.length} compounds (${boxCount} boxes) from ${file.loadedFrom}`);
-    } catch (err) {
-      this.logger.warn(`Could not load compounds from compounds.json: ${(err as Error).message}`);
-    }
-  }
-
-  /** Replaces the compound set (also the entry point for tests). */
-  setCompounds(compounds: readonly Compound[]): void {
-    this.compounds.length = 0;
-    for (const compound of compounds) {
-      const min = new Vector3(Infinity, Infinity, Infinity);
-      const max = new Vector3(-Infinity, -Infinity, -Infinity);
-      const boxes = compound.boxes.map((box) => {
-        const obstacle = this.toBoxObstacle(box);
-        // Y-rotated box: its world AABB is bounded by the horizontal radius.
-        const reach = Math.hypot(obstacle.halfExtents.x, obstacle.halfExtents.z);
-        min.min(new Vector3(box.center[0] - reach, box.center[1] - obstacle.halfExtents.y, box.center[2] - reach));
-        max.max(new Vector3(box.center[0] + reach, box.center[1] + obstacle.halfExtents.y, box.center[2] + reach));
-        return obstacle;
+  /** Replaces the box obstacle set (also the entry point for tests). */
+  setBoxObstacles(boxes: readonly BoxSpec[]): void {
+    this.boxes.length = 0;
+    for (const box of boxes) {
+      this.boxes.push({
+        center: new Vector3(box.center[0], box.center[1], box.center[2]),
+        halfExtents: new Vector3(box.size[0] / 2, box.size[1] / 2, box.size[2] / 2),
+        rotationY: box.rotationY,
+        cos: Math.cos(-box.rotationY),
+        sin: Math.sin(-box.rotationY),
       });
-      this.compounds.push({ compound, boxes, min, max });
     }
-  }
-
-  private toBoxObstacle(box: CompoundBox): BoxObstacle {
-    return {
-      center: new Vector3(box.center[0], box.center[1], box.center[2]),
-      halfExtents: new Vector3(box.size[0] / 2, box.size[1] / 2, box.size[2] / 2),
-      rotationY: box.rotationY,
-      cos: Math.cos(-box.rotationY),
-      sin: Math.sin(-box.rotationY),
-    };
-  }
-
-  /** True if (x, z) is inside any compound's bounds grown by `margin`. */
-  isInsideCompound(x: number, z: number, margin = 0): boolean {
-    return this.compounds.some((c) => insideBounds(c.compound.bounds, x, z, margin));
   }
 
   /**
@@ -259,30 +216,6 @@ export class PhysicsService {
     }
 
     return tEnter > 0 && tEnter < distance;
-  }
-
-  /** Cheap slab test of the ray segment against a compound's world AABB. */
-  private isSegmentNearCompound(rayOrigin: Vector3, rayDirection: Vector3, distance: number, c: CompoundObstacle): boolean {
-    let tEnter = 0;
-    let tExit = distance;
-    const axes: [number, number, number, number][] = [
-      [rayOrigin.x, rayDirection.x, c.min.x, c.max.x],
-      [rayOrigin.y, rayDirection.y, c.min.y, c.max.y],
-      [rayOrigin.z, rayDirection.z, c.min.z, c.max.z],
-    ];
-    for (const [o, d, lo, hi] of axes) {
-      if (Math.abs(d) < 1e-12) {
-        if (o < lo || o > hi) return false;
-        continue;
-      }
-      let t0 = (lo - o) / d;
-      let t1 = (hi - o) / d;
-      if (t0 > t1) [t0, t1] = [t1, t0];
-      if (t0 > tEnter) tEnter = t0;
-      if (t1 < tExit) tExit = t1;
-      if (tEnter > tExit) return false;
-    }
-    return true;
   }
 
   /** Ray vs a single trunk, modeled as a vertical (Y-axis) cylinder. */
@@ -363,24 +296,18 @@ export class PhysicsService {
   }
 
   /**
-   * True if terrain, a compound box, OR a trunk blocks the straight line from
+   * True if terrain, a box obstacle, OR a trunk blocks the straight line from
    * `rayOrigin` to a point `distance` away along `rayDirection`. The single
-   * check callers (shot resolution, bot line-of-sight) should use instead of
-   * terrain-only occlusion. Tree canopies are intentionally absent: they are
-   * decoration only and block neither shots nor sight.
-   *
-   * Waist-high crates only block rays that pass through them, so a shot fired
-   * from above (the third-person camera sits ~6 up) clears them; walls are tall
-   * enough that nothing flies over.
+   * check callers (shot resolution, bot line-of-sight) should use. Tree
+   * canopies are intentionally absent: they are solid to stand on but neither
+   * block shots nor sight (the client's Gun/aim-assist raycasts skip them too).
+   * Cliffs and plateau edges are terrain, so they do block.
    */
   isPathOccluded(rayOrigin: Vector3, rayDirection: Vector3, distance: number): boolean {
     if (this.isRayOccludedByTerrain(rayOrigin, rayDirection, distance)) return true;
 
-    for (const compound of this.compounds) {
-      if (!this.isSegmentNearCompound(rayOrigin, rayDirection, distance, compound)) continue;
-      for (const box of compound.boxes) {
-        if (this.isRayOccludedByBox(rayOrigin, rayDirection, distance, box)) return true;
-      }
+    for (const box of this.boxes) {
+      if (this.isRayOccludedByBox(rayOrigin, rayDirection, distance, box)) return true;
     }
 
     for (const trunk of this.trunks) {
@@ -435,34 +362,15 @@ export class PhysicsService {
   // ── Bot obstacle avoidance ───────────────────────────────────────────────────
 
   /**
-   * Pushes a ground-level point out of any trunk and out of every compound's
-   * bounds, in the XZ plane. Real players get trunk collision from
-   * TreeColliders' contact resolution in TPP.tsx — bots move server-side with
-   * no client collider, so movement here has to run the same shape math or bots
-   * just walk straight through trunks. Bots have no pathfinding, so instead of
-   * threading through a compound's walls they are simply kept outside its
-   * bounds (they slide along the edge). Only resolves XZ: callers always
-   * re-snap Y from terrain height right after.
+   * Pushes a ground-level point out of any trunk, in the XZ plane. Real
+   * players get trunk collision from TreeColliders' contact resolution in
+   * TPP.tsx — bots move server-side with no client collider, so movement here
+   * has to run the same shape math or bots just walk straight through trunks.
+   * Only resolves XZ: callers re-snap Y from terrain height right after (and
+   * apply the cliff climb limit themselves, see BotsService).
    */
   resolveGroundObstacles(position: Vector3, radius: number): Vector3 {
     const resolved = position.clone();
-
-    for (const { compound } of this.compounds) {
-      const b = compound.bounds;
-      if (!insideBounds(b, resolved.x, resolved.z, radius)) continue;
-
-      // Nearest way out of the (radius-grown) rectangle.
-      const toMinX = resolved.x - (b.minX - radius);
-      const toMaxX = b.maxX + radius - resolved.x;
-      const toMinZ = resolved.z - (b.minZ - radius);
-      const toMaxZ = b.maxZ + radius - resolved.z;
-      const nearest = Math.min(toMinX, toMaxX, toMinZ, toMaxZ);
-      const EPS = 0.01;
-      if (nearest === toMinX) resolved.x = b.minX - radius - EPS;
-      else if (nearest === toMaxX) resolved.x = b.maxX + radius + EPS;
-      else if (nearest === toMinZ) resolved.z = b.minZ - radius - EPS;
-      else resolved.z = b.maxZ + radius + EPS;
-    }
 
     for (const trunk of this.trunks) {
       const dx = resolved.x - trunk.center.x;
@@ -592,19 +500,28 @@ export class PhysicsService {
 
   // ── Spawn ─────────────────────────────────────────────────────────────────────
 
-  // How far from a compound's bounds a spawn must stay (so the capsule never
-  // starts against a wall).
-  private static readonly SPAWN_COMPOUND_MARGIN = 3;
+  // Spawns are drawn from this square around the origin.
+  private static readonly SPAWN_HALF_EXTENT = 100;
 
+  /**
+   * A random point on a plateau or a trough floor: gentle ground all around
+   * (see isGentleGround), never on a cliff face or at a cliff foot. Falls back
+   * to widening the search, then to the map center's nearest gentle point.
+   */
   private randomSpawnPoint(): Vector3 {
-    // Never inside a compound (so never inside one of its boxes). Compounds
-    // cover a tiny fraction of the spawn square, so this almost never loops.
-    for (let i = 0; i < 100; i++) {
-      const x = Math.random() * 200 - 100;
-      const z = Math.random() * 200 - 100;
-      if (!this.isInsideCompound(x, z, PhysicsService.SPAWN_COMPOUND_MARGIN)) return new Vector3(x, 0, z);
+    for (let attempt = 0; attempt < 400; attempt++) {
+      // Widen the square once the first 100 attempts fail, so a spawn is always found.
+      const extent = PhysicsService.SPAWN_HALF_EXTENT * (1 + Math.floor(attempt / 100));
+      const x = (Math.random() * 2 - 1) * extent;
+      const z = (Math.random() * 2 - 1) * extent;
+      if (isGentleGround(x, z, 4)) return this.groundPoint(x, z);
     }
-    return new Vector3(0, 0, 0);
+    return this.groundPoint(0, 0);
+  }
+
+  /** Eye-level position standing on the ground at (x, z). */
+  private groundPoint(x: number, z: number): Vector3 {
+    return new Vector3(x, this.terrainService.getHeight(x, z) + PLAYER_HEIGHT, z);
   }
 
   private distance3D(a: Vector3, b: Vector3): number {
@@ -766,30 +683,24 @@ export class PhysicsService {
   }
 
   /**
-   * Walks the ray up to `distance` in fixed steps and checks whether it dips
-   * below ground height at any sample point — i.e. whether a hill sits
-   * between the shooter and the point being tested. Used to stop shots from
-   * registering through terrain (e.g. two players on opposite sides of a hill).
+   * True if the ground sits between the shooter and the point being tested:
+   * a cliff, a plateau edge, a hill. Marches the ray every TERRAIN_RAY_STEP
+   * units against the shared height function and bisects the crossing (see
+   * terrainRayDistance); Gun.tsx and aimAssist.ts run the very same test.
    */
   isRayOccludedByTerrain(
     rayOrigin: Vector3,
     rayDirection: Vector3,
     distance: number,
   ): boolean {
-    // Since the ray is straight, its lowest y along the whole segment is at
-    // one of its two endpoints. If even the lower endpoint stays above the
-    // highest point the terrain could ever reach, no hill anywhere can be
-    // poking into this ray — skip the sample walk entirely.
-    const endY = rayOrigin.y + rayDirection.y * distance;
-    if (Math.min(rayOrigin.y, endY) > MAX_TERRAIN_HEIGHT) return false;
-
-    for (let traveled = TERRAIN_SAMPLE_STEP; traveled < distance; traveled += TERRAIN_SAMPLE_STEP) {
-      const point = rayOrigin.clone().add(rayDirection.clone().multiplyScalar(traveled));
-      const groundHeight = this.terrainService.getHeight(point.x, point.z);
-
-      if (point.y < groundHeight) return true;
-    }
-
-    return false;
+    return (
+      terrainRayDistance(
+        rayOrigin.x, rayOrigin.y, rayOrigin.z,
+        rayDirection.x, rayDirection.y, rayDirection.z,
+        distance,
+        undefined,
+        (x, z) => this.terrainService.getHeight(x, z),
+      ) < distance
+    );
   }
 }

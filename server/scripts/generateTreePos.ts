@@ -1,11 +1,10 @@
-import { readFileSync, existsSync, writeFileSync } from 'fs';
+import { writeFileSync } from 'fs';
 import { join } from 'path';
-import { TerrainService } from '../src/game/terrain/terrain.service';
 import { TOP_CANOPY_RADIUS, TOP_CANOPY_SCALE } from '../../shared/treeConstants';
-import { COMPOUND_TREE_CLEARANCE, CompoundsFile, insideBounds } from '../../shared/compounds';
+import { isGentleGround, terrainHeight, terrainSample } from '../../shared/terrain';
 
 // Tree placement RNG — independent of the terrain height function (which
-// comes from TerrainService below). This seed only controls where trees are
+// comes from shared/terrain.ts below). This seed only controls where trees are
 // scattered and their rotation/scale; changing it (or the density knobs
 // further down) never touches terrain height, so it can't desync physics.
 function mulberry32(seed: number) {
@@ -27,7 +26,16 @@ interface Vegetation {
   canopyHeightOffset?: number;
 }
 
-const terrain = new TerrainService();
+// A tree may not stand on a cliff face (ground steeper than ~35 degrees under or
+// right around the trunk) or in the middle of a trough. Everything else on a
+// plateau, ramp or trough bank is fair game, so plateau density is unchanged.
+const MAX_TREE_SLOPE = Math.tan((35 * Math.PI) / 180);
+const TREE_FOOTPRINT_RADIUS = 4;
+const MAX_TREE_TROUGH = 0.35;
+
+const canGrowAt = (x: number, z: number): boolean =>
+  terrainSample(x, z).trough <= MAX_TREE_TROUGH &&
+  isGentleGround(x, z, TREE_FOOTPRINT_RADIUS, MAX_TREE_SLOPE);
 
 const distance2D = (ax: number, az: number, bx: number, bz: number) =>
   Math.sqrt((ax - bx) ** 2 + (az - bz) ** 2);
@@ -135,9 +143,10 @@ const generateVegetation = (): Vegetation[] => {
     const z = center[2] + Math.sin(angle) * dist;
     const scale = 0.8 + random() * 0.4;
 
+    if (!canGrowAt(x, z)) continue;
     if (conflictsWithExisting(x, z, canopyRadiusOf(scale), topCanopyRadiusOf(scale))) continue;
 
-    const y = terrain.getHeight(x, z) + 1.5;
+    const y = terrainHeight(x, z) + 1.5;
     const index = vegetation.length;
     vegetation.push({
       type: 'tree',
@@ -154,17 +163,8 @@ const generateVegetation = (): Vegetation[] => {
   return vegetation;
 };
 
-// Trees inside a compound (or within COMPOUND_TREE_CLEARANCE of it) are dropped so
-// the layout in client/public/compounds.json stays clear. Done as a filter after
-// generation, so the rest of the forest is exactly what the seed always gave.
-const compoundsPath = join(__dirname, '../../client/public/compounds.json');
-const compounds = existsSync(compoundsPath)
-  ? (JSON.parse(readFileSync(compoundsPath, 'utf-8')) as CompoundsFile).compounds
-  : [];
-const vegetation = generateVegetation().filter(
-  (v) => !compounds.some((c) => insideBounds(c.bounds, v.position[0], v.position[2], COMPOUND_TREE_CLEARANCE)),
-);
+const vegetation = generateVegetation();
 
 const outputPath = join(__dirname, '../../client/public/POS.json');
 writeFileSync(outputPath, JSON.stringify(vegetation, null, 2));
-console.log(`Wrote ${outputPath}`);
+console.log(`Wrote ${vegetation.length} trees to ${outputPath}`);

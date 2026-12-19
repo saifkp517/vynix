@@ -6,149 +6,224 @@ import { Logger } from '@nestjs/common';
 // below), so replace the module.
 jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
 
-import { PhysicsService } from './physics.service';
+import { PhysicsService, BoxSpec } from './physics.service';
 import { PlayersService } from '../players/players.service';
 import { TerrainService } from '../terrain/terrain.service';
 import {
-  CRATE_WAIST_HEIGHT,
-  Compound,
-  CompoundBox,
-  WALL_HEIGHT,
-  insideBounds,
-} from '../../../../shared/compounds';
+  MAX_WALK_SLOPE,
+  TERRACE_STEP,
+  climbStep,
+  isGentleGround,
+  terrainHeight,
+} from '../../../../shared/terrain';
 
 // Keep the service's startup log lines out of the test output.
 Logger.overrideLogger(false);
 
-// Flat terrain at y = 0, so the only things that can block a shot in these
-// tests are the obstacles each case puts in its way.
-const flatTerrain = { getHeight: () => 0, getExactHeight: () => 0 } as unknown as TerrainService;
-
 const noPlayers = { getAllPlayersFromRoom: async () => ({}) } as unknown as PlayersService;
 
-const box = (center: [number, number, number], size: [number, number, number], kind: 'wall' | 'crate', rotationY = 0): CompoundBox => ({
-  center,
-  size,
-  rotationY,
-  kind,
-  theme: 'crate_yard',
+const stubTerrain = (height: (x: number, z: number) => number) =>
+  ({ getHeight: height }) as unknown as TerrainService;
+
+// Flat terrain at y = 0, so the only things that can block a shot in these
+// cases are the obstacles each case puts in its way.
+const flatTerrain = stubTerrain(() => 0);
+
+// A 14-unit cliff running along z at x = 0 (ground 0 for x < 0, 14 for x > 0),
+// with a few units of slope so it is a cliff and not a knife edge.
+const cliffTerrain = stubTerrain((x) => {
+  const t = Math.min(1, Math.max(0, (x + 2) / 4));
+  return TERRACE_STEP * t * t * (3 - 2 * t);
 });
 
-// One synthetic compound: a wall at the origin (13 tall, 10 wide, 1.5 thick,
-// rotated 30 degrees so the OBB transform is really exercised) and a
-// waist-high crate 20 units east.
-const WALL_ROT = Math.PI / 6;
-const CRATE_TOP = CRATE_WAIST_HEIGHT;
-const testCompound: Compound = {
-  id: 'test',
-  name: 'Test',
-  theme: 'crate_yard',
-  center: [10, 0],
-  bounds: { minX: -15, maxX: 35, minZ: -15, maxZ: 15 },
-  highPoint: [20, CRATE_TOP, 0],
-  entrances: [],
-  boxes: [
-    box([0, WALL_HEIGHT / 2, 0], [10, WALL_HEIGHT, 1.5], 'wall', WALL_ROT),
-    box([20, CRATE_TOP / 2, 0], [4, CRATE_TOP, 4], 'crate'),
-  ],
+const fireAt = (physics: PhysicsService, origin: Vector3, target: Vector3) => {
+  const dir = target.clone().sub(origin);
+  const distance = dir.length();
+  return physics.isPathOccluded(origin, dir.normalize(), distance);
 };
 
 describe('PhysicsService.isPathOccluded', () => {
-  let physics: PhysicsService;
+  describe('box obstacles (generic, no data loaded by default)', () => {
+    const box = (center: [number, number, number], size: [number, number, number], rotationY = 0): BoxSpec => ({
+      center,
+      size,
+      rotationY,
+    });
+    const WALL_ROT = Math.PI / 6;
+    const CRATE_TOP = 2;
+    let physics: PhysicsService;
 
-  beforeEach(() => {
-    physics = new PhysicsService(noPlayers, flatTerrain);
-    physics.setCompounds([testCompound]);
+    beforeEach(() => {
+      physics = new PhysicsService(noPlayers, flatTerrain);
+    });
+
+    it('has no boxes until some are set', () => {
+      expect(fireAt(physics, new Vector3(-10, 1, 0), new Vector3(10, 1, 0))).toBe(false);
+    });
+
+    it('blocks a shot through a rotated wall (and passes beside it)', () => {
+      physics.setBoxObstacles([box([0, 6.5, 0], [10, 13, 1.5], WALL_ROT), box([20, CRATE_TOP / 2, 0], [4, CRATE_TOP, 4])]);
+      // The wall's face normal after its 30 degree turn is (sin, cos) of the rotation.
+      const nx = Math.sin(WALL_ROT);
+      const nz = Math.cos(WALL_ROT);
+      expect(fireAt(physics, new Vector3(-nx * 10, 5, -nz * 10), new Vector3(nx * 10, 5, nz * 10))).toBe(true);
+
+      // Same shot slid 12 units along the wall: clear of its 10-unit length.
+      const tx = Math.cos(WALL_ROT);
+      const tz = -Math.sin(WALL_ROT);
+      expect(
+        fireAt(
+          physics,
+          new Vector3(-nx * 10 + tx * 12, 5, -nz * 10 + tz * 12),
+          new Vector3(nx * 10 + tx * 12, 5, nz * 10 + tz * 12),
+        ),
+      ).toBe(false);
+    });
+
+    it('lets a shot just over a waist-high crate pass, but blocks one just under its top', () => {
+      physics.setBoxObstacles([box([20, CRATE_TOP / 2, 0], [4, CRATE_TOP, 4])]);
+      expect(fireAt(physics, new Vector3(10, CRATE_TOP + 0.05, 0), new Vector3(30, CRATE_TOP + 0.05, 0))).toBe(false);
+      expect(fireAt(physics, new Vector3(10, CRATE_TOP - 0.05, 0), new Vector3(30, CRATE_TOP - 0.05, 0))).toBe(true);
+    });
   });
 
-  const fire = (origin: Vector3, target: Vector3) => {
-    const dir = target.clone().sub(origin);
-    const distance = dir.length();
-    return physics.isPathOccluded(origin, dir.normalize(), distance);
-  };
+  describe('terrain', () => {
+    it('blocks a shot through a cliff', () => {
+      const physics = new PhysicsService(noPlayers, cliffTerrain);
+      // Standing on the low ground (eye 3 up), aiming at a target on the plateau 30 units
+      // away, level with the plateau top: the ray goes straight into the cliff face.
+      const through = fireAt(physics, new Vector3(-20, 3, 0), new Vector3(10, 17, 0));
+      expect(through).toBe(true);
+      // Same shot at a target on the low ground, on the near side: nothing in the way.
+      expect(fireAt(physics, new Vector3(-30, 3, 0), new Vector3(-5, 3, 0))).toBe(false);
+    });
 
-  it('blocks a shot through a wall (and passes beside it)', () => {
-    // The wall's face normal after its 30 degree turn is (sin, cos) of the rotation.
-    const nx = Math.sin(WALL_ROT);
-    const nz = Math.cos(WALL_ROT);
-    const through = fire(new Vector3(-nx * 10, 5, -nz * 10), new Vector3(nx * 10, 5, nz * 10));
-    expect(through).toBe(true);
+    it('lets a shot along a plateau top pass', () => {
+      const physics = new PhysicsService(noPlayers, cliffTerrain);
+      // Both ends on the plateau (eye 3 above its top), 60 units apart.
+      expect(fireAt(physics, new Vector3(10, TERRACE_STEP + 3, 0), new Vector3(70, TERRACE_STEP + 3, 0))).toBe(false);
+      // A shot from the plateau down onto the low ground also clears the edge.
+      expect(fireAt(physics, new Vector3(10, TERRACE_STEP + 3, 0), new Vector3(-40, 3, 0))).toBe(false);
+    });
 
-    // Same shot slid 12 units along the wall: clear of its 10-unit length.
-    const tx = Math.cos(WALL_ROT);
-    const tz = -Math.sin(WALL_ROT);
-    const beside = fire(
-      new Vector3(-nx * 10 + tx * 12, 5, -nz * 10 + tz * 12),
-      new Vector3(nx * 10 + tx * 12, 5, nz * 10 + tz * 12),
-    );
-    expect(beside).toBe(false);
-  });
-
-  it('lets a shot just over a waist-high crate pass, but blocks one just under its top', () => {
-    const over = fire(new Vector3(10, CRATE_TOP + 0.05, 0), new Vector3(30, CRATE_TOP + 0.05, 0));
-    expect(over).toBe(false);
-
-    const under = fire(new Vector3(10, CRATE_TOP - 0.05, 0), new Vector3(30, CRATE_TOP - 0.05, 0));
-    expect(under).toBe(true);
+    it('blocks a shot that grazes under a ridge only on the real terrain', () => {
+      // Real map: a long level shot at plateau-eye height across the whole map must hit
+      // some rise somewhere, and the same shot far above everything must not.
+      const physics = new PhysicsService(noPlayers, new TerrainService());
+      const high = fireAt(physics, new Vector3(-500, 120, 0), new Vector3(500, 120, 0));
+      expect(high).toBe(false);
+      let blocked = 0;
+      for (let z = -400; z <= 400; z += 40) {
+        const y = terrainHeight(-300, z) + 3;
+        if (fireAt(physics, new Vector3(-300, y, z), new Vector3(300, y, z))) blocked++;
+      }
+      expect(blocked).toBeGreaterThan(0);
+    });
   });
 
   describe('trees (from the real POS.json)', () => {
+    let physics: PhysicsService;
+    beforeEach(() => {
+      physics = new PhysicsService(noPlayers, flatTerrain);
+    });
+
     // First tree in POS.json; flat terrain makes its trunk span y 0..height.
     const tree = (): { x: number; z: number; trunkRadius: number; canopyY: number } => {
       const trunk = (physics as any).trunks[0];
       return { x: trunk.center.x, z: trunk.center.z, trunkRadius: trunk.radius, canopyY: trunk.topY * 0.55 };
     };
 
-    it('lets a shot pass through where a canopy used to be', () => {
+    it('lets a shot through a canopy pass', () => {
       const t = tree();
-      // Canopy plate height (~25 * scale), 8 units to the side of the trunk:
-      // well inside the old canopy ellipsoid (radius 27-40), well outside the trunk.
-      const y = t.canopyY;
+      // Canopy plate height (~25 * scale), 8 units to the side of the trunk: well inside
+      // the canopy ellipsoid (radius 27-40), well outside the trunk.
       expect(t.trunkRadius).toBeLessThan(2);
-      const blocked = fire(new Vector3(t.x - 12, y, t.z + 8), new Vector3(t.x + 12, y, t.z + 8));
-      expect(blocked).toBe(false);
+      expect(fireAt(physics, new Vector3(t.x - 12, t.canopyY, t.z + 8), new Vector3(t.x + 12, t.canopyY, t.z + 8))).toBe(false);
     });
 
     it('blocks a shot through a trunk', () => {
       const t = tree();
-      const blocked = fire(new Vector3(t.x - 12, 5, t.z), new Vector3(t.x + 12, 5, t.z));
-      expect(blocked).toBe(true);
+      expect(fireAt(physics, new Vector3(t.x - 12, 5, t.z), new Vector3(t.x + 12, 5, t.z))).toBe(true);
     });
   });
 });
 
-describe('compounds.json (real data)', () => {
+describe('spawns and climbing on the real map', () => {
   const physics = new PhysicsService(noPlayers, new TerrainService());
-  const compounds: Compound[] = (physics as any).compounds.map((c: any) => c.compound);
 
-  it('loads all five compounds', () => {
-    expect(compounds).toHaveLength(5);
-  });
-
-  it('never spawns anyone inside a compound', async () => {
-    for (let i = 0; i < 2000; i++) {
+  it('only ever spawns on gentle ground, standing on the terrain', async () => {
+    for (let i = 0; i < 500; i++) {
       const p = await physics.getSpawnPosition('room');
-      expect(compounds.some((c) => insideBounds(c.bounds, p.x, p.z))).toBe(false);
+      expect(isGentleGround(p.x, p.z, 4)).toBe(true);
+      expect(p.y).toBeCloseTo(terrainHeight(p.x, p.z) + 3, 5);
     }
   });
 
-  it('pushes a bot standing inside a compound back out', () => {
-    for (const c of compounds) {
-      const inside = new Vector3(c.center[0] + 3, 0, c.center[1] - 2);
-      const out = physics.resolveGroundObstacles(inside, 1);
-      expect(insideBounds(c.bounds, out.x, out.z)).toBe(false);
+  it('refuses to climb a cliff but lets you walk off one', () => {
+    // Find a steep face: scan until the slope exceeds the walk limit.
+    let found: { x: number; z: number; upX: number; upZ: number } | null = null;
+    for (let x = -300; x < 300 && !found; x += 3) {
+      for (let z = -300; z < 300 && !found; z += 3) {
+        const gx = (terrainHeight(x + 1, z) - terrainHeight(x - 1, z)) / 2;
+        const gz = (terrainHeight(x, z + 1) - terrainHeight(x, z - 1)) / 2;
+        if (Math.hypot(gx, gz) > MAX_WALK_SLOPE * 2) {
+          const len = Math.hypot(gx, gz);
+          found = { x, z, upX: gx / len, upZ: gz / len };
+        }
+      }
     }
+    expect(found).not.toBeNull();
+    const { x, z, upX, upZ } = found!;
+    const feet = terrainHeight(x, z);
+    // Uphill into the cliff: refused (or slid along it, never straight up it).
+    const up = { ...climbStep(feet, x, z, upX * 1.2, upZ * 1.2) };
+    expect(up.blocked).toBe(true);
+    expect(up.dx * upX + up.dz * upZ).toBeLessThan(1.2 * 0.5);
+    // Downhill: always fine, whatever the drop.
+    const down = climbStep(feet, x, z, -upX * 1.2, -upZ * 1.2);
+    expect(down.blocked).toBe(false);
+    expect(down.dx).toBeCloseTo(-upX * 1.2, 6);
   });
 
-  it('blocks a shot through a real wall and a shot at a bot behind it', () => {
-    const c = compounds[0];
-    const wall = c.boxes.find((b) => b.kind === 'wall')!;
-    const dir = new Vector3(Math.cos(-wall.rotationY), 0, Math.sin(-wall.rotationY)); // local x axis (along the wall)
-    const normal = new Vector3(-dir.z, 0, dir.x); // horizontal normal to the wall face
-    const center = new Vector3(...wall.center);
-    const origin = center.clone().addScaledVector(normal, -8);
-    const target = center.clone().addScaledVector(normal, 8);
-    const d = target.clone().sub(origin);
-    expect(physics.isPathOccluded(origin, d.clone().normalize(), d.length())).toBe(true);
+  it('cannot jump a 14-unit cliff, even with the canopy jump boost', () => {
+    // Find a foot of a cliff: gentle ground with a >= 13.5 rise within 10 units in some direction.
+    let found: { x: number; z: number; dx: number; dz: number } | null = null;
+    for (let x = -400; x < 400 && !found; x += 5) {
+      for (let z = -400; z < 400 && !found; z += 5) {
+        if (!isGentleGround(x, z, 2)) continue;
+        for (let a = 0; a < 16 && !found; a++) {
+          const dx = Math.cos((a / 16) * Math.PI * 2);
+          const dz = Math.sin((a / 16) * Math.PI * 2);
+          const base = terrainHeight(x, z);
+          if (terrainHeight(x + dx * 10, z + dz * 10) - base >= 13.5) found = { x, z, dx, dz };
+        }
+      }
+    }
+    expect(found).not.toBeNull();
+    const { x: x0, z: z0, dx, dz } = found!;
+    const base = terrainHeight(x0, z0);
+
+    for (const jumpSpeed of [25, 25 * 1.2]) {
+      // Run at the cliff at 36 u/s (joystick speed) in 1/30 s steps, jumping at the start.
+      const gravity = 9.8 * 4;
+      let x = x0;
+      let z = z0;
+      let vy = jumpSpeed;
+      let feetAir = base;
+      let highestGroundReached = base;
+      for (let step = 0; step < 90; step++) {
+        const dt = 1 / 30;
+        const ground = terrainHeight(x, z);
+        vy -= gravity * dt;
+        feetAir = Math.max(ground, feetAir + vy * dt);
+        const move = climbStep(feetAir, x, z, dx * 36 * dt, dz * 36 * dt);
+        x += move.dx;
+        z += move.dz;
+        highestGroundReached = Math.max(highestGroundReached, terrainHeight(x, z));
+        if (feetAir <= terrainHeight(x, z) && vy < 0) vy = 0;
+      }
+      // The face is 13.5+ up within 10 units; a ~8-11.5 unit jump must not reach its top.
+      expect(highestGroundReached - base).toBeLessThan(13);
+    }
   });
 });

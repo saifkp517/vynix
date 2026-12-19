@@ -4,11 +4,12 @@
 // shot and bot-sightline occlusion). Keeping this in one file means the two
 // sides can't drift.
 //
-// Only the TRUNK is solid. The canopy constants below (plate and crown) are
-// visual-only now: players walk and shoot through canopies on both client and
-// server, which saves collision/raycast CPU while the canopies are still drawn.
+// The TRUNK is solid for movement AND shots (cylinder). The canopies (plate and
+// crown, flattened ellipsoids) are solid for movement only: the client lets the
+// player stand and walk on them (TreeColliders / TPP.tsx), but a shot passes
+// straight through, and the server's shot occlusion never loads them.
 
-// Canopy plate: the wide flat bottom-canopy layer (visual only).
+// Canopy plate: the wide flat bottom-canopy layer (stand-on, not shootable).
 // Radius/scale describe a SphereGeometry(1) scaled into a flat ellipsoid.
 export const CANOPY_PLATE_RADIUS = 3.5;
 export const CANOPY_PLATE_Y_OFFSET = 25.0;
@@ -20,7 +21,7 @@ export const TRUNK_COLLIDER_RADIUS = 1.5;
 export const TRUNK_COLLIDER_HEIGHT = 48;
 export const TRUNK_COLLIDER_RADIAL_SCALE = 0.8;
 
-// Top canopy: the crown cluster sitting on top of the trunk (visual only). It
+// Top canopy: the crown cluster sitting on top of the trunk (stand-on, not shootable). It
 // is one deterministic ellipsoid (same "flat sphere" treatment as
 // CANOPY_PLATE_*), sized after the old largeCanopy layer since that was the
 // dominant visual shape. Offset is relative to groundHeight and already
