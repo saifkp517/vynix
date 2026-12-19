@@ -37,9 +37,9 @@ export const TOUCH_TERRAIN: TerrainQuality = { cell: 2.4, radius: 95 };
 
 // ── Colours ───────────────────────────────────────────────────────────────────
 
-const GRASS = new THREE.Color('#7fd04a');
-const DIRT = new THREE.Color('#a87a46');
-const ROCK = new THREE.Color('#938373');
+const GRASS = new THREE.Color('#4f8f2e');
+const DIRT = new THREE.Color('#7a5632');
+const ROCK = new THREE.Color('#6b5f54');
 
 // Face-normal thresholds (the normal's Y component = cosine of the slope angle).
 const GRASS_MIN_NY = 0.82; // under ~35 degrees: green top

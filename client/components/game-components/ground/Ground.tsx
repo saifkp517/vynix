@@ -312,7 +312,7 @@ const GroundBase: React.FC<GroundProps> = ({
     logger.logStatus('Scene Fog', 'loading');
 
     try {
-      scene.fog = new THREE.FogExp2(fogColor, 1 / (fogDistance * 1.5));
+      scene.fog = new THREE.FogExp2(fogColor, 1 / fogDistance); // thicker: was 1 / (fogDistance * 1.5)
       scene.background = new THREE.Color(fogColor);
       logger.logStatus('Scene Fog', 'loaded');
     } catch (error) {
