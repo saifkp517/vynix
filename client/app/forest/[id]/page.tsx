@@ -26,7 +26,7 @@ import RotateToLandscape from '@/components/game-components/touch/RotateToLandsc
 import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getGraphicsLevel, getDprForLevel, getGrassCount, getGrassRadius } from '@/lib/graphicsSettings';
+import { getGraphicsLevel, getDprForLevel } from '@/lib/graphicsSettings';
 
 interface Player {
   id: string;
@@ -283,12 +283,6 @@ const Game: React.FC = () => {
 
   const graphicsLevel = useMemo(() => getGraphicsLevel(), []);
   const dpr = useMemo(() => getDprForLevel(graphicsLevel), [graphicsLevel]);
-  // Read once, synchronously: useIsTouch starts false and flips after mount,
-  // which would build the desktop grass patch first and then rebuild it.
-  const isTouchDevice = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
-  const grassRadius = getGrassRadius();
-  const grassCount = useMemo(() => getGrassCount(graphicsLevel, isTouchDevice), [graphicsLevel, isTouchDevice]);
-
   const groundProps = useMemo(() => ({
     playerCenterRef,
     addObstacleRef,
@@ -296,9 +290,7 @@ const Game: React.FC = () => {
     vegetationPositions: vegetationPositionsRef.current,
     onComponentStatusChange: handleComponentStatusChange,
     onAllComponentsLoaded: handleAllComponentsLoaded,
-    grassCount,
-    grassRadius,
-  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions, grassCount, grassRadius]);
+  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions]);
 
 
   // Calculated Values
@@ -351,7 +343,7 @@ const Game: React.FC = () => {
                 dpr={dpr}
                 frameloop={gameOver ? 'demand' : 'always'} // hold the last frame behind the scores
                 style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
-                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 1000 }}
+                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 2400 }}
               >
                 <ambientLight intensity={0.5} />
                 <pointLight position={[10, 10, 10]} intensity={1} />

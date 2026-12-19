@@ -9,6 +9,7 @@ import { PhysicsService } from '../physics/physics.service';
 import { CombatService } from '../combat/combat.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
+import { climbStep } from '../../../../shared/terrain';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
 import {
   BOT_ID_PREFIX,
@@ -76,6 +77,10 @@ interface BotState {
   // triggers so it's a straight line out, not re-aimed every tick as the
   // cluster centroid drifts.
   fleeDirection: Vector3 | null;
+  // Set when a cliff stops the bot: a different heading to follow until
+  // detourUntil, after which it goes back to heading for its goal.
+  detourDir: Vector3 | null;
+  detourUntil: number;
 }
 
 /**
@@ -214,6 +219,8 @@ export class BotsService implements OnModuleDestroy {
       targetAcquiredAt: 0,
       velocity: new Vector3(0, 0, 0),
       fleeDirection: null,
+      detourDir: null,
+      detourUntil: 0,
     });
 
     server.to(roomId).emit('playerJoined', {
@@ -333,7 +340,7 @@ export class BotsService implements OnModuleDestroy {
       const aimPoint = entity.position.clone().setY(entity.position.y - PLAYER_HITBOX_Y_OFFSET);
       const direction = aimPoint.clone().sub(bot.position).normalize();
       if (this.physicsService.isPathOccluded(bot.position, direction, distance)) {
-        return null; // in range but a hill or canopy blocks line of sight
+        return null; // in range but a cliff, hill, or trunk blocks line of sight
       }
 
       return distance;
@@ -407,8 +414,8 @@ export class BotsService implements OnModuleDestroy {
         toTarget.y = 0;
         if (toTarget.length() > 0.1) {
           const direction = toTarget.normalize();
-          velocity = direction.multiplyScalar(state.moveSpeed);
-          newPosition = bot.position.clone().add(velocity);
+          newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, now);
+          velocity = newPosition.clone().sub(bot.position).setY(0);
         }
       }
     } else {
@@ -421,8 +428,8 @@ export class BotsService implements OnModuleDestroy {
       const toRoamTarget = roamTarget.sub(bot.position);
       if (toRoamTarget.length() > 1) {
         const direction = toRoamTarget.normalize();
-        velocity = direction.multiplyScalar(state.moveSpeed);
-        newPosition = bot.position.clone().add(velocity);
+        newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, now);
+        velocity = newPosition.clone().sub(bot.position).setY(0);
       }
     }
 
@@ -498,8 +505,10 @@ export class BotsService implements OnModuleDestroy {
   ): Promise<void> {
     if (state.fsmState === 'FLEEING') {
       const direction = state.fleeDirection ?? this.computeFleeDirection(bot.position, cluster);
-      const velocity = direction.clone().multiplyScalar(state.moveSpeed);
-      let newPosition = bot.position.clone().add(velocity);
+      let newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, Date.now());
+      const velocity = newPosition.clone().sub(bot.position).setY(0);
+      // A cliff turned the runner aside: keep that heading for the rest of the flight.
+      if (state.detourDir && Date.now() < state.detourUntil) state.fleeDirection = state.detourDir.clone();
       newPosition = this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS);
       newPosition.y = this.terrainService.getHeight(newPosition.x, newPosition.z) + PLAYER_HEIGHT;
       state.velocity = velocity;
@@ -552,6 +561,79 @@ export class BotsService implements OnModuleDestroy {
       state.fsmState = 'ROAMING';
       state.fleeDirection = null;
     }
+  }
+
+  // ── Terrain walking ──────────────────────────────────────────────────────────
+
+  // Bots move several units per tick, so a move is walked in steps no longer
+  // than this, each checked against the climb limit (same rule as the player).
+  private static readonly WALK_SUBSTEP = 1.2;
+
+  /**
+   * Walks `from` along the horizontal `delta`, one short step at a time, never
+   * climbing more than the shared climb limit allows. A cliff in the way is
+   * slid along; if even that is refused the bot stops there. Returns where it
+   * ended up (Y not updated: callers re-snap to the terrain).
+   */
+  private walkOnTerrain(from: Vector3, delta: Vector3): { position: Vector3; moved: number } {
+    const total = Math.hypot(delta.x, delta.z);
+    const position = from.clone();
+    if (total < 1e-6) return { position, moved: 0 };
+
+    const steps = Math.max(1, Math.ceil(total / BotsService.WALK_SUBSTEP));
+    const sx = delta.x / steps;
+    const sz = delta.z / steps;
+    for (let i = 0; i < steps; i++) {
+      // Bots stand on the ground, so their feet are at the ground height here.
+      const feetY = this.terrainService.getHeight(position.x, position.z);
+      const step = climbStep(feetY, position.x, position.z, sx, sz);
+      if (step.dx === 0 && step.dz === 0) break;
+      position.x += step.dx;
+      position.z += step.dz;
+    }
+    return { position, moved: Math.hypot(position.x - from.x, position.z - from.z) };
+  }
+
+  /**
+   * One tick of bot movement toward `direction` (unit, horizontal) at `speed`
+   * units per tick, honoring cliffs. When a cliff stops the bot (it covered
+   * under a quarter of the intended distance) it picks a new heading that is
+   * actually walkable and follows it for a second or two before turning back
+   * toward its goal, so bots never grind against a cliff face.
+   */
+  private moveOnTerrain(bot: Player, state: BotState, direction: Vector3, speed: number, now: number): Vector3 {
+    let heading = direction;
+    if (state.detourDir && now < state.detourUntil) heading = state.detourDir;
+    else state.detourDir = null;
+
+    const intended = heading.clone().setY(0).multiplyScalar(speed);
+    const result = this.walkOnTerrain(bot.position, intended);
+
+    if (result.moved < speed * 0.25) {
+      const detour = this.pickWalkableHeading(bot.position, heading, speed);
+      if (detour) {
+        state.detourDir = detour;
+        state.detourUntil = now + randomBetween(1500, 3000);
+      }
+    }
+    return result.position;
+  }
+
+  /** A heading away from `blocked` along which the bot can actually walk, or null if boxed in. */
+  private pickWalkableHeading(from: Vector3, blocked: Vector3, speed: number): Vector3 | null {
+    const base = Math.atan2(blocked.x, blocked.z);
+    // Sideways first (hugging the cliff), then back-ish; random side each time.
+    const offsets = [90, 135, 60, 180, 120, 30].map((deg) => (deg * Math.PI) / 180);
+    const side = Math.random() < 0.5 ? 1 : -1;
+    for (const offset of offsets) {
+      for (const sign of [side, -side]) {
+        const angle = base + offset * sign;
+        const heading = new Vector3(Math.sin(angle), 0, Math.cos(angle));
+        const probe = this.walkOnTerrain(from, heading.clone().multiplyScalar(speed * 2));
+        if (probe.moved >= speed * 2 * 0.8) return heading;
+      }
+    }
+    return null;
   }
 
   // Straight-line direction pointing away from the fight (the player

@@ -19,11 +19,14 @@
 //   * Returning a single contact meant a player touching two rock chunks at
 //     once would be pushed out of one and into the other, forever.
 //
+// Obstacles are tree trunks (cylinders), tree canopies (flattened spheres, solid
+// to stand and walk on but not to shoot through) and generic boxes.
+//
 // This version reports *every* overlapping obstacle with an exact
 // world-space normal and penetration depth, so the caller can resolve all of
 // them positionally and deterministically.
 
-import { Vector3, Mesh, SphereGeometry, CylinderGeometry, Matrix4 } from "three";
+import { Vector3, Mesh, SphereGeometry, CylinderGeometry, BoxGeometry, Matrix4 } from "three";
 
 export interface Contact {
   /** World-space unit normal, pointing from the obstacle surface toward the player. */
@@ -266,6 +269,55 @@ export function ellipsoidTopHeightAt(x: number, z: number, obstacle: Mesh): numb
   if (norm > 1) return null;
 
   return _center.y + ry * Math.sqrt(Math.max(0, 1 - norm));
+}
+
+/**
+ * Resting-support probe for the tops of box obstacles.
+ *
+ * Standing on a surface only shows up as a contact when the player has sunk
+ * into it, and a player who is standing still is not sinking — gravity is
+ * skipped on frames where they were grounded. Without a probe, support would
+ * flicker on and off frame to frame (grounded, then one frame of gravity, then
+ * contact again). This returns the highest box top the player's feet are
+ * resting on (within `tolerance`, over the box's footprint), so TPP.tsx can
+ * keep them grounded and snapped to the surface, or `null` if none.
+ *
+ * @param playerCenter Center of the player capsule.
+ * @param halfHeight   Half the capsule's total height (feet at center.y - halfHeight).
+ */
+export function findBoxSupport(
+  playerCenter: Vector3,
+  halfHeight: number,
+  obstacles: (Mesh | null)[],
+  tolerance = 0.2,
+  footprintSlack = 0.4,
+): number | null {
+  const feetY = playerCenter.y - halfHeight;
+  let best: number | null = null;
+
+  for (const obstacle of obstacles) {
+    if (!obstacle || !(obstacle.geometry instanceof BoxGeometry)) continue;
+
+    const params = obstacle.geometry.parameters;
+    const { sx, sy, sz } = decomposeBasis(obstacle.matrixWorld);
+    const halfX = (params.width / 2) * sx;
+    const halfY = (params.height / 2) * sy;
+    const halfZ = (params.depth / 2) * sz;
+
+    const top = _center.y + halfY;
+    if (Math.abs(feetY - top) > tolerance) continue;
+
+    // Obstacles are only ever Y-rotated, so the horizontal axes project exactly.
+    const dx = playerCenter.x - _center.x;
+    const dz = playerCenter.z - _center.z;
+    const lx = dx * _axisX.x + dz * _axisX.z;
+    const lz = dx * _axisZ.x + dz * _axisZ.z;
+    if (Math.abs(lx) > halfX + footprintSlack || Math.abs(lz) > halfZ + footprintSlack) continue;
+
+    if (best === null || top > best) best = top;
+  }
+
+  return best;
 }
 
 /**

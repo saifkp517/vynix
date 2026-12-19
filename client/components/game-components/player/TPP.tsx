@@ -8,7 +8,9 @@ import Explosion from '../explosion/Explosion';
 import Gun from './Gun';
 import { ShieldArc } from '../shield/ShieldArc';
 import { Vector3, Mesh, Group, Camera, Raycaster, AudioListener, SphereGeometry } from 'three';
-import { collectContacts, ellipsoidTopHeightAt } from './checkCollision';
+import { collectContacts, ellipsoidTopHeightAt, findBoxSupport } from './checkCollision';
+import { castShotRay } from '@/lib/shotRay';
+import { climbStep, isGentleGround } from '../../../../shared/terrain';
 
 //hooks
 import { useAudioListener } from '@/hooks/useAudioListener';
@@ -33,6 +35,9 @@ import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
 const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
+// Movement is simulated in steps no longer than this (see the movement useFrame).
+const MAX_STEP = 1 / 30;
+const MAX_SUBSTEPS = 8;
 // Run speed per input. The base SPRINT_SPEED is 30.
 const KEYBOARD_SPEED_MULTIPLIER = 0.8; // 24
 const JOYSTICK_SPEED_MULTIPLIER = 1.2; // 36
@@ -82,16 +87,17 @@ const Player: React.FC<PlayerProps> = ({
     const collisionObjectRef = useRef<Mesh | null>(null);
     const jumpRequested = useRef(false);
     const playerRef = useRef<Mesh>(null);
+    const boomRaycaster = useRef(new Raycaster());
     const isJumpingRef = useRef(false);
     const [fireballs, setFireballs] = useState<{ id: number; position: Vector3; direction: Vector3 }[]>([]);
-    // True while the player is resting on top of an obstacle (rock, ledge) as
-    // opposed to terrain. Set during collision resolution, consumed by the
-    // next frame's `onGround` test so gravity/jump treat an obstacle top as
+    // True while the player is resting on top of an obstacle (a tree canopy, a
+    // box) as opposed to terrain. Set during collision resolution, consumed by
+    // the next frame's `onGround` test so gravity/jump treat an obstacle top as
     // real standable ground.
     const groundedOnObstacleRef = useRef(false);
     // Narrower than groundedOnObstacleRef: true only when the support is a
-    // canopy dome, so jumping off one can get the CANOPY_JUMP_MULTIPLIER boost
-    // while terrain and trunk tops keep the plain jumpStrength.
+    // canopy dome, so jumping off one gets the CANOPY_JUMP_MULTIPLIER boost
+    // while terrain keeps the plain jumpStrength.
     const groundedOnCanopyRef = useRef(false);
     const [explosions, setExplosions] = useState<{ id: number; position: Vector3 }[]>([]);
     const lastUpdateTime = useRef(0);
@@ -121,6 +127,9 @@ const Player: React.FC<PlayerProps> = ({
     const playerSpeed = useRef(10);
     const playerHeight = 3;
     const gravity = -9.8 * 4;
+    // Jump apex = jumpStrength^2 / (2 * |gravity|) ~= 8 units (about 8.2 with
+    // per-frame integration; ~11.5 off a canopy). The terraces' 14-unit cliffs
+    // (shared/terrain.ts) are sized so neither can be jumped.
     const jumpStrength = 25;
     // Jumping off a canopy launches you this much harder than off terrain,
     // so canopy-to-canopy hops are reachable without raising the base jump.
@@ -152,12 +161,11 @@ const Player: React.FC<PlayerProps> = ({
     // How "up" a contact normal must be to count as standing on a surface
     // rather than sliding along a wall.
     const GROUND_NORMAL_THRESHOLD = 0.5;
-    // Resolving one contact can push the player into another — with two
-    // canopies close enough to overlap (common now that canopy height is
-    // jittered per-tree but density/spacing is untouched), 2 passes wasn't
-    // always enough to settle a 3+-way overlap, which read as getting stuck
-    // between trees: pass N's push into contact A partially re-created
-    // contact B, leaving a residual each round that never fully cleared.
+    // Resolving one contact can push the player into another — two overlapping
+    // canopies, or a trunk and a canopy, 2 passes wasn't always enough to
+    // settle a 3-way overlap: pass N's push into contact A partially
+    // re-created contact B, leaving a residual each round that never fully
+    // cleared.
     const COLLISION_PASSES = 5;
     // Trunks only rebound on a genuine head-on run into them. Grazing contact
     // slides instead, so brushing past a tree never takes control away.
@@ -232,10 +240,22 @@ const Player: React.FC<PlayerProps> = ({
 
                         const candidate = new Vector3(newX, newY, newZ);
 
+                        // Only on a plateau or a trough floor, never on a cliff face.
+                        if (!isGentleGround(newX, newZ, 4)) continue;
+
                         const safe = otherPlayerList.every(p => p.position.distanceTo(candidate) >= MIN_DISTANCE);
                         if (safe) return candidate;
                     }
-                    return new Vector3(100, getGroundHeight(100, 100) + playerHeight, 100);
+                    // Nobody to spawn near (or no luck): the first gentle ground found
+                    // walking outwards from the middle of the map.
+                    for (let r = 0; r <= 400; r += 10) {
+                        for (let a = 0; a < 12; a++) {
+                            const x = Math.cos((a / 12) * Math.PI * 2) * r;
+                            const z = Math.sin((a / 12) * Math.PI * 2) * r;
+                            if (isGentleGround(x, z, 4)) return new Vector3(x, getGroundHeight(x, z) + playerHeight, z);
+                        }
+                    }
+                    return new Vector3(0, getGroundHeight(0, 0) + playerHeight, 0);
                 };
 
                 const spawnPos = getValidSpawn();
@@ -259,7 +279,8 @@ const Player: React.FC<PlayerProps> = ({
     }, []);
 
     // Move player based on keyboard input and check collisions
-    useFrame((_, delta) => {
+    useFrame((_, frameDelta) => {
+        const delta = frameDelta; // movement below runs in smaller steps
 
         setInputDead(playerDeadRef.current);
 
@@ -299,40 +320,300 @@ const Player: React.FC<PlayerProps> = ({
         if (consumeJump()) jumpRequested.current = true;
         if (consumeGrenade()) onGrenade();
 
-        const currentTime = performance.now() / 1000; // Convert to seconds
+        // Split long frames into equal steps no longer than MAX_STEP, so a
+        // phone at low fps moves at full speed and never covers more than
+        // ~1.2 units per step (thinner than a wall plus the capsule radius).
+        // Past MAX_SUBSTEPS (under ~4 fps) the game slows instead.
+        const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(frameDelta / MAX_STEP)));
+        const stepDelta = Math.min(frameDelta / steps, MAX_STEP);
+        let onGround = false;
+        let horizontalMove = new Vector3();
+        for (let step = 0; step < steps; step++) {
+            const delta = stepDelta;
+            const currentTime = performance.now() / 1000; // Convert to seconds
 
-        // Get ground height for the player
-        const groundY = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
+            // Get ground height for the player
+            const groundY = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
 
-        // Standing on an obstacle (canopy, previously rocks) counts as
-        // grounded too — otherwise a player on top of one is permanently
-        // "airborne", so gravity keeps pulling them into it every frame and
-        // jumping doesn't work. Set generically by the contact-resolution
-        // pass below (any obstacle with an upward-facing normal), not by a
-        // canopy-specific height scan — an earlier version of this computed
-        // canopy surface height from a horizontal-only containment check with
-        // no vertical bound, which would silently teleport a player walking
-        // under a tree at ground level straight up to canopy height the
-        // moment a canopy collider existed to trigger it.
-        const onGround =
-            playerPosition.current.y <= groundY + playerHeight + 1 ||
-            groundedOnObstacleRef.current;
+            // Standing on an obstacle (a canopy dome, a box top) counts as
+            // grounded too — otherwise a player on top of one is permanently
+            // "airborne", so gravity keeps pulling them into it every frame and
+            // jumping doesn't work. Set by the contact-resolution pass below (any
+            // obstacle with an upward-facing normal) and the box-top support probe,
+            // never by a horizontal-only height scan, which would teleport a player
+            // walking under a raised surface straight up onto it.
+            onGround =
+                playerPosition.current.y <= groundY + playerHeight + 1 ||
+                groundedOnObstacleRef.current;
 
-        // NEW: Check if input is blocked
-        const isInputBlocked = currentTime < inputBlockedUntil.current;
+            // NEW: Check if input is blocked
+            const isInputBlocked = currentTime < inputBlockedUntil.current;
 
-        // Calculate movement direction based on camera orientation
-        // Only apply input if not blocked
-        if (!isInputBlocked) {
-            // Analog input (length <= 1): y is forward, z points backward.
-            const move = getMove(moveInput.current);
-            direction.current.z = -move.y;
-            direction.current.x = move.x;
-        } else {
-            // Input is blocked - zero out direction
-            direction.current.set(0, 0, 0);
+            // Calculate movement direction based on camera orientation
+            // Only apply input if not blocked
+            if (!isInputBlocked) {
+                // Analog input (length <= 1): y is forward, z points backward.
+                const move = getMove(moveInput.current);
+                direction.current.z = -move.y;
+                direction.current.x = move.x;
+            } else {
+                // Input is blocked - zero out direction
+                direction.current.set(0, 0, 0);
+            }
+
+            // Get movement direction from camera horizontal angle
+            const forwardDirection = new Vector3(
+                Math.sin(cameraAngles.current.horizontal),
+                0,
+                Math.cos(cameraAngles.current.horizontal)
+            );
+            const rightDirection = new Vector3(
+                Math.cos(cameraAngles.current.horizontal),
+                0,
+                -Math.sin(cameraAngles.current.horizontal)
+            );
+
+            // Calculate movement vector
+            const moveVector = new Vector3();
+            moveVector.addScaledVector(forwardDirection, direction.current.z);
+            moveVector.addScaledVector(rightDirection, direction.current.x);
+            moveVector.normalize();
+
+            // Players always run; there is no sprint modifier to hold. Speed
+            // scales with the analog input length (joystick), and drops while
+            // the shield is up.
+            const inputMagnitude = Math.min(1, direction.current.length());
+            const targetSpeed =
+                SPRINT_SPEED *
+                (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
+                inputMagnitude *
+                (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1);
+
+            const desiredVelocity = new Vector3();
+            if (moveVector.length() > 0 && !isInputBlocked) {
+                moveVector.normalize();
+                desiredVelocity.copy(moveVector).multiplyScalar(targetSpeed);
+            }
+
+            const currentSpeed = horizontalVelocity.current.length();
+
+            if (desiredVelocity.length() > 0 && !isInputBlocked) {
+                if (currentSpeed > 0) {
+                    const currentDirection = horizontalVelocity.current.clone().normalize();
+                    const desiredDirection = desiredVelocity.clone().normalize();
+                    const dot = currentDirection.dot(desiredDirection);
+
+                    if (dot < 0.2) {
+                        const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta;
+                        horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
+                    }
+                }
+
+                const velocityDiff = desiredVelocity.clone().sub(horizontalVelocity.current);
+                const accelerationAmount = ACCELERATION * delta;
+
+                if (velocityDiff.length() > accelerationAmount) {
+                    velocityDiff.normalize().multiplyScalar(accelerationAmount);
+                }
+
+                horizontalVelocity.current.add(velocityDiff);
+            } else {
+                const decelerationRate = DECELERATION * delta;
+                horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
+            }
+
+            // NEW: Apply rebound velocity
+            const totalVelocity = horizontalVelocity.current.clone().add(reboundVelocity.current);
+
+            // Apply horizontal movement, subject to the climb limit: ground that
+            // would rise more than ~50 degrees (a cliff) above the player's feet
+            // is refused, and the move slides along the cliff instead. Stepping
+            // DOWN is always allowed, so walking off a ledge is a fall. The check
+            // is per movement step, which is why the substeps above matter: a
+            // step is ~1 unit, far thinner than any cliff.
+            const feetY = Math.max(playerPosition.current.y - playerHeight, groundY);
+            const climb = climbStep(
+                feetY,
+                playerPosition.current.x,
+                playerPosition.current.z,
+                totalVelocity.x * delta,
+                totalVelocity.z * delta,
+            );
+            playerPosition.current.x += climb.dx;
+            playerPosition.current.z += climb.dz;
+            if (climb.blocked) {
+                // Drop the velocity component that points up the cliff, so
+                // holding forward against it slides rather than accumulating.
+                const into = horizontalVelocity.current.x * climb.nx + horizontalVelocity.current.z * climb.nz;
+                if (into > 0) {
+                    horizontalVelocity.current.x -= climb.nx * into;
+                    horizontalVelocity.current.z -= climb.nz * into;
+                }
+            }
+
+            // NEW: Decay rebound velocity
+            reboundVelocity.current.multiplyScalar(REBOUND_DECAY);
+
+            // Stop rebound when it's negligible
+            if (reboundVelocity.current.length() < 0.1) {
+                reboundVelocity.current.set(0, 0, 0);
+            }
+
+            horizontalMove = moveVector.multiplyScalar(playerSpeed.current * delta);
+
+            // Handle gravity and jumping
+            if (!onGround) {
+                playerVelocity.current.y += gravity * delta;
+            } else if (jumpRequested.current) {
+                playerVelocity.current.y = groundedOnCanopyRef.current
+                    ? jumpStrength * CANOPY_JUMP_MULTIPLIER
+                    : jumpStrength;
+                isJumpingRef.current = true;
+                jumpRequested.current = false;
+            }
+
+            // Apply vertical movement
+            playerPosition.current.y += playerVelocity.current.y * delta;
+
+            // Terrain ground collision, against the ground under the NEW x/z (the
+            // move above may have climbed a ramp). Standing on an elevated
+            // obstacle (a canopy) is handled below by the generic contact
+            // resolution pass instead — it positionally separates the player
+            // from the exact surface it's touching (see the onGround comment).
+            const groundNow = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
+            if (playerPosition.current.y < groundNow + playerHeight) {
+                isJumpingRef.current = false;
+                playerPosition.current.y = groundNow + playerHeight;
+                playerVelocity.current.y = 0;
+            }
+
+            // ---- Obstacle collision: depth-based, multi-contact resolution ----
+            // Each overlapping obstacle is separated from by its exact penetration
+            // depth along the true surface normal. The old resolver had neither —
+            // it restored the previous position or applied a fixed nudge, which
+            // can't guarantee separation once the player is already inside a
+            // volume, and it only ever handled one obstacle, so a player touching
+            // both chunks of a rock was pushed out of one and into the other
+            // forever.
+            let supportedByObstacle = false;
+            let trunkRebound: Vector3 | null = null;
+            // Canopy domes the player is genuinely resting on this step, collected
+            // across every pass: used below to place the player with the exact
+            // analytic dome height instead of wherever the depth-based push
+            // landed (which is what made canopy walking feel rough next to the
+            // terrain's smooth analytic height).
+            const groundEllipsoids = new Set<Mesh>();
+            for (let pass = 0; pass < COLLISION_PASSES; pass++) {
+                const contacts = collectContacts(
+                    playerPosition.current,
+                    obstacles,
+                    PLAYER_COLLISION_RADIUS,
+                    playerHeight,
+                );
+
+                if (pass === 0) {
+                    collidingRef.current = contacts.length > 0;
+                    collisionNormalRef.current = contacts.length ? contacts[0].normal : null;
+                    collisionObjectRef.current = contacts.length ? contacts[0].object : null;
+                }
+
+                if (contacts.length === 0) break;
+
+                for (const contact of contacts) {
+                    const { normal, depth, object } = contact;
+
+                    playerPosition.current.addScaledVector(normal, depth);
+
+                    if (normal.y > GROUND_NORMAL_THRESHOLD) {
+                        // Resting on top of it. Separation above already placed the
+                        // player on the surface, so all that's left is to stop the
+                        // downward velocity and report grounded.
+                        //
+                        // Crucially, horizontal velocity is left completely alone
+                        // here. A domed rock top has a normal that tilts downhill,
+                        // so walking *up* the slope registers as moving "into" the
+                        // surface — cancelling that (as the wall case below does)
+                        // pinned the player in place on top of a rock, movable only
+                        // by jumping clear of the contact. Walkable ground must
+                        // never brake horizontal movement; the per-frame positional
+                        // push-out is what keeps the player on the surface.
+                        supportedByObstacle = true;
+                        if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
+                        if (object.geometry instanceof SphereGeometry) groundEllipsoids.add(object);
+                    } else {
+                        if (normal.y < -GROUND_NORMAL_THRESHOLD) {
+                            // Clipped the underside — stop rising.
+                            if (playerVelocity.current.y > 0) playerVelocity.current.y = 0;
+                        }
+
+                        // Wall-like contact: cancel only the velocity going *into*
+                        // the surface, leaving the tangential component intact, so
+                        // the player slides along a rock face instead of being
+                        // stopped dead or bounced off.
+                        const horizontalNormal = new Vector3(normal.x, 0, normal.z);
+                        if (horizontalNormal.lengthSq() > 1e-6) {
+                            horizontalNormal.normalize();
+                            const into = horizontalVelocity.current.dot(horizontalNormal);
+                            if (into < 0) {
+                                horizontalVelocity.current.addScaledVector(horizontalNormal, -into);
+
+                                // Trunks keep their hard rebound, but only for a real
+                                // head-on run into one — grazing contact now slides.
+                                if (object.name === 'tree' && into < -TRUNK_REBOUND_MIN_SPEED) {
+                                    trunkRebound = horizontalNormal.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Smooth exact placement on whichever dome the player is resting on
+            // (highest surface wins if two canopies overlap, so footing never
+            // flickers between two heights frame to frame) — the same kind of
+            // single analytic height lookup the terrain uses, just for a dome.
+            let bestCanopySurfaceY: number | null = null;
+            for (const ellipsoid of groundEllipsoids) {
+                const surfaceY = ellipsoidTopHeightAt(playerPosition.current.x, playerPosition.current.z, ellipsoid);
+                if (surfaceY !== null && (bestCanopySurfaceY === null || surfaceY > bestCanopySurfaceY)) {
+                    bestCanopySurfaceY = surfaceY;
+                }
+            }
+            if (bestCanopySurfaceY !== null) {
+                playerPosition.current.y = bestCanopySurfaceY + playerHeight;
+                if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
+            }
+
+            // Resting on a box top without sinking into it (standing still, walking
+            // along it) produces no contact, so probe for support directly. This keeps
+            // the player grounded and level on crate/wall/deck tops frame to frame.
+            if (!supportedByObstacle && playerVelocity.current.y <= 0) {
+                const supportTop = findBoxSupport(playerPosition.current, playerHeight, obstacles);
+                if (supportTop !== null) {
+                    playerPosition.current.y = supportTop + playerHeight;
+                    playerVelocity.current.y = 0;
+                    supportedByObstacle = true;
+                }
+            }
+
+            groundedOnObstacleRef.current = supportedByObstacle;
+            // Non-null exactly when the player was placed on a canopy dome this
+            // step, which is the "resting on a canopy" condition the jump boost wants.
+            groundedOnCanopyRef.current = bestCanopySurfaceY !== null;
+            if (trunkRebound) {
+                const timeSinceLastCollision = currentTime - lastCollisionTime.current;
+                if (timeSinceLastCollision > COLLISION_COOLDOWN) {
+                    reboundVelocity.current.copy(trunkRebound).multiplyScalar(REBOUND_STRENGTH);
+                    horizontalVelocity.current.set(0, 0, 0);
+                    inputBlockedUntil.current = currentTime + INPUT_BLOCK_DURATION;
+                    lastCollisionTime.current = currentTime;
+                    playSound('hitWood', { volume: 1, rate: 0.5 });
+                }
+            }
+
         }
 
+        // Camera follows the position after this frame's movement.
         // playerPosition.current is already eye-level (see the ground-snap
         // above: it's clamped to groundY + playerHeight), so the camera pivot
         // reads it directly instead of adding playerHeight a second time —
@@ -347,7 +628,7 @@ const Player: React.FC<PlayerProps> = ({
             smoothedHeadPosition.current = playerHeadPosition.clone();
         }
         // Only the height is smoothed (that's where the noise is: terrain and
-        // canopy snaps). Smoothing x/z too made the camera trail the player,
+        // box-top snaps). Smoothing x/z too made the camera trail the player,
         // which read as laggy movement.
         const followSpeed = 15;
         const camT = 1 - Math.exp(-followSpeed * delta);
@@ -400,13 +681,14 @@ const Player: React.FC<PlayerProps> = ({
         // Pull in if the boom would put the camera inside geometry. Cast
         // from the pivot backwards along the boom, which is now just
         // -forward rather than a separate offset vector.
-        const raycaster = new Raycaster();
         const boomDirection = forward.clone().negate();
-        raycaster.set(pivot, boomDirection);
 
-        const intersects = raycaster.intersectObjects(obstacles, true);
-        if (intersects.length > 0 && intersects[0].distance < cameraDistance) {
-            const safeDistance = Math.max(intersects[0].distance * 0.9, 0.5);
+        // Canopies are skipped (you can stand on them, and the boom pulling in
+        // under every leaf would be miserable); trunks and the terrain itself
+        // (a cliff behind you) pull the camera in.
+        const boomHit = castShotRay(boomRaycaster.current, pivot, boomDirection, obstacles, cameraDistance);
+        if (boomHit && boomHit.distance < cameraDistance) {
+            const safeDistance = Math.max(boomHit.distance * 0.9, 0.5);
             camera.position.copy(pivot.clone().addScaledVector(boomDirection, safeDistance));
         }
 
@@ -414,228 +696,6 @@ const Player: React.FC<PlayerProps> = ({
         // camera's forward axis exactly equal to `forward`, so crosshair,
         // shot ray, and where the player thinks they're pointing all agree.
         camera.lookAt(camera.position.clone().addScaledVector(forward, 100));
-
-        // Get movement direction from camera horizontal angle
-        const forwardDirection = new Vector3(
-            Math.sin(cameraAngles.current.horizontal),
-            0,
-            Math.cos(cameraAngles.current.horizontal)
-        );
-        const rightDirection = new Vector3(
-            Math.cos(cameraAngles.current.horizontal),
-            0,
-            -Math.sin(cameraAngles.current.horizontal)
-        );
-
-        // Calculate movement vector
-        const moveVector = new Vector3();
-        moveVector.addScaledVector(forwardDirection, direction.current.z);
-        moveVector.addScaledVector(rightDirection, direction.current.x);
-        moveVector.normalize();
-
-        // Players always run; there is no sprint modifier to hold. Speed
-        // scales with the analog input length (joystick), and drops while
-        // the shield is up.
-        const inputMagnitude = Math.min(1, direction.current.length());
-        const targetSpeed =
-            SPRINT_SPEED *
-            (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
-            inputMagnitude *
-            (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1);
-
-        const desiredVelocity = new Vector3();
-        if (moveVector.length() > 0 && !isInputBlocked) {
-            moveVector.normalize();
-            desiredVelocity.copy(moveVector).multiplyScalar(targetSpeed);
-        }
-
-        const currentSpeed = horizontalVelocity.current.length();
-
-        if (desiredVelocity.length() > 0 && !isInputBlocked) {
-            if (currentSpeed > 0) {
-                const currentDirection = horizontalVelocity.current.clone().normalize();
-                const desiredDirection = desiredVelocity.clone().normalize();
-                const dot = currentDirection.dot(desiredDirection);
-
-                if (dot < 0.2) {
-                    const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta;
-                    horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
-                }
-            }
-
-            const velocityDiff = desiredVelocity.clone().sub(horizontalVelocity.current);
-            const accelerationAmount = ACCELERATION * delta;
-
-            if (velocityDiff.length() > accelerationAmount) {
-                velocityDiff.normalize().multiplyScalar(accelerationAmount);
-            }
-
-            horizontalVelocity.current.add(velocityDiff);
-        } else {
-            const decelerationRate = DECELERATION * delta;
-            horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
-        }
-
-        // NEW: Apply rebound velocity
-        const totalVelocity = horizontalVelocity.current.clone().add(reboundVelocity.current);
-
-        // Apply horizontal movement to player position
-        playerPosition.current.x += totalVelocity.x * delta;
-        playerPosition.current.z += totalVelocity.z * delta;
-
-        // NEW: Decay rebound velocity
-        reboundVelocity.current.multiplyScalar(REBOUND_DECAY);
-
-        // Stop rebound when it's negligible
-        if (reboundVelocity.current.length() < 0.1) {
-            reboundVelocity.current.set(0, 0, 0);
-        }
-
-        const horizontalMove = moveVector.multiplyScalar(playerSpeed.current * delta);
-
-        // Handle gravity and jumping
-        if (!onGround) {
-            playerVelocity.current.y += gravity * delta;
-        } else if (jumpRequested.current) {
-            playerVelocity.current.y = groundedOnCanopyRef.current
-                ? jumpStrength * CANOPY_JUMP_MULTIPLIER
-                : jumpStrength;
-            isJumpingRef.current = true;
-            jumpRequested.current = false;
-        }
-
-        // Apply vertical movement
-        playerPosition.current.y += playerVelocity.current.y * delta;
-
-        // Terrain ground collision. Standing on an elevated obstacle (canopy)
-        // is handled below by the generic contact resolution pass instead —
-        // it positionally separates the player from the exact surface it's
-        // touching, which is correct for a dome shape in a way a single scalar
-        // "effective ground height" wasn't (see the onGround comment above).
-        if (playerPosition.current.y < groundY + playerHeight) {
-            isJumpingRef.current = false;
-            playerPosition.current.y = groundY + playerHeight;
-            playerVelocity.current.y = 0;
-        }
-
-        // ---- Obstacle collision: depth-based, multi-contact resolution ----
-        // Each overlapping obstacle is separated from by its exact penetration
-        // depth along the true surface normal. The old resolver had neither —
-        // it restored the previous position or applied a fixed nudge, which
-        // can't guarantee separation once the player is already inside a
-        // volume, and it only ever handled one obstacle, so a player touching
-        // both chunks of a rock was pushed out of one and into the other
-        // forever.
-        let supportedByObstacle = false;
-        let trunkRebound: Vector3 | null = null;
-        // Ellipsoid (canopy) obstacles the player is genuinely resting on
-        // this frame, collected across every pass — used below to place the
-        // player with an exact analytic surface height instead of leaving
-        // them wherever the depth-based push landed, which is what made
-        // canopy movement feel rough next to terrain's smooth analytic
-        // height. See ellipsoidTopHeightAt's doc comment for why.
-        const groundEllipsoids = new Set<Mesh>();
-
-        for (let pass = 0; pass < COLLISION_PASSES; pass++) {
-            const contacts = collectContacts(
-                playerPosition.current,
-                obstacles,
-                PLAYER_COLLISION_RADIUS,
-                playerHeight,
-            );
-
-            if (pass === 0) {
-                collidingRef.current = contacts.length > 0;
-                collisionNormalRef.current = contacts.length ? contacts[0].normal : null;
-                collisionObjectRef.current = contacts.length ? contacts[0].object : null;
-            }
-
-            if (contacts.length === 0) break;
-
-            for (const contact of contacts) {
-                const { normal, depth, object } = contact;
-
-                playerPosition.current.addScaledVector(normal, depth);
-
-                if (normal.y > GROUND_NORMAL_THRESHOLD) {
-                    // Resting on top of it. Separation above already placed the
-                    // player on the surface, so all that's left is to stop the
-                    // downward velocity and report grounded.
-                    //
-                    // Crucially, horizontal velocity is left completely alone
-                    // here. A domed rock top has a normal that tilts downhill,
-                    // so walking *up* the slope registers as moving "into" the
-                    // surface — cancelling that (as the wall case below does)
-                    // pinned the player in place on top of a rock, movable only
-                    // by jumping clear of the contact. Walkable ground must
-                    // never brake horizontal movement; the per-frame positional
-                    // push-out is what keeps the player on the surface.
-                    supportedByObstacle = true;
-                    if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
-                    if (object.geometry instanceof SphereGeometry) groundEllipsoids.add(object);
-                } else {
-                    if (normal.y < -GROUND_NORMAL_THRESHOLD) {
-                        // Clipped the underside — stop rising.
-                        if (playerVelocity.current.y > 0) playerVelocity.current.y = 0;
-                    }
-
-                    // Wall-like contact: cancel only the velocity going *into*
-                    // the surface, leaving the tangential component intact, so
-                    // the player slides along a rock face instead of being
-                    // stopped dead or bounced off.
-                    const horizontalNormal = new Vector3(normal.x, 0, normal.z);
-                    if (horizontalNormal.lengthSq() > 1e-6) {
-                        horizontalNormal.normalize();
-                        const into = horizontalVelocity.current.dot(horizontalNormal);
-                        if (into < 0) {
-                            horizontalVelocity.current.addScaledVector(horizontalNormal, -into);
-
-                            // Trunks keep their hard rebound, but only for a real
-                            // head-on run into one — grazing contact now slides.
-                            if (object.name === 'tree' && into < -TRUNK_REBOUND_MIN_SPEED) {
-                                trunkRebound = horizontalNormal.clone();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Smooth exact placement on whichever dome the player is resting on
-        // (highest surface wins if two canopies overlap, so footing never
-        // flickers between two different heights frame to frame). This is
-        // the same kind of single analytic height lookup terrain uses, just
-        // for a dome instead of noise — it's what actually removes the
-        // roughness, the depth-based pushes above only guarantee no
-        // interpenetration, not a smooth ride.
-        let bestCanopySurfaceY: number | null = null;
-        for (const ellipsoid of groundEllipsoids) {
-            const surfaceY = ellipsoidTopHeightAt(playerPosition.current.x, playerPosition.current.z, ellipsoid);
-            if (surfaceY !== null && (bestCanopySurfaceY === null || surfaceY > bestCanopySurfaceY)) {
-                bestCanopySurfaceY = surfaceY;
-            }
-        }
-        if (bestCanopySurfaceY !== null) {
-            playerPosition.current.y = bestCanopySurfaceY + playerHeight;
-            if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
-        }
-
-        groundedOnObstacleRef.current = supportedByObstacle;
-        // bestCanopySurfaceY is non-null exactly when the player was placed on
-        // a canopy dome this frame, which is the same "resting on a canopy"
-        // condition the jump boost wants — reuse it rather than re-testing.
-        groundedOnCanopyRef.current = bestCanopySurfaceY !== null;
-
-        if (trunkRebound) {
-            const timeSinceLastCollision = currentTime - lastCollisionTime.current;
-            if (timeSinceLastCollision > COLLISION_COOLDOWN) {
-                reboundVelocity.current.copy(trunkRebound).multiplyScalar(REBOUND_STRENGTH);
-                horizontalVelocity.current.set(0, 0, 0);
-                inputBlockedUntil.current = currentTime + INPUT_BLOCK_DURATION;
-                lastCollisionTime.current = currentTime;
-                playSound('hitWood', { volume: 1, rate: 0.5 });
-            }
-        }
 
         // Update player position and rotation
         if (playerRef.current) {
