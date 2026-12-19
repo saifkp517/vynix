@@ -9,6 +9,7 @@ import { createPositionalSound } from "@/lib/positionalSound";
 import { DeathExplosion } from "./DeathExplosion"
 import { ShieldArc } from "../shield/ShieldArc";
 import { RuneAura } from "../levels/RuneAura";
+import { PotionAura } from "../potions/PotionAura";
 import { aimTargets } from "@/lib/aimAssist";
 
 
@@ -257,6 +258,7 @@ export const Opponent = ({
       </mesh>
       <group position={[0, -1.5, 0]}>
         <RuneAura playerId={userId} hidden={dead} />
+        <PotionAura playerId={userId} hidden={dead} />
       </group>
       {dead && (
         <group position={[0, -1.5, 0]}>

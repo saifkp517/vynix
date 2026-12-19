@@ -14,6 +14,9 @@
  * protocol.
  */
 
+import { playSound } from '@/lib/sound';
+import { usePotionsStore, type EffectName } from '@/lib/potions';
+import type { PotionSpot, PotionType } from '../../shared/potions';
 import { useLevelsStore } from '@/lib/levels';
 import type { StreakLevel } from '../../shared/levels';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
@@ -379,6 +382,22 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
     };
 
+    // Potions: flask spots (snapshot on join, full state when the room starts),
+    // pickups, refills, and timed effects on anyone (haste, volatile).
+    const handlePotionsState = ({ spots }: { spots: PotionSpot[] }) => usePotionsStore.getState().setSpots(spots);
+    const handlePotionsSnapshot = ({ spots, effects }: { spots: PotionSpot[]; effects: { id: string; effect: EffectName; durationMs: number }[] }) => {
+      const store = usePotionsStore.getState();
+      if (spots.length) store.setSpots(spots);
+      for (const e of effects) store.setEffect(e.id, e.effect, e.durationMs);
+    };
+    const handlePotionTaken = ({ spotId, playerId, type }: { spotId: number; playerId: string; type: PotionType }) => {
+      usePotionsStore.getState().setAvailable(spotId, false);
+      if (playerId === socket.id) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
+    };
+    const handlePotionRespawned = ({ spotId }: { spotId: number }) => usePotionsStore.getState().setAvailable(spotId, true);
+    const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
+      usePotionsStore.getState().setEffect(id, effect, durationMs);
+
     // knockback — a blast pushed us; TPP adds the impulse to its velocity.
     const handleKnockback = ({ impulse }: { impulse: { x: number; y: number; z: number } }) => {
       if (impulse) pushKnockback(impulse);
@@ -465,6 +484,13 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('fireballExploded', handleFireballExploded);
     socket.on('knockback', handleKnockback);
     socket.on('playerLevel', handlePlayerLevel);
+    socket.on('potionsState', handlePotionsState);
+    socket.on('potionsSnapshot', handlePotionsSnapshot);
+    socket.on('potionTaken', handlePotionTaken);
+    socket.on('potionRespawned', handlePotionRespawned);
+    socket.on('playerEffect', handlePlayerEffect);
+    // Ask for the flasks now that we're listening (the room-start broadcast may have come before).
+    socket.emit('requestPotions');
     socket.on('playerHitReaction', handlePlayerHitReaction);
     socket.on('playerWalking', handlePlayerWalking);
     socket.on('playerStopped', handlePlayerStopped);
@@ -491,6 +517,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('fireballSpawned', handleFireballSpawned);
       socket.off('fireballExploded', handleFireballExploded);
       socket.off('playerLevel', handlePlayerLevel);
+      socket.off('potionsState', handlePotionsState);
+      socket.off('potionsSnapshot', handlePotionsSnapshot);
+      socket.off('potionTaken', handlePotionTaken);
+      socket.off('potionRespawned', handlePotionRespawned);
+      socket.off('playerEffect', handlePlayerEffect);
       socket.off('knockback', handleKnockback);
       resetFireballs();
       socket.off('playerHitReaction', handlePlayerHitReaction);

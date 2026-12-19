@@ -52,7 +52,7 @@ function harness(height: (x: number, z: number) => number = () => 0) {
     { getAllPlayersFromRoom: async () => ({}) } as unknown as PlayersService,
     { getHeight: height } as unknown as TerrainService,
   );
-  const combat = new CombatService(redis, players, physics);
+  const combat = new CombatService(redis, players, physics, { onDeath: () => false } as any);
 
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = {

@@ -21,6 +21,7 @@ import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import RemoteOpponents from '@/components/game-components/opponents/RemoteOpponents';
 import HitImpact from '@/components/game-components/player/HitImpact';
 import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
+import { PotionFlasks } from '@/components/game-components/potions/PotionFlasks';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
@@ -372,6 +373,7 @@ const Game: React.FC = () => {
                   />
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
                   <FireballRenderer />
+                  <PotionFlasks />
                 </Ground>
               </Canvas>
             </div>

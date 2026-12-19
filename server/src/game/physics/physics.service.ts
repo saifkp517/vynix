@@ -328,6 +328,30 @@ export class PhysicsService {
     return tEntry > 0 && tEntry < distance;
   }
 
+  /** Distance along a unit ray to where it enters a canopy, or null (none, or starts inside). */
+  private canopyEntry(rayOrigin: Vector3, rayDirection: Vector3, distance: number, canopy: CanopyObstacle): number | null {
+    const cos = Math.cos(-canopy.rotationY);
+    const sin = Math.sin(-canopy.rotationY);
+    const rx = rayOrigin.x - canopy.center.x;
+    const ry = rayOrigin.y - canopy.center.y;
+    const rz = rayOrigin.z - canopy.center.z;
+    const ox = (rx * cos + rz * sin) / canopy.halfExtents.x;
+    const oy = ry / canopy.halfExtents.y;
+    const oz = (-rx * sin + rz * cos) / canopy.halfExtents.z;
+    const dx = (rayDirection.x * cos + rayDirection.z * sin) / canopy.halfExtents.x;
+    const dy = rayDirection.y / canopy.halfExtents.y;
+    const dz = (-rayDirection.x * sin + rayDirection.z * cos) / canopy.halfExtents.z;
+    const a = dx * dx + dy * dy + dz * dz;
+    if (a === 0) return null;
+    const b = 2 * (ox * dx + oy * dy + oz * dz);
+    const c = ox * ox + oy * oy + oz * oz - 1;
+    if (c <= 0) return null; // starts inside: let it fly out
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) return null;
+    const t = (-b - Math.sqrt(disc)) / (2 * a);
+    return t > 0 && t <= distance ? t : null;
+  }
+
   private isCanopyNearRay(rayOrigin: Vector3, distance: number, canopy: CanopyObstacle): boolean {
     const maxReach = Math.max(canopy.halfExtents.x, canopy.halfExtents.z);
     const dx = canopy.center.x - rayOrigin.x;
@@ -503,6 +527,15 @@ export class PhysicsService {
     for (const box of this.boxes) {
       const entry = this.rayBoxEntry(origin, direction, Math.min(length, best), box);
       if (entry !== null && entry < best) best = entry;
+    }
+    // Canopies: fireballs burst on the leaves (both layers).
+    for (const list of [this.canopies, this.topCanopies]) {
+      for (const canopy of list) {
+        const reach = length / 2 + Math.max(canopy.halfExtents.x, canopy.halfExtents.z) + 0.01;
+        if (Math.abs(canopy.center.x - mx) > reach || Math.abs(canopy.center.z - mz) > reach) continue;
+        const entry = this.canopyEntry(origin, direction, Math.min(length, best), canopy);
+        if (entry !== null && entry < best) best = entry;
+      }
     }
 
     return best <= length ? best : Infinity;
@@ -721,7 +754,7 @@ export class PhysicsService {
    * (see isGentleGround), never on a cliff face or at a cliff foot. Falls back
    * to widening the search, then to the map center's nearest gentle point.
    */
-  private randomSpawnPoint(): Vector3 {
+  randomSpawnPoint(): Vector3 {
     for (let attempt = 0; attempt < 400; attempt++) {
       // Widen the square once the first 100 attempts fail, so a spawn is always found.
       const extent = PhysicsService.SPAWN_HALF_EXTENT * (1 + Math.floor(attempt / 100));

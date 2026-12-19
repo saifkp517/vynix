@@ -1,3 +1,10 @@
+import { PotionsService } from '../combat/potions.service';
+import type { PotionType } from '../../../../shared/potions';
+
+// Bots go for a flask within this distance while roaming, and for a healing
+// draught within the larger one while fleeing.
+const BOT_POTION_SEEK_RADIUS = 20;
+const BOT_POTION_FLEE_RADIUS = 70;
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
@@ -112,6 +119,7 @@ export class BotsService implements OnModuleDestroy {
     private readonly combatService: CombatService,
     private readonly fireballService: FireballService,
     private readonly terrainService: TerrainService,
+    private readonly potionsService: PotionsService,
     private readonly roomsService: RoomsService,
   ) {}
 
@@ -436,7 +444,10 @@ export class BotsService implements OnModuleDestroy {
       // offset, so idle bots spread out instead of stacking on one point.
       // Runs every tick (not gated by think cadence) so idle bots are
       // always visibly drifting instead of freezing between long pauses.
-      const roamTarget = cluster.clone().add(state.roamOffset);
+      // Detour for a flask if one is close by (heal only when hurt).
+      const wanted: PotionType[] = bot.health < 80 ? ['heal', 'haste', 'volatile'] : ['haste', 'volatile'];
+      const flask = this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, wanted, BOT_POTION_SEEK_RADIUS);
+      const roamTarget = flask ? new Vector3(flask.x, bot.position.y, flask.z) : cluster.clone().add(state.roamOffset);
       const toRoamTarget = roamTarget.sub(bot.position);
       if (toRoamTarget.length() > 1) {
         const direction = toRoamTarget.normalize();
@@ -546,7 +557,11 @@ export class BotsService implements OnModuleDestroy {
     server: Server,
   ): Promise<void> {
     if (state.fsmState === 'FLEEING') {
-      const direction = state.fleeDirection ?? this.computeFleeDirection(bot.position, cluster);
+      // A healing draught nearby beats running away.
+      const heal = this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, ['heal'], BOT_POTION_FLEE_RADIUS);
+      const direction = heal
+        ? new Vector3(heal.x - bot.position.x, 0, heal.z - bot.position.z).normalize()
+        : state.fleeDirection ?? this.computeFleeDirection(bot.position, cluster);
       let newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, Date.now());
       const velocity = newPosition.clone().sub(bot.position).setY(0);
       // A cliff turned the runner aside: keep that heading for the rest of the flight.
@@ -692,6 +707,8 @@ export class BotsService implements OnModuleDestroy {
     if (state.detourDir && now < state.detourUntil) heading = state.detourDir;
     else state.detourDir = null;
 
+    // Haste elixir.
+    speed *= this.potionsService.speedMultiplier(bot.socketId);
     const intended = heading.clone().setY(0).multiplyScalar(speed);
     const result = this.walkOnTerrain(bot.position, intended);
 
