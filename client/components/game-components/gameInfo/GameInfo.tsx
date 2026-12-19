@@ -2,7 +2,7 @@
 // here by useArenaSocket via useGameInfoStore; outbound emits go through
 // lib/arenaEmit.ts. This file no longer touches the socket directly.
 import React, { RefObject, useEffect, useState, useRef } from 'react';
-import { Heart, Target, MessageCircle, Shield, Users, Settings, X } from 'lucide-react';
+import { Heart, MessageCircle, Shield, Users, Settings, X } from 'lucide-react';
 import { Vector3 } from 'three';
 
 import { emitSendMessage } from '@/lib/arenaEmit';
@@ -34,8 +34,6 @@ interface Player {
 
 interface GameInfoProps {
   crosshairRef: RefObject<any>;
-  grenadeCoolDownRef: RefObject<boolean>;
-  bulletsAvailable: number;
   explosionTimeout: number | null;
   kills: number;
   pingRef: RefObject<number>;
@@ -57,7 +55,7 @@ interface HitEffect {
 const LOW_HEALTH_THRESHOLD = 80;
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
-  ({ crosshairRef, bulletsAvailable, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
+  ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
     const userid = usePlayerStore((s) => s.socketId);
@@ -129,8 +127,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const matchTimeRemainingMs = matchTiming
       ? Math.max(0, matchTiming.startTime + matchTiming.duration - now)
       : null;
-
-    const ammo = useGameInfoStore((state) => state.ammo);
 
     useEffect(() => {
       const interval = setInterval(() => {
@@ -392,18 +388,9 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         )}
 
-        {/* Bottom Center Bar - Ammo, Shield, Chat */}
+        {/* Bottom Center Bar - Shield, Chat */}
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
           <div className="flex items-center space-x-3 bg-black/50 rounded-full px-4 py-1.5">
-            <div className="flex items-center space-x-2">
-              <Target size={14} className="text-orange-400" />
-              <span className="text-sm font-bold text-white/90 tabular-nums">{ammo}</span>
-              <span className="text-xs text-white/50">/</span>
-              <span className="text-xs text-white/50 tabular-nums">{bulletsAvailable}</span>
-            </div>
-
-            <div className="w-px h-4 bg-white/15" />
-
             <div className="flex items-center space-x-1.5">
               <Shield size={14} className={shieldUp ? 'text-sky-300' : 'text-white/40'} />
               <span className={`text-xs ${shieldUp ? 'font-bold text-sky-300' : 'text-white/50'}`}>

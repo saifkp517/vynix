@@ -20,6 +20,7 @@ import Ground, { useGroundHeight } from '@/components/game-components/ground/Gro
 import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import RemoteOpponents from '@/components/game-components/opponents/RemoteOpponents';
 import HitImpact from '@/components/game-components/player/HitImpact';
+import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
@@ -47,9 +48,8 @@ const Game: React.FC = () => {
   const playerDataRef = useRef<{ [playerId: string]: { user: any; position: Vector3; velocity: Vector3; cameraDirection: Vector3 } }>({});
   const playerCenterRef = useRef<Vector3>(new Vector3());
   const cameraDirectionRef = useRef<Vector3>(new Vector3(0, 0, 1));
-  const grenadeCoolDownRef = useRef(false);
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const crosshairRef = useRef<{ triggerHit: (damage?: number) => void } | null>(null);
+  const crosshairRef = useRef<{ triggerHit: (damage?: number, killed?: boolean) => void } | null>(null);
   const controlsRef = useRef<any>(null);
   const isTouch = useIsTouch();
   const listenerRef = useRef<AudioListener>(new AudioListener());
@@ -102,13 +102,11 @@ const Game: React.FC = () => {
     remotePlayerIds,
     remotePlayerUsernamesRef,
     remoteSnapshotRef,
-    remoteShootEvent,
     remoteDeathEvent,
     remoteHitEvent,
     remoteAbilityEvent,
     remoteHealthEvent,
     setRemoteWalkAudioRef,
-    setRemoteShootAudioRef,
   } = useArenaSocket({
     onLocalDeath: () => { killStreakRef.current = 0; },
     playerDataRef,
@@ -271,7 +269,6 @@ const Game: React.FC = () => {
           playerDeadRef={isPlayerDead}
           playerCenterRef={playerCenterRef}
           controlsRef={controlsRef}
-          grenadeCoolDownRef={grenadeCoolDownRef}
           pingRef={pingRef}
           getGroundHeight={getGroundHeight}
         />
@@ -313,12 +310,10 @@ const Game: React.FC = () => {
         <>
           {process.env.NODE_ENV !== 'production' && <Stats />}
           <GameInfo
-            grenadeCoolDownRef={grenadeCoolDownRef}
-            playerCenterRef={playerCenterRef}
+              playerCenterRef={playerCenterRef}
             cameraDirectionRef={cameraDirectionRef}
             playerDataRef={playerDataRef}
             crosshairRef={crosshairRef}
-            bulletsAvailable={30}
             explosionTimeout={3000}
             kills={0}
             pingRef={pingRef}
@@ -363,13 +358,11 @@ const Game: React.FC = () => {
                     playerIds={remotePlayerIds}
                     playerUsernamesRef={remotePlayerUsernamesRef}
                     snapshotRef={remoteSnapshotRef}
-                    shootEvent={remoteShootEvent}
                     deathEvent={remoteDeathEvent}
                     hitEvent={remoteHitEvent}
                     abilityEvent={remoteAbilityEvent}
                     healthEvent={remoteHealthEvent}
                     setAudioRef={setRemoteWalkAudioRef}
-                    setShootAudioRef={setRemoteShootAudioRef}
                   />
                   <KillCam
                     isPlayerDead={isPlayerDead}
@@ -378,6 +371,7 @@ const Game: React.FC = () => {
                     controlsRef={controlsRef}
                   />
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
+                  <FireballRenderer />
                 </Ground>
               </Canvas>
             </div>
