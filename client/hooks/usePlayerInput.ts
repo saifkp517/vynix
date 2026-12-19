@@ -1,12 +1,10 @@
 // Keyboard + mouse -> lib/input.ts. Mounted once for the match (TPP). The
-// touch overlay writes to the same module, so TPP/Gun never care which
+// touch overlay writes to the same module, so TPP never cares which
 // platform the input came from.
 import { useEffect } from 'react';
 import {
   addLook,
-  pressGrenade,
   pressJump,
-  pressReload,
   resetInput,
   setFire,
   setKeyMove,
@@ -38,8 +36,6 @@ export function usePlayerInput() {
       setKey(e.code, true);
       if (e.repeat) return;
       if (e.code === 'Space') pressJump();
-      else if (e.code === 'KeyG') pressGrenade();
-      else if (e.code === 'KeyR') pressReload();
     };
     const handleKeyUp = (e: KeyboardEvent) => setKey(e.code, false);
 
