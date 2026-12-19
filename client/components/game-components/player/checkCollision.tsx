@@ -19,11 +19,14 @@
 //   * Returning a single contact meant a player touching two rock chunks at
 //     once would be pushed out of one and into the other, forever.
 //
+// Obstacles today are tree trunks (cylinders) and compound boxes (walls and
+// crates, boxes scaled to size). Canopies have no collider at all.
+//
 // This version reports *every* overlapping obstacle with an exact
 // world-space normal and penetration depth, so the caller can resolve all of
 // them positionally and deterministically.
 
-import { Vector3, Mesh, SphereGeometry, CylinderGeometry, Matrix4 } from "three";
+import { Vector3, Mesh, CylinderGeometry, BoxGeometry, Matrix4 } from "three";
 
 export interface Contact {
   /** World-space unit normal, pointing from the obstacle surface toward the player. */
@@ -182,90 +185,52 @@ function sphereVsCylinder(
 }
 
 /**
- * Sphere vs ellipsoid — rock bodies and canopy domes (non-uniformly scaled
- * spheres). Works in the ellipsoid's own rotated frame rather than reading
- * `position`/`scale` directly, so a rock with an oblong footprint collides
- * along the axes it's actually turned to (and so a parent group transform
- * can't silently offset it).
- */
-function sphereVsEllipsoid(
-  sphereCenter: Vector3,
-  radius: number,
-  obstacle: Mesh,
-): { normal: Vector3; depth: number } | null {
-  const baseRadius = (obstacle.geometry as any).parameters?.radius ?? 1;
-  const { sx, sy, sz } = decomposeBasis(obstacle.matrixWorld);
-
-  const rx = baseRadius * sx + radius;
-  const ry = baseRadius * sy + radius;
-  const rz = baseRadius * sz + radius;
-
-  _d.subVectors(sphereCenter, _center);
-  const lx = _d.dot(_axisX);
-  const ly = _d.dot(_axisY);
-  const lz = _d.dot(_axisZ);
-
-  const norm =
-    (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry) + (lz * lz) / (rz * rz);
-  if (norm >= 1 || norm === 0) return null;
-
-  // Gradient of the ellipsoid field gives the true surface normal, mapped
-  // back out of the local frame into world space.
-  const normal = new Vector3()
-    .addScaledVector(_axisX, lx / (rx * rx))
-    .addScaledVector(_axisY, ly / (ry * ry))
-    .addScaledVector(_axisZ, lz / (rz * rz));
-  const nLen = normal.length();
-  if (nLen === 0) return null;
-  normal.divideScalar(nLen);
-
-  // Approximate depth: distance from the player to the ellipsoid surface
-  // along the ray from its center. Exact depth on an ellipsoid has no closed
-  // form worth the cost here, and this is accurate near the surface — which
-  // is where resolution actually happens.
-  const dLen = _d.length();
-  if (dLen === 0) return null;
-  const surfaceDist = dLen / Math.sqrt(norm);
-  return { normal, depth: Math.max(0, surfaceDist - dLen) };
-}
-
-/**
- * Exact top-surface height of an ellipsoid obstacle at a given (x, z), or
- * `null` if that point falls outside its horizontal footprint.
+ * Resting-support probe for box tops (compound crates, walls, decks).
  *
- * Standing/walking on a dome was previously placed by the same depth-based
- * push used for wall contacts: separate along the contact normal by the
- * penetration depth. That's correct for not-interpenetrating, but it's not
- * the same thing as smooth — the correction direction tilts with the dome's
- * slope, sample-to-sample penetration depth isn't continuous frame to frame
- * (3 fixed capsule samples, not a continuous surface probe), and standing
- * still still gets gravity pulling in every frame followed by a fresh
- * push-out, which reads as roughness against ground movement (a single
- * continuous analytic height function, computed exactly like this). Calling
- * this once contacts confirm the player is actually resting on a specific
- * dome (see TPP.tsx) gives that same continuous, exact placement instead.
+ * Standing on a surface only shows up as a contact when the player has sunk
+ * into it, and a player who is standing still is not sinking — gravity is
+ * skipped on frames where they were grounded. Without a probe, support would
+ * flicker on and off frame to frame (grounded, then one frame of gravity, then
+ * contact again). This returns the highest box top the player's feet are
+ * resting on (within `tolerance`, over the box's footprint), so TPP.tsx can
+ * keep them grounded and snapped to the surface, or `null` if none.
+ *
+ * @param playerCenter Center of the player capsule.
+ * @param halfHeight   Half the capsule's total height (feet at center.y - halfHeight).
  */
-export function ellipsoidTopHeightAt(x: number, z: number, obstacle: Mesh): number | null {
-  const baseRadius = (obstacle.geometry as any).parameters?.radius ?? 1;
-  const { sx, sy, sz } = decomposeBasis(obstacle.matrixWorld);
+export function findBoxSupport(
+  playerCenter: Vector3,
+  halfHeight: number,
+  obstacles: (Mesh | null)[],
+  tolerance = 0.2,
+  footprintSlack = 0.4,
+): number | null {
+  const feetY = playerCenter.y - halfHeight;
+  let best: number | null = null;
 
-  const rx = baseRadius * sx;
-  const ry = baseRadius * sy;
-  const rz = baseRadius * sz;
-  if (rx === 0 || rz === 0) return null;
+  for (const obstacle of obstacles) {
+    if (!obstacle || !(obstacle.geometry instanceof BoxGeometry)) continue;
 
-  // _axisX/_axisZ are horizontal-only for every obstacle in this game (only
-  // ever Y-rotated), so projecting a bare (x, z) query point onto them —
-  // with no y component to dot against — is exact, not an approximation.
-  const dx = x - _center.x;
-  const dz = z - _center.z;
-  const lx = dx * _axisX.x + dz * _axisX.z;
-  const lz = dx * _axisZ.x + dz * _axisZ.z;
+    const params = obstacle.geometry.parameters;
+    const { sx, sy, sz } = decomposeBasis(obstacle.matrixWorld);
+    const halfX = (params.width / 2) * sx;
+    const halfY = (params.height / 2) * sy;
+    const halfZ = (params.depth / 2) * sz;
 
-  const norm = (lx * lx) / (rx * rx) + (lz * lz) / (rz * rz);
-  if (norm > 1) return null;
+    const top = _center.y + halfY;
+    if (Math.abs(feetY - top) > tolerance) continue;
 
-  return _center.y + ry * Math.sqrt(Math.max(0, 1 - norm));
+    // Obstacles are only ever Y-rotated, so the horizontal axes project exactly.
+    const dx = playerCenter.x - _center.x;
+    const dz = playerCenter.z - _center.z;
+    const lx = dx * _axisX.x + dz * _axisX.z;
+    const lz = dx * _axisZ.x + dz * _axisZ.z;
+    if (Math.abs(lx) > halfX + footprintSlack || Math.abs(lz) > halfZ + footprintSlack) continue;
+
+    if (best === null || top > best) best = top;
+  }
+
+  return best;
 }
 
 /**
@@ -298,7 +263,6 @@ export function collectContacts(
     if (!obstacle) continue;
 
     const geometry = obstacle.geometry;
-    const isSphere = geometry instanceof SphereGeometry;
     const isCylinder = geometry instanceof CylinderGeometry;
 
     let best: { normal: Vector3; depth: number } | null = null;
@@ -306,11 +270,9 @@ export function collectContacts(
     for (const offset of offsets) {
       _sample.set(playerCenter.x, playerCenter.y + offset, playerCenter.z);
 
-      const hit = isSphere
-        ? sphereVsEllipsoid(_sample, radius, obstacle)
-        : isCylinder
-          ? sphereVsCylinder(_sample, radius, obstacle)
-          : sphereVsBox(_sample, radius, obstacle);
+      const hit = isCylinder
+        ? sphereVsCylinder(_sample, radius, obstacle)
+        : sphereVsBox(_sample, radius, obstacle);
 
       if (hit && hit.depth > 0 && (!best || hit.depth > best.depth)) best = hit;
     }

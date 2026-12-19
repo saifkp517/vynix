@@ -7,8 +7,9 @@ import { getLoopingSound, playSound } from '@/lib/sound';
 import Explosion from '../explosion/Explosion';
 import Gun from './Gun';
 import { ShieldArc } from '../shield/ShieldArc';
-import { Vector3, Mesh, Group, Camera, Raycaster, AudioListener, SphereGeometry } from 'three';
-import { collectContacts, ellipsoidTopHeightAt } from './checkCollision';
+import { Vector3, Mesh, Group, Camera, Raycaster, AudioListener } from 'three';
+import { collectContacts, findBoxSupport } from './checkCollision';
+import { isInsideCompound } from '@/lib/compounds';
 
 //hooks
 import { useAudioListener } from '@/hooks/useAudioListener';
@@ -84,15 +85,11 @@ const Player: React.FC<PlayerProps> = ({
     const playerRef = useRef<Mesh>(null);
     const isJumpingRef = useRef(false);
     const [fireballs, setFireballs] = useState<{ id: number; position: Vector3; direction: Vector3 }[]>([]);
-    // True while the player is resting on top of an obstacle (rock, ledge) as
-    // opposed to terrain. Set during collision resolution, consumed by the
-    // next frame's `onGround` test so gravity/jump treat an obstacle top as
-    // real standable ground.
+    // True while the player is resting on top of an obstacle (a compound crate,
+    // wall or deck) as opposed to terrain. Set during collision resolution,
+    // consumed by the next frame's `onGround` test so gravity/jump treat an
+    // obstacle top as real standable ground.
     const groundedOnObstacleRef = useRef(false);
-    // Narrower than groundedOnObstacleRef: true only when the support is a
-    // canopy dome, so jumping off one can get the CANOPY_JUMP_MULTIPLIER boost
-    // while terrain and trunk tops keep the plain jumpStrength.
-    const groundedOnCanopyRef = useRef(false);
     const [explosions, setExplosions] = useState<{ id: number; position: Vector3 }[]>([]);
     const lastUpdateTime = useRef(0);
     const wasWalkingRef = useRef(false);
@@ -121,10 +118,10 @@ const Player: React.FC<PlayerProps> = ({
     const playerSpeed = useRef(10);
     const playerHeight = 3;
     const gravity = -9.8 * 4;
+    // Jump apex = jumpStrength^2 / (2 * |gravity|) ~= 8 units (about 8.2 with
+    // per-frame integration). The compound crates are sized against this:
+    // waist-high 2, chest-high 4, walls 13 (see shared/compounds.ts).
     const jumpStrength = 25;
-    // Jumping off a canopy launches you this much harder than off terrain,
-    // so canopy-to-canopy hops are reachable without raising the base jump.
-    const CANOPY_JUMP_MULTIPLIER = 1.2;
 
     const horizontalVelocity = useRef<Vector3>(new Vector3(0, 0, 0));
 
@@ -152,12 +149,11 @@ const Player: React.FC<PlayerProps> = ({
     // How "up" a contact normal must be to count as standing on a surface
     // rather than sliding along a wall.
     const GROUND_NORMAL_THRESHOLD = 0.5;
-    // Resolving one contact can push the player into another — with two
-    // canopies close enough to overlap (common now that canopy height is
-    // jittered per-tree but density/spacing is untouched), 2 passes wasn't
-    // always enough to settle a 3+-way overlap, which read as getting stuck
-    // between trees: pass N's push into contact A partially re-created
-    // contact B, leaving a residual each round that never fully cleared.
+    // Resolving one contact can push the player into another — in a corner
+    // between compound walls, or between a trunk and a crate, 2 passes wasn't
+    // always enough to settle a 3-way overlap: pass N's push into contact A
+    // partially re-created contact B, leaving a residual each round that never
+    // fully cleared.
     const COLLISION_PASSES = 5;
     // Trunks only rebound on a genuine head-on run into them. Grazing contact
     // slides instead, so brushing past a tree never takes control away.
@@ -232,6 +228,9 @@ const Player: React.FC<PlayerProps> = ({
 
                         const candidate = new Vector3(newX, newY, newZ);
 
+                        // Never respawn inside a compound (or against its walls).
+                        if (isInsideCompound(newX, newZ, 3)) continue;
+
                         const safe = otherPlayerList.every(p => p.position.distanceTo(candidate) >= MIN_DISTANCE);
                         if (safe) return candidate;
                     }
@@ -304,16 +303,13 @@ const Player: React.FC<PlayerProps> = ({
         // Get ground height for the player
         const groundY = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
 
-        // Standing on an obstacle (canopy, previously rocks) counts as
+        // Standing on an obstacle (a compound crate/wall top) counts as
         // grounded too — otherwise a player on top of one is permanently
         // "airborne", so gravity keeps pulling them into it every frame and
-        // jumping doesn't work. Set generically by the contact-resolution
-        // pass below (any obstacle with an upward-facing normal), not by a
-        // canopy-specific height scan — an earlier version of this computed
-        // canopy surface height from a horizontal-only containment check with
-        // no vertical bound, which would silently teleport a player walking
-        // under a tree at ground level straight up to canopy height the
-        // moment a canopy collider existed to trigger it.
+        // jumping doesn't work. Set by the contact-resolution pass below (any
+        // obstacle with an upward-facing normal) and the box-top support probe,
+        // never by a horizontal-only height scan, which would teleport a player
+        // walking under a raised surface straight up onto it.
         const onGround =
             playerPosition.current.y <= groundY + playerHeight + 1 ||
             groundedOnObstacleRef.current;
@@ -347,7 +343,7 @@ const Player: React.FC<PlayerProps> = ({
             smoothedHeadPosition.current = playerHeadPosition.clone();
         }
         // Only the height is smoothed (that's where the noise is: terrain and
-        // canopy snaps). Smoothing x/z too made the camera trail the player,
+        // box-top snaps). Smoothing x/z too made the camera trail the player,
         // which read as laggy movement.
         const followSpeed = 15;
         const camT = 1 - Math.exp(-followSpeed * delta);
@@ -497,9 +493,7 @@ const Player: React.FC<PlayerProps> = ({
         if (!onGround) {
             playerVelocity.current.y += gravity * delta;
         } else if (jumpRequested.current) {
-            playerVelocity.current.y = groundedOnCanopyRef.current
-                ? jumpStrength * CANOPY_JUMP_MULTIPLIER
-                : jumpStrength;
+            playerVelocity.current.y = jumpStrength;
             isJumpingRef.current = true;
             jumpRequested.current = false;
         }
@@ -507,11 +501,10 @@ const Player: React.FC<PlayerProps> = ({
         // Apply vertical movement
         playerPosition.current.y += playerVelocity.current.y * delta;
 
-        // Terrain ground collision. Standing on an elevated obstacle (canopy)
-        // is handled below by the generic contact resolution pass instead —
+        // Terrain ground collision. Standing on an elevated obstacle (a compound
+        // box) is handled below by the generic contact resolution pass instead —
         // it positionally separates the player from the exact surface it's
-        // touching, which is correct for a dome shape in a way a single scalar
-        // "effective ground height" wasn't (see the onGround comment above).
+        // touching (see the onGround comment above).
         if (playerPosition.current.y < groundY + playerHeight) {
             isJumpingRef.current = false;
             playerPosition.current.y = groundY + playerHeight;
@@ -528,14 +521,6 @@ const Player: React.FC<PlayerProps> = ({
         // forever.
         let supportedByObstacle = false;
         let trunkRebound: Vector3 | null = null;
-        // Ellipsoid (canopy) obstacles the player is genuinely resting on
-        // this frame, collected across every pass — used below to place the
-        // player with an exact analytic surface height instead of leaving
-        // them wherever the depth-based push landed, which is what made
-        // canopy movement feel rough next to terrain's smooth analytic
-        // height. See ellipsoidTopHeightAt's doc comment for why.
-        const groundEllipsoids = new Set<Mesh>();
-
         for (let pass = 0; pass < COLLISION_PASSES; pass++) {
             const contacts = collectContacts(
                 playerPosition.current,
@@ -572,7 +557,6 @@ const Player: React.FC<PlayerProps> = ({
                     // push-out is what keeps the player on the surface.
                     supportedByObstacle = true;
                     if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
-                    if (object.geometry instanceof SphereGeometry) groundEllipsoids.add(object);
                 } else {
                     if (normal.y < -GROUND_NORMAL_THRESHOLD) {
                         // Clipped the underside — stop rising.
@@ -601,31 +585,19 @@ const Player: React.FC<PlayerProps> = ({
             }
         }
 
-        // Smooth exact placement on whichever dome the player is resting on
-        // (highest surface wins if two canopies overlap, so footing never
-        // flickers between two different heights frame to frame). This is
-        // the same kind of single analytic height lookup terrain uses, just
-        // for a dome instead of noise — it's what actually removes the
-        // roughness, the depth-based pushes above only guarantee no
-        // interpenetration, not a smooth ride.
-        let bestCanopySurfaceY: number | null = null;
-        for (const ellipsoid of groundEllipsoids) {
-            const surfaceY = ellipsoidTopHeightAt(playerPosition.current.x, playerPosition.current.z, ellipsoid);
-            if (surfaceY !== null && (bestCanopySurfaceY === null || surfaceY > bestCanopySurfaceY)) {
-                bestCanopySurfaceY = surfaceY;
+        // Resting on a box top without sinking into it (standing still, walking
+        // along it) produces no contact, so probe for support directly. This keeps
+        // the player grounded and level on crate/wall/deck tops frame to frame.
+        if (!supportedByObstacle && playerVelocity.current.y <= 0) {
+            const supportTop = findBoxSupport(playerPosition.current, playerHeight, obstacles);
+            if (supportTop !== null) {
+                playerPosition.current.y = supportTop + playerHeight;
+                playerVelocity.current.y = 0;
+                supportedByObstacle = true;
             }
-        }
-        if (bestCanopySurfaceY !== null) {
-            playerPosition.current.y = bestCanopySurfaceY + playerHeight;
-            if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
         }
 
         groundedOnObstacleRef.current = supportedByObstacle;
-        // bestCanopySurfaceY is non-null exactly when the player was placed on
-        // a canopy dome this frame, which is the same "resting on a canopy"
-        // condition the jump boost wants — reuse it rather than re-testing.
-        groundedOnCanopyRef.current = bestCanopySurfaceY !== null;
-
         if (trunkRebound) {
             const timeSinceLastCollision = currentTime - lastCollisionTime.current;
             if (timeSinceLastCollision > COLLISION_COOLDOWN) {
