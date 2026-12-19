@@ -33,6 +33,14 @@ import {
 } from '@/lib/fireballs';
 import { playSound } from '@/lib/sound';
 import { EXPLOSION_RADIUS, FIREBALL_RADIUS } from '../../../../shared/fireball';
+import { LEVEL_BLAST_RADIUS, LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
+import { levelOf } from '@/lib/levels';
+
+// Fireball colour by the caster's streak level: yellow, orange, red. Trail
+// puffs mix the level colour with a darker shade of it.
+const LEVEL_COLORS = LEVEL_FIREBALL_COLOR.map((c) => new Color(c));
+const LEVEL_DARK = LEVEL_COLORS.map((c) => c.clone().multiplyScalar(0.6));
+const LEVEL_CORE = LEVEL_COLORS.map((c) => c.clone().lerp(new Color(1, 1, 0.9), 0.6));
 import { terrainGradient, terrainHeight } from '../../../../shared/terrain';
 
 // ── Pool sizes ───────────────────────────────────────────────────────────────
@@ -88,8 +96,8 @@ function emitParticle(
   p.r = color.r; p.g = color.g; p.b = color.b;
 }
 
-interface Flash { active: boolean; x: number; y: number; z: number; age: number; }
-const flashes: Flash[] = Array.from({ length: MAX_FLASHES }, () => ({ active: false, x: 0, y: 0, z: 0, age: 0 }));
+interface Flash { active: boolean; x: number; y: number; z: number; age: number; level: number; }
+const flashes: Flash[] = Array.from({ length: MAX_FLASHES }, () => ({ active: false, x: 0, y: 0, z: 0, age: 0, level: 1 }));
 let nextFlash = 0;
 
 interface Scorch { active: boolean; x: number; y: number; z: number; nx: number; ny: number; nz: number; age: number; size: number; }
@@ -107,8 +115,10 @@ const _normal = new Vector3();
 const _grad = { x: 0, z: 0 };
 const ZERO_SCALE = new Matrix4().makeScale(0, 0, 0);
 
-function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number) {
-  const scale = fizzled ? 0.35 : 1;
+function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number, level: number) {
+  const scale = (fizzled ? 0.35 : 1) * LEVEL_BLAST_RADIUS[level];
+  const main = LEVEL_COLORS[level];
+  const dark = LEVEL_DARK[level];
 
   // Sparks and fire.
   const count = fizzled ? 8 : BURST_PARTICLES;
@@ -124,7 +134,7 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
     emitParticle(
       x, y, z, dx * speed, dy * speed, dz * speed,
       0.45 + Math.random() * 0.5, (hot ? 0.5 : 0.8) * (0.6 + Math.random() * 0.7), 14,
-      hot ? WHITE_HOT : Math.random() < 0.5 ? ORANGE : RED,
+      hot ? WHITE_HOT : Math.random() < 0.5 ? main : dark,
     );
   }
 
@@ -134,6 +144,7 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
   flash.active = true;
   flash.x = x; flash.y = y; flash.z = z;
   flash.age = fizzled ? FLASH_LIFE_S * 0.6 : 0;
+  flash.level = level;
 
   if (fizzled) return;
 
@@ -148,7 +159,7 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
     s.x = x; s.y = ground + 0.12; s.z = z;
     s.nx = _normal.x; s.ny = _normal.y; s.nz = _normal.z;
     s.age = 0;
-    s.size = SCORCH_RADIUS * (0.85 + Math.random() * 0.3);
+    s.size = SCORCH_RADIUS * LEVEL_BLAST_RADIUS[level] * (0.85 + Math.random() * 0.3);
   }
 
   // Camera shake, scaled by distance (the cap is MAX_SHAKE in lib/fireballs).
@@ -175,8 +186,8 @@ export const FireballRenderer: React.FC = () => {
     const disc = new CircleGeometry(1, 24);
     disc.rotateX(-Math.PI / 2); // lie flat (+y normal)
 
-    const coreMat = unlit('#fff1b0');
-    const glowMat = unlit('#ff7a1a', { ...additive, opacity: 0.55 });
+    const coreMat = unlit('#ffffff');
+    const glowMat = unlit('#ffffff', { ...additive, opacity: 0.55 });
     const particleMat = unlit('#ffffff', additive);
     const flashMat = unlit('#ffffff', additive);
     const scorchMat = unlit('#ffffff', {
@@ -202,8 +213,8 @@ export const FireballRenderer: React.FC = () => {
     };
 
     return {
-      cores: make(sphere, coreMat, MAX_FIREBALLS, false),
-      glows: make(sphere, glowMat, MAX_FIREBALLS, false),
+      cores: make(sphere, coreMat, MAX_FIREBALLS, true),
+      glows: make(sphere, glowMat, MAX_FIREBALLS, true),
       particles: make(sphere, particleMat, MAX_PARTICLES, true),
       flashes: make(sphere, flashMat, MAX_FLASHES, true),
       scorch: make(disc, scorchMat, MAX_SCORCH, true),
@@ -233,7 +244,7 @@ export const FireballRenderer: React.FC = () => {
     // Explosions queued by the socket since the last frame.
     while (explosionsPending() > 0) {
       const e = takeExplosion();
-      if (e) explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z);
+      if (e) explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, levelOf(e.casterId));
     }
 
     const { cores, glows, particles: pm, flashes: fm, scorch } = meshes;
@@ -247,12 +258,16 @@ export const FireballRenderer: React.FC = () => {
         glows.setMatrixAt(i, ZERO_SCALE);
         continue;
       }
-      const pulse = 1 + 0.12 * Math.sin(time * 40 + i);
+      const level = levelOf(f.casterId);
+      // Level 3 fireballs are bigger as well as red.
+      const pulse = (1 + 0.12 * Math.sin(time * 40 + i)) * (level === 3 ? 1.3 : 1);
       _pos.set(f.x, f.y, f.z);
       _scale.setScalar(FIREBALL_RADIUS * 0.8 * pulse);
       cores.setMatrixAt(i, _m.compose(_pos, _qId, _scale));
+      cores.setColorAt(i, LEVEL_CORE[level]);
       _scale.setScalar(FIREBALL_RADIUS * 1.7 * pulse);
       glows.setMatrixAt(i, _m.compose(_pos, _qId, _scale));
+      glows.setColorAt(i, LEVEL_COLORS[level]);
 
       f.trailCarry += dt;
       let guard = 0;
@@ -265,12 +280,14 @@ export const FireballRenderer: React.FC = () => {
           f.z - f.velocity.z * f.trailCarry + (Math.random() - 0.5) * 0.3,
           (Math.random() - 0.5) * 1.5, (Math.random() - 0.2) * 1.5, (Math.random() - 0.5) * 1.5,
           TRAIL_LIFE_S * (0.7 + Math.random() * 0.6), 0.5 * (0.6 + Math.random() * 0.6), 0,
-          Math.random() < 0.5 ? ORANGE : RED,
+          Math.random() < 0.5 ? LEVEL_COLORS[level] : LEVEL_DARK[level],
         );
       }
     }
     cores.instanceMatrix.needsUpdate = true;
     glows.instanceMatrix.needsUpdate = true;
+    if (cores.instanceColor) cores.instanceColor.needsUpdate = true;
+    if (glows.instanceColor) glows.instanceColor.needsUpdate = true;
 
     // Particles: move, shrink and dim (additive, so dimming is fading).
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -314,10 +331,10 @@ export const FireballRenderer: React.FC = () => {
       const t = f.age / FLASH_LIFE_S;
       const ease = 1 - (1 - t) * (1 - t);
       _pos.set(f.x, f.y, f.z);
-      _scale.setScalar(EXPLOSION_RADIUS * (0.2 + 0.8 * ease));
+      _scale.setScalar(EXPLOSION_RADIUS * LEVEL_BLAST_RADIUS[f.level] * (0.2 + 0.8 * ease));
       fm.setMatrixAt(i, _m.compose(_pos, _qId, _scale));
       const k = (1 - t) * (1 - t) * 0.9;
-      _color.setRGB(1.0 * k, 0.5 * k, 0.12 * k);
+      _color.copy(LEVEL_COLORS[f.level]).multiplyScalar(k);
       fm.setColorAt(i, _color);
     }
     fm.instanceMatrix.needsUpdate = true;

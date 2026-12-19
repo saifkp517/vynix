@@ -5,6 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield } from '@/lib/arenaEmit';
 import { getLoopingSound, playSound } from '@/lib/sound';
 import { ShieldArc } from '../shield/ShieldArc';
+import { RuneAura } from '../levels/RuneAura';
 import { AdditiveBlending, Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
 import { collectContacts, ellipsoidTopHeightAt, findBoxSupport } from './checkCollision';
 import { castShotRay } from '@/lib/shotRay';
@@ -866,6 +867,10 @@ const Player: React.FC<PlayerProps> = ({
                         <meshBasicMaterial color="#1e5a8a" />
                     </mesh>
                 </mesh>
+                {/* Streak level runes; outside the ball so they don't roll with it. */}
+                <group position={[0, -1.5, 0]}>
+                    <RuneAura playerId={userId ?? ''} />
+                </group>
             </group>
             {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here. */}
             <group ref={orbRef}>

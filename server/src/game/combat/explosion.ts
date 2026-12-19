@@ -47,8 +47,8 @@ export function knockbackMagnitude(distance: number): number {
  * tilted upward, with the magnitude from knockbackMagnitude. A body sitting
  * exactly on the centre is thrown straight up.
  */
-export function knockbackImpulse(center: Vector3, target: Vector3): Vector3 {
-  const distance = center.distanceTo(target);
+export function knockbackImpulse(center: Vector3, target: Vector3, radiusScale = 1): Vector3 {
+  const distance = center.distanceTo(target) / radiusScale;
   const dir = target.clone().sub(center);
   if (dir.lengthSq() < 1e-8) dir.set(0, 1, 0);
   dir.y += KNOCKBACK_UP_TILT;

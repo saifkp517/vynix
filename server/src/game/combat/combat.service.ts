@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
 // Shot diagnostics (disabled) — see the block below.
@@ -77,6 +78,40 @@ export function shieldBlocks(targetPos: Vector3, facing: Vector3, shotOrigin: Ve
 @Injectable()
 export class CombatService {
   private readonly regenIntervals = new Map<string, NodeJS.Timeout>();
+  // Kills in a row without dying, per player (socket id / bot id). Kept in
+  // memory: a server restart resets everyone to level 1, which is fine.
+  private readonly streaks = new Map<string, number>();
+  private regenTickCount = 0;
+
+  levelOf(playerId: string): StreakLevel {
+    return levelForStreak(this.streaks.get(playerId) ?? 0);
+  }
+
+  /** Levels above 1 among `playerIds`, for a player who just joined. */
+  levelsFor(playerIds: string[]): { id: string; level: StreakLevel }[] {
+    return playerIds.map((id) => ({ id, level: this.levelOf(id) })).filter((l) => l.level > 1);
+  }
+
+  forgetPlayer(playerId: string): void {
+    this.streaks.delete(playerId);
+  }
+
+  private setStreak(roomId: string, playerId: string, streak: number, username: string, server: Server): void {
+    const before = this.levelOf(playerId);
+    this.streaks.set(playerId, streak);
+    const level = this.levelOf(playerId);
+    if (level !== before) server.to(roomId).emit('playerLevel', { id: playerId, level, username });
+  }
+
+  /** Kill bookkeeping: the killer's streak grows (bounty on a level 3), the victim's resets. */
+  private recordKill(roomId: string, killer: ShooterIdentity, victimId: string, victimName: string, server: Server): void {
+    const victimLevel = this.levelOf(victimId);
+    this.setStreak(roomId, victimId, 0, victimName, server);
+    if (killer.id === victimId) return;
+    let streak = (this.streaks.get(killer.id) ?? 0) + 1;
+    if (victimLevel === 3) streak = Math.max(streak, LEVEL_2_STREAK);
+    this.setStreak(roomId, killer.id, streak, killer.username, server);
+  }
 
   constructor(
     private readonly redisService: RedisService,
@@ -112,17 +147,22 @@ export class CombatService {
   private async tickRegen(roomId: string, server: Server): Promise<void> {
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
     const now = Date.now();
+    const tick = ++this.regenTickCount;
 
     for (const [playerId, player] of Object.entries(players)) {
       // Bots don't regen — only real players should visibly heal over time.
       if (player.isBot || player.isDead) continue;
       if (player.health >= MAX_HEALTH) continue;
-      if (now - player.lastHitAt < REGEN_IDLE_MS) continue;
+      const regen = LEVEL_REGEN[this.levelOf(playerId)];
+      // Higher levels also start healing sooner after a hit.
+      if (now - player.lastHitAt < REGEN_IDLE_MS / regen) continue;
+      // 1.5x heals 2 and 1 on alternate ticks; 2x heals 2 every tick.
+      const amount = Math.floor(REGEN_AMOUNT * regen + (tick % 2 === 0 ? 0.5 : 0));
 
       const key = this.playerKey(roomId, playerId);
       const newHealth = Math.min(
         MAX_HEALTH,
-        await this.redisService.hIncrBy(key, 'health', REGEN_AMOUNT),
+        await this.redisService.hIncrBy(key, 'health', amount),
       );
 
       server.to(playerId).emit('healthRegen', { id: playerId, health: newHealth });
@@ -178,6 +218,9 @@ export class CombatService {
     const { roomId, caster, center, directTargetId, server } = params;
     const players = params.players ?? (await this.playersService.getAllPlayersFromRoom(roomId));
     const result: ExplosionResult = { hits: [], knockbacks: [], blocked: [] };
+    const casterLevel = this.levelOf(caster.id);
+    const radiusScale = LEVEL_BLAST_RADIUS[casterLevel];
+    const damageScale = LEVEL_DAMAGE[casterLevel];
 
     for (const [playerId, player] of Object.entries(players)) {
       if (player.isDead) continue;
@@ -188,7 +231,9 @@ export class CombatService {
         player.position.z,
       );
       const distance = center.distanceTo(targetCenter);
-      if (distance > EXPLOSION_RADIUS) continue;
+      if (distance > EXPLOSION_RADIUS * radiusScale) continue;
+      // Falloff is computed on the normal-size blast, so a bigger blast stretches it.
+      const scaledDistance = distance / radiusScale;
 
       const isDirect = playerId === directTargetId;
       if (!isDirect && distance > 1e-4) {
@@ -202,11 +247,11 @@ export class CombatService {
         continue;
       }
 
-      result.knockbacks.push({ id: playerId, impulse: knockbackImpulse(center, targetCenter) });
+      result.knockbacks.push({ id: playerId, impulse: knockbackImpulse(center, targetCenter, radiusScale) });
 
       if (playerId === caster.id) continue; // no self-damage
 
-      const damage = Math.round(explosionDamage(distance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0));
+      const damage = Math.round((explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0)) * damageScale);
       result.hits.push({ id: playerId, damage });
     }
 
@@ -318,6 +363,7 @@ export class CombatService {
         victimName: player.username,
       });
 
+      this.recordKill(roomId, shooter, playerId, player.username, server);
       this.scheduleRespawn(key, roomId, playerId, server);
       return true;
     }

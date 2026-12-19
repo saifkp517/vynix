@@ -182,11 +182,13 @@ export interface PendingExplosion {
   y: number;
   z: number;
   fizzled: boolean;
+  /** Who cast it, so the explosion can take their level's colour and size. */
+  casterId: string;
 }
 
 const MAX_PENDING_EXPLOSIONS = 16;
 export const pendingExplosions: PendingExplosion[] = Array.from({ length: MAX_PENDING_EXPLOSIONS }, () => ({
-  x: 0, y: 0, z: 0, fizzled: false,
+  x: 0, y: 0, z: 0, fizzled: false, casterId: '',
 }));
 let pendingCount = 0;
 
@@ -204,8 +206,10 @@ export interface FireballExplodedPayload {
 
 /** 'fireballExploded': drop the fireball and queue its explosion for drawing. */
 export function onFireballExploded(p: FireballExplodedPayload) {
+  let casterId = '';
   for (const f of fireballs) {
     if (f.active && f.id === p.id) {
+      casterId = f.casterId;
       f.active = false;
       break;
     }
@@ -214,6 +218,7 @@ export function onFireballExploded(p: FireballExplodedPayload) {
     const e = pendingExplosions[pendingCount++];
     e.x = p.point.x; e.y = p.point.y; e.z = p.point.z;
     e.fizzled = p.fizzled === true;
+    e.casterId = casterId;
   }
 }
 

@@ -8,6 +8,7 @@ import { PLAYER_RADIUS } from "@/types/types";
 import { createPositionalSound } from "@/lib/positionalSound";
 import { DeathExplosion } from "./DeathExplosion"
 import { ShieldArc } from "../shield/ShieldArc";
+import { RuneAura } from "../levels/RuneAura";
 import { aimTargets } from "@/lib/aimAssist";
 
 
@@ -254,6 +255,9 @@ export const Opponent = ({
         <sphereGeometry args={[PLAYER_RADIUS]} />
         <meshStandardMaterial color={RED.getStyle()} />
       </mesh>
+      <group position={[0, -1.5, 0]}>
+        <RuneAura playerId={userId} hidden={dead} />
+      </group>
       {dead && (
         <group position={[0, -1.5, 0]}>
           <DeathExplosion radius={PLAYER_RADIUS} />

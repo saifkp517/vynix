@@ -14,6 +14,8 @@
  * protocol.
  */
 
+import { useLevelsStore } from '@/lib/levels';
+import type { StreakLevel } from '../../shared/levels';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { EventEmitter } from 'events';
 import { Vector3, type PositionalAudio } from 'three';
@@ -362,6 +364,21 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       onFireballExploded(payload);
     };
 
+    // playerLevel — someone's streak level changed (1-3). Drives fireball
+    // colours and rune rings; level-ups get a short announcement.
+    const handlePlayerLevel = ({ id, level, username }: { id: string; level: StreakLevel; username: string }) => {
+      const levels = useLevelsStore.getState();
+      const before = levels.levels[id] ?? 1;
+      levels.setLevel(id, level);
+      if (level <= before) return;
+      const me = id === socket.id;
+      if (level === 3) {
+        levels.announce({ text: me ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
+      } else if (me) {
+        levels.announce({ text: 'Level 2: fireballs empowered', level, at: Date.now() });
+      }
+    };
+
     // knockback — a blast pushed us; TPP adds the impulse to its velocity.
     const handleKnockback = ({ impulse }: { impulse: { x: number; y: number; z: number } }) => {
       if (impulse) pushKnockback(impulse);
@@ -447,6 +464,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('fireballSpawned', handleFireballSpawned);
     socket.on('fireballExploded', handleFireballExploded);
     socket.on('knockback', handleKnockback);
+    socket.on('playerLevel', handlePlayerLevel);
     socket.on('playerHitReaction', handlePlayerHitReaction);
     socket.on('playerWalking', handlePlayerWalking);
     socket.on('playerStopped', handlePlayerStopped);
@@ -472,6 +490,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerDisconnected', handlePlayerDisconnected);
       socket.off('fireballSpawned', handleFireballSpawned);
       socket.off('fireballExploded', handleFireballExploded);
+      socket.off('playerLevel', handlePlayerLevel);
       socket.off('knockback', handleKnockback);
       resetFireballs();
       socket.off('playerHitReaction', handlePlayerHitReaction);
