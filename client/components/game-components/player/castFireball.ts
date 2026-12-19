@@ -7,7 +7,7 @@ import { Raycaster, Vector3, type Camera, type Object3D } from 'three';
 import { castShotRay } from '@/lib/shotRay';
 import { emitCastFireball } from '@/lib/arenaEmit';
 import { newClientId, spawnLocalFireball, startCastCooldown } from '@/lib/fireballs';
-import { FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
+import { FIREBALL_MAX_RANGE, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 
 /** How far the aim ray looks for something to hit before aiming at empty sky. */
 const AIM_RANGE = 200;
@@ -40,7 +40,16 @@ export function castFireball(
     _target.copy(orb).addScaledVector(_dir, AIM_RANGE);
   }
 
-  fireballLaunchDirection(orb, _target, _launch);
+  if (hit && _toTarget.length() < FIREBALL_MAX_RANGE * 0.8) {
+    // Something within reach under the crosshair: lift the aim so the arc lands on it.
+    fireballLaunchDirection(orb, _target, _launch);
+  } else {
+    // Sky or far away: throw along the camera direction and let gravity arc it,
+    // so aiming higher lobs the fireball farther.
+    _launch.x = _dir.x;
+    _launch.y = _dir.y;
+    _launch.z = _dir.z;
+  }
   _velocity.x = _launch.x * FIREBALL_SPEED;
   _velocity.y = _launch.y * FIREBALL_SPEED;
   _velocity.z = _launch.z * FIREBALL_SPEED;

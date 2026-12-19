@@ -1,4 +1,5 @@
 import { CastCooldownRing } from "../hud/CastCooldownRing";
+import { useGameInfoStore } from "@/hooks/useGameInfoStore";
 import React, {
   useImperativeHandle,
   forwardRef,
@@ -15,6 +16,8 @@ interface CrosshairRef {
 export const Crosshair = React.memo(
   forwardRef<CrosshairRef, { hidden?: boolean }>(({ hidden }, ref) => {
     const animationRef = useRef<HTMLDivElement>(null);
+    // Can't cast while shielding: the crosshair dims to blue with a slash through it.
+    const shieldUp = useGameInfoStore((st) => st.shieldUp);
     const [damageTexts, setDamageTexts] = useState<
       { id: number; value: number; x: number; y: number; killed: boolean }[]
     >([]);
@@ -195,11 +198,17 @@ export const Crosshair = React.memo(
 
           {/* Main crosshair — hit markers below stay visible even when it is hidden */}
           {!hidden && (
-            <>
-              <div className="crosshair-line horizontal-line"></div>
-              <div className="crosshair-line vertical-line"></div>
+            <div style={{ opacity: shieldUp ? 0.45 : 1, transition: "opacity 120ms" }}>
+              <div className="crosshair-line horizontal-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
+              <div className="crosshair-line vertical-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
               <div className="center-dot"></div>
-            </>
+              {shieldUp && (
+                <div
+                  className="crosshair-line"
+                  style={{ width: 28, height: 2, top: "50%", left: "50%", backgroundColor: "#ff5a5a", transform: "translate(-50%, -50%) rotate(-45deg)" }}
+                />
+              )}
+            </div>
           )}
 
           {/* Floating numbers */}

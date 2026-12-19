@@ -10,7 +10,7 @@ import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
-import { FIREBALL_COOLDOWN_MS } from '../../../../shared/fireball';
+import { FIREBALL_COOLDOWN_MS, fireballLaunchDirection } from '../../../../shared/fireball';
 
 Logger.overrideLogger(false);
 
@@ -104,8 +104,9 @@ describe('FireballService flight', () => {
       target,
     });
     const t0 = 2_000_000;
-    // Level shot down -z at the target's body height (gravity makes it sag a little).
-    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 1.6, 0], [0, 0.0, -1]), server, t0);
+    // Shot down -z, lifted so the arc comes down on the target's body.
+    const aim = fireballLaunchDirection({ x: 0, y: 1.6, z: 0 }, { x: 0, y: 1.5, z: -40 }, { x: 0, y: 0, z: 0 });
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 1.6, 0], [aim.x, aim.y, aim.z]), server, t0);
 
     // Ticks 0.25 s apart: each step is 11 units long, more than the target's
     // 3-unit width, so only a swept test (not a point test) can find it.

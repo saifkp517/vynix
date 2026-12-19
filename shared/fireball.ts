@@ -8,10 +8,16 @@
 
 /** Launch speed, units per second. */
 export const FIREBALL_SPEED = 45;
-/** Downward acceleration (units per second squared). "Slight": the world's is ~39. */
-export const FIREBALL_GRAVITY = 4;
-/** A fireball that has hit nothing after this long fizzles out. */
-export const FIREBALL_MAX_LIFE_S = 3;
+/**
+ * Downward acceleration (units per second squared); the world's is ~39. Strong
+ * enough for a visible arc, so aiming up lobs a fireball far: the longest
+ * throw, at 45 degrees, is SPEED^2 / GRAVITY = ~84 units.
+ */
+export const FIREBALL_GRAVITY = 24;
+/** Longest throw on flat ground (launch at 45 degrees). */
+export const FIREBALL_MAX_RANGE = (FIREBALL_SPEED * FIREBALL_SPEED) / FIREBALL_GRAVITY;
+/** A fireball that has hit nothing after this long fizzles out (long enough for a full lob). */
+export const FIREBALL_MAX_LIFE_S = 6;
 /** Collision radius of the fireball itself. */
 export const FIREBALL_RADIUS = 0.5;
 /** Minimum time between two casts by the same player. */
@@ -47,8 +53,14 @@ export function fireballLaunchDirection(origin: Vec3Like, target: Vec3Like, out:
   let ax = dx;
   let ay = dy;
   let az = dz;
-  for (let i = 0; i < 4; i++) {
+  const flat = Math.hypot(dx, dz);
+  for (let i = 0; i < 8; i++) {
     ay = dy + 0.5 * FIREBALL_GRAVITY * t * t;
+    // Out of reach: the lift would run away. Settle for the longest throw (45 degrees).
+    if (ay > flat) {
+      ay = flat;
+      break;
+    }
     t = Math.hypot(ax, ay, az) / FIREBALL_SPEED;
   }
   const len = Math.hypot(ax, ay, az);

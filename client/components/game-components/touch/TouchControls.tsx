@@ -252,10 +252,12 @@ const TouchControls: React.FC = () => {
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
         aria-label="Fire"
-        className={`${BTN} ${firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
+        className={`${BTN} transition-opacity ${shielding ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
         <Flame size={34} />
+        {/* Can't cast while the shield is up: dim the button and strike it through */}
+        {shielding && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
         {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}
         <CastCooldownRing size={96} stroke={4} style={{ position: 'absolute', left: -6, top: -6 }} />
       </div>
