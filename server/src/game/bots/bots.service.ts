@@ -333,7 +333,7 @@ export class BotsService implements OnModuleDestroy {
       const aimPoint = entity.position.clone().setY(entity.position.y - PLAYER_HITBOX_Y_OFFSET);
       const direction = aimPoint.clone().sub(bot.position).normalize();
       if (this.physicsService.isPathOccluded(bot.position, direction, distance)) {
-        return null; // in range but a hill or canopy blocks line of sight
+        return null; // in range but a hill, trunk, or compound box blocks line of sight
       }
 
       return distance;

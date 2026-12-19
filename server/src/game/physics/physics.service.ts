@@ -6,24 +6,36 @@ import { join } from 'path';
 import { PlayersService } from '../players/players.service';
 import { TerrainService, MAX_TERRAIN_HEIGHT } from '../terrain/terrain.service';
 import {
-  CANOPY_PLATE_RADIUS,
-  CANOPY_PLATE_Y_OFFSET,
-  CANOPY_PLATE_SCALE,
   TRUNK_COLLIDER_RADIUS,
   TRUNK_COLLIDER_HEIGHT,
   TRUNK_COLLIDER_RADIAL_SCALE,
-  TOP_CANOPY_RADIUS,
-  TOP_CANOPY_Y_OFFSET,
-  TOP_CANOPY_SCALE,
 } from '../../../../shared/treeConstants';
+import { Compound, CompoundBox, CompoundsFile, insideBounds } from '../../../../shared/compounds';
 
 type Grid = Map<string, Set<string>>;
 
-interface CanopyObstacle {
+/**
+ * A compound box (wall or crate) as a Y-rotated oriented box. The world->local
+ * rotation is precomputed because a shot tests every box in the compounds near
+ * its path.
+ */
+interface BoxObstacle {
   center: Vector3;
-  // Half-extents along the canopy's own local axes (before rotation).
   halfExtents: Vector3;
   rotationY: number;
+  // cos/sin of -rotationY: applying them takes a world offset into the box's
+  // local (unrotated, centered) frame.
+  cos: number;
+  sin: number;
+}
+
+interface CompoundObstacle {
+  compound: Compound;
+  boxes: BoxObstacle[];
+  // World-space AABB around every box, used to skip the whole compound for
+  // shots that never come near it.
+  min: Vector3;
+  max: Vector3;
 }
 
 interface TrunkObstacle {
@@ -34,17 +46,6 @@ interface TrunkObstacle {
   // World-space Y range the cylinder occupies.
   bottomY: number;
   topY: number;
-}
-
-/**
- * Mirrors getCanopyYOffset() in Tree.tsx: `canopyHeightOffset` is baked into
- * POS.json by generateTreePos.ts's proximity-aware tiering (trees close
- * enough for their canopies to overlap get pushed onto different height
- * tiers), not derived from a tree's own fields — so the server just reads
- * the same baked value the client does, rather than recomputing it.
- */
-function getCanopyYOffset(entry: { canopyHeightOffset?: number }): number {
-  return CANOPY_PLATE_Y_OFFSET + (entry.canopyHeightOffset ?? 0);
 }
 
 // Step size for walking a shot's ray to check whether terrain occludes it.
@@ -69,62 +70,62 @@ export class PhysicsService {
   // they were at shot-time instead of testing against their current (later)
   // position — see getPositionAt / CombatService.handleShoot.
   private readonly positionHistory = new Map<string, PositionSnapshot[]>();
-  private readonly canopies: CanopyObstacle[] = [];
-  // Top canopy (the crown cluster above the trunk) — same CanopyObstacle
-  // shape as the bottom plate, just a separate list so occlusion checks can
-  // prefilter each independently (see isPathOccluded).
-  private readonly topCanopies: CanopyObstacle[] = [];
   private readonly trunks: TrunkObstacle[] = [];
+  private readonly compounds: CompoundObstacle[] = [];
 
   constructor(
     private readonly playersService: PlayersService,
     private readonly terrainService: TerrainService,
   ) {
-    this.loadCanopies();
+    this.loadTrunks();
+    this.loadCompounds();
   }
 
-  // ── Vegetation obstacles (bottom canopy) ─────────────────────────────────────
+  // ── Static world data (trees, compounds) ─────────────────────────────────────
 
   /**
-   * Reads the same POS.json the client renders from and builds world-space
-   * canopy ellipsoids for every tree, so shots and bot line-of-sight can be
-   * blocked by the bottom canopy the same way they're already blocked by
-   * terrain. Only the bottom canopy plate gets this — the trunk and upper
-   * crown layers are thin enough that blocking sightlines through a whole
-   * forest of them would make fights unplayable; the wide flat plate is the
-   * one layer meant to work as cover.
+   * Reads a file from the client's public/ folder (the single source of truth
+   * for world data that the client renders and the server must agree with), or
+   * returns null if it can't be found.
+   *
+   * process.cwd() only resolves correctly if the server is launched from
+   * server/ (true for `npm run start:dev` there, not guaranteed for every
+   * way this could be started — a monorepo script, a different working
+   * directory, etc). __dirname is relative to this compiled/ts-node file
+   * instead, which is stable regardless of launch cwd, but differs between
+   * `ts-node` (runs from src/) and `nest build` (runs from dist/, which may
+   * or may not preserve the src/ nesting depth). Trying all of them covers
+   * every way this service actually gets started.
    */
-  private loadCanopies(): void {
-    // process.cwd() only resolves correctly if the server is launched from
-    // server/ (true for `npm run start:dev` there, not guaranteed for every
-    // way this could be started — a monorepo script, a different working
-    // directory, etc). __dirname is relative to this compiled/ts-node file
-    // instead, which is stable regardless of launch cwd, but differs between
-    // `ts-node` (runs from src/) and `nest build` (runs from dist/, which may
-    // or may not preserve the src/ nesting depth). Trying all three covers
-    // every way this service actually gets started; if all fail, canopies
-    // just don't occlude yet and the warning below says why.
+  private readClientPublicFile(name: string): { raw: string; loadedFrom: string; tried: string[] } | { raw: null; tried: string[] } {
     const candidates = [
-      join(process.cwd(), '..', 'client', 'public', 'POS.json'),
-      join(__dirname, '../../../../client/public/POS.json'), // ts-node: src/game/physics
-      join(__dirname, '../../../client/public/POS.json'), // nest build: dist/game/physics
+      join(process.cwd(), '..', 'client', 'public', name),
+      join(__dirname, '../../../../client/public', name), // ts-node: src/game/physics
+      join(__dirname, '../../../client/public', name), // nest build: dist/game/physics
+      join(__dirname, '../../../../../client/public', name), // nest build: dist/server/src/game/physics
     ];
-
-    let raw: string | null = null;
-    let loadedFrom = '';
     for (const candidate of candidates) {
       try {
-        raw = readFileSync(candidate, 'utf-8');
-        loadedFrom = candidate;
-        break;
+        return { raw: readFileSync(candidate, 'utf-8'), loadedFrom: candidate, tried: candidates };
       } catch {
         // try the next candidate
       }
     }
+    return { raw: null, tried: candidates };
+  }
 
-    if (!raw) {
+  /**
+   * Reads the same POS.json the client renders from and builds a world-space
+   * cylinder for every tree trunk, so shots and bot line-of-sight are blocked
+   * by trunks. Canopies are deliberately NOT loaded: they neither block shots
+   * nor movement (they are drawn only), and skipping them keeps the per-shot
+   * cost to the trunks that are actually in the way.
+   */
+  private loadTrunks(): void {
+    const file = this.readClientPublicFile('POS.json');
+    if (file.raw === null) {
       this.logger.warn(
-        `Could not find POS.json in any candidate location (tried: ${candidates.join(', ')}). Canopies won't occlude shots or bot line-of-sight until this is fixed.`,
+        `Could not find POS.json in any candidate location (tried: ${file.tried.join(', ')}). Trunks won't occlude shots or bot line-of-sight until this is fixed.`,
       );
       return;
     }
@@ -135,40 +136,13 @@ export class PhysicsService {
         position: [number, number, number];
         rotation: number;
         scale: number;
-        canopyHeightOffset?: number;
-      }[] = JSON.parse(raw);
+      }[] = JSON.parse(file.raw);
 
       for (const entry of vegetation) {
         if (entry.type !== 'tree') continue;
 
         const baseScale = entry.scale * 1.2;
         const groundHeight = this.terrainService.getHeight(entry.position[0], entry.position[2]);
-        const halfExtents = new Vector3(
-          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[0] * baseScale,
-          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[1] * baseScale,
-          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[2] * baseScale,
-        );
-        const centerY = groundHeight + getCanopyYOffset(entry) * baseScale;
-
-        this.canopies.push({
-          center: new Vector3(entry.position[0], centerY, entry.position[2]),
-          halfExtents,
-          rotationY: entry.rotation,
-        });
-
-        const topHalfExtents = new Vector3(
-          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[0] * baseScale,
-          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[1] * baseScale,
-          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[2] * baseScale,
-        );
-        const topCenterY = groundHeight + TOP_CANOPY_Y_OFFSET * baseScale;
-
-        this.topCanopies.push({
-          center: new Vector3(entry.position[0], topCenterY, entry.position[2]),
-          halfExtents: topHalfExtents,
-          rotationY: entry.rotation,
-        });
-
         const trunkRadius = TRUNK_COLLIDER_RADIUS * TRUNK_COLLIDER_RADIAL_SCALE * baseScale;
         const trunkHeight = TRUNK_COLLIDER_HEIGHT * baseScale;
         this.trunks.push({
@@ -179,61 +153,136 @@ export class PhysicsService {
         });
       }
 
-      this.logger.log(
-        `Loaded ${this.canopies.length} canopy, ${this.topCanopies.length} top-canopy, and ${this.trunks.length} trunk obstacles for occlusion from ${loadedFrom}`,
-      );
+      this.logger.log(`Loaded ${this.trunks.length} trunk obstacles for occlusion from ${file.loadedFrom}`);
     } catch (err) {
-      // Non-fatal: worst case, canopies don't block shots/sightlines yet —
+      // Non-fatal: worst case, trunks don't block shots/sightlines yet —
       // the rest of the server has no other dependency on this data.
-      this.logger.warn(`Could not load canopy obstacles from POS.json: ${(err as Error).message}`);
+      this.logger.warn(`Could not load trunk obstacles from POS.json: ${(err as Error).message}`);
     }
   }
 
-  /** Ray vs a single canopy ellipsoid, accounting for its Y rotation. */
-  private isRayOccludedByCanopy(
-    rayOrigin: Vector3,
-    rayDirection: Vector3,
-    distance: number,
-    canopy: CanopyObstacle,
-  ): boolean {
-    // Transform into the canopy's local (unrotated, centered) frame.
-    const cos = Math.cos(-canopy.rotationY);
-    const sin = Math.sin(-canopy.rotationY);
+  /**
+   * Loads the hand-placed compounds from client/public/compounds.json — the
+   * same file the client renders and collides with. Every box carries an
+   * absolute world Y, so nothing here depends on this service's (1-unit
+   * rounded) terrain heights.
+   */
+  private loadCompounds(): void {
+    const file = this.readClientPublicFile('compounds.json');
+    if (file.raw === null) {
+      this.logger.warn(
+        `Could not find compounds.json in any candidate location (tried: ${file.tried.join(', ')}). Compounds won't block shots or bots until this is fixed.`,
+      );
+      return;
+    }
 
-    const rel = rayOrigin.clone().sub(canopy.center);
-    const localOrigin = new Vector3(rel.x * cos + rel.z * sin, rel.y, -rel.x * sin + rel.z * cos);
-    const localDir = new Vector3(
-      rayDirection.x * cos + rayDirection.z * sin,
-      rayDirection.y,
-      -rayDirection.x * sin + rayDirection.z * cos,
-    );
+    try {
+      this.setCompounds((JSON.parse(file.raw) as CompoundsFile).compounds);
+      const boxCount = this.compounds.reduce((n, c) => n + c.boxes.length, 0);
+      this.logger.log(`Loaded ${this.compounds.length} compounds (${boxCount} boxes) from ${file.loadedFrom}`);
+    } catch (err) {
+      this.logger.warn(`Could not load compounds from compounds.json: ${(err as Error).message}`);
+    }
+  }
 
-    // Scale space so the ellipsoid becomes a unit sphere, then solve the
-    // standard ray-sphere quadratic.
-    const ox = localOrigin.x / canopy.halfExtents.x;
-    const oy = localOrigin.y / canopy.halfExtents.y;
-    const oz = localOrigin.z / canopy.halfExtents.z;
-    const dx = localDir.x / canopy.halfExtents.x;
-    const dy = localDir.y / canopy.halfExtents.y;
-    const dz = localDir.z / canopy.halfExtents.z;
+  /** Replaces the compound set (also the entry point for tests). */
+  setCompounds(compounds: readonly Compound[]): void {
+    this.compounds.length = 0;
+    for (const compound of compounds) {
+      const min = new Vector3(Infinity, Infinity, Infinity);
+      const max = new Vector3(-Infinity, -Infinity, -Infinity);
+      const boxes = compound.boxes.map((box) => {
+        const obstacle = this.toBoxObstacle(box);
+        // Y-rotated box: its world AABB is bounded by the horizontal radius.
+        const reach = Math.hypot(obstacle.halfExtents.x, obstacle.halfExtents.z);
+        min.min(new Vector3(box.center[0] - reach, box.center[1] - obstacle.halfExtents.y, box.center[2] - reach));
+        max.max(new Vector3(box.center[0] + reach, box.center[1] + obstacle.halfExtents.y, box.center[2] + reach));
+        return obstacle;
+      });
+      this.compounds.push({ compound, boxes, min, max });
+    }
+  }
 
-    const a = dx * dx + dy * dy + dz * dz;
-    if (a === 0) return false;
-    const b = 2 * (ox * dx + oy * dy + oz * dz);
-    const c = ox * ox + oy * oy + oz * oz - 1;
+  private toBoxObstacle(box: CompoundBox): BoxObstacle {
+    return {
+      center: new Vector3(box.center[0], box.center[1], box.center[2]),
+      halfExtents: new Vector3(box.size[0] / 2, box.size[1] / 2, box.size[2] / 2),
+      rotationY: box.rotationY,
+      cos: Math.cos(-box.rotationY),
+      sin: Math.sin(-box.rotationY),
+    };
+  }
 
-    const discriminant = b * b - 4 * a * c;
-    if (discriminant < 0) return false;
+  /** True if (x, z) is inside any compound's bounds grown by `margin`. */
+  isInsideCompound(x: number, z: number, margin = 0): boolean {
+    return this.compounds.some((c) => insideBounds(c.compound.bounds, x, z, margin));
+  }
 
-    const sqrtDisc = Math.sqrt(discriminant);
-    const t0 = (-b - sqrtDisc) / (2 * a);
-    const t1 = (-b + sqrtDisc) / (2 * a);
+  /**
+   * Exact ray vs oriented box (Y rotation only). The ray is transformed into
+   * the box's local frame, where the box is axis-aligned and centered on the
+   * origin, then clipped against its three slabs. `rayDirection` is a unit
+   * vector, so t is a world-space distance. Occluded if the ray enters the box
+   * between the origin and `distance`; a ray that starts inside the box is not
+   * counted (a shooter wedged into a box edge shouldn't have every shot vetoed).
+   */
+  private isRayOccludedByBox(rayOrigin: Vector3, rayDirection: Vector3, distance: number, box: BoxObstacle): boolean {
+    const rx = rayOrigin.x - box.center.x;
+    const ry = rayOrigin.y - box.center.y;
+    const rz = rayOrigin.z - box.center.z;
+    const ox = rx * box.cos + rz * box.sin;
+    const oy = ry;
+    const oz = -rx * box.sin + rz * box.cos;
+    const dx = rayDirection.x * box.cos + rayDirection.z * box.sin;
+    const dy = rayDirection.y;
+    const dz = -rayDirection.x * box.sin + rayDirection.z * box.cos;
 
-    // Occluded if the entry point of the ellipsoid lies strictly between the
-    // ray's origin and the target, in "local" t (same units as rayDirection,
-    // which is a unit vector, so t is a world-space distance).
-    const tEntry = Math.min(t0, t1);
-    return tEntry > 0 && tEntry < distance;
+    let tEnter = -Infinity;
+    let tExit = Infinity;
+    const slabs: [number, number, number][] = [
+      [ox, dx, box.halfExtents.x],
+      [oy, dy, box.halfExtents.y],
+      [oz, dz, box.halfExtents.z],
+    ];
+    for (const [o, d, half] of slabs) {
+      if (Math.abs(d) < 1e-12) {
+        // Parallel to this slab: either inside it for the whole ray or never.
+        if (Math.abs(o) > half) return false;
+        continue;
+      }
+      let t0 = (-half - o) / d;
+      let t1 = (half - o) / d;
+      if (t0 > t1) [t0, t1] = [t1, t0];
+      if (t0 > tEnter) tEnter = t0;
+      if (t1 < tExit) tExit = t1;
+      if (tEnter > tExit) return false;
+    }
+
+    return tEnter > 0 && tEnter < distance;
+  }
+
+  /** Cheap slab test of the ray segment against a compound's world AABB. */
+  private isSegmentNearCompound(rayOrigin: Vector3, rayDirection: Vector3, distance: number, c: CompoundObstacle): boolean {
+    let tEnter = 0;
+    let tExit = distance;
+    const axes: [number, number, number, number][] = [
+      [rayOrigin.x, rayDirection.x, c.min.x, c.max.x],
+      [rayOrigin.y, rayDirection.y, c.min.y, c.max.y],
+      [rayOrigin.z, rayDirection.z, c.min.z, c.max.z],
+    ];
+    for (const [o, d, lo, hi] of axes) {
+      if (Math.abs(d) < 1e-12) {
+        if (o < lo || o > hi) return false;
+        continue;
+      }
+      let t0 = (lo - o) / d;
+      let t1 = (hi - o) / d;
+      if (t0 > t1) [t0, t1] = [t1, t0];
+      if (t0 > tEnter) tEnter = t0;
+      if (t1 < tExit) tExit = t1;
+      if (tEnter > tExit) return false;
+    }
+    return true;
   }
 
   /** Ray vs a single trunk, modeled as a vertical (Y-axis) cylinder. */
@@ -314,50 +363,24 @@ export class PhysicsService {
   }
 
   /**
-   * Cheap bounding-sphere reject (XZ distance from ray origin to canopy
-   * center, vs. the shot's own range plus the canopy's own reach) used to
-   * skip the full rotated-ellipsoid math below for trees nowhere near this
-   * particular shot. Added specifically for the top canopy: doubling the
-   * number of canopy obstacles to occlude against (bottom plate + crown, one
-   * pair per tree, thousands of trees) would double the per-shot cost
-   * otherwise — this keeps the top-canopy check limited to trees actually
-   * near the shot instead of testing every tree on the map.
-   */
-  private isCanopyNearRay(rayOrigin: Vector3, distance: number, canopy: CanopyObstacle): boolean {
-    const maxReach = Math.max(canopy.halfExtents.x, canopy.halfExtents.z);
-    const dx = canopy.center.x - rayOrigin.x;
-    const dz = canopy.center.z - rayOrigin.z;
-    return Math.sqrt(dx * dx + dz * dz) <= distance + maxReach;
-  }
-
-  /**
-   * True if terrain, a canopy, OR a trunk blocks the straight line from
+   * True if terrain, a compound box, OR a trunk blocks the straight line from
    * `rayOrigin` to a point `distance` away along `rayDirection`. The single
    * check callers (shot resolution, bot line-of-sight) should use instead of
-   * terrain-only occlusion, now that the bottom canopy and the trunk are
-   * both real cover — the trunk already blocks player movement (see
-   * TreeColliders in Tree.tsx), so shots need to respect the same shape.
+   * terrain-only occlusion. Tree canopies are intentionally absent: they are
+   * decoration only and block neither shots nor sight.
    *
-   * No bot ground-pathing equivalent (there was one for rocks —
-   * steerAroundRocks — before rocks were replaced by canopy collision):
-   * canopies sit ~25x a tree's scale above the ground, so a ray between two
-   * grounded bots essentially never crosses one. It only matters for shots
-   * between elevated positions (e.g. players using a canopy as a platform),
-   * which occlusion alone already covers. Trunks, unlike canopies, do sit at
-   * ground level, but bot pathing already steers around them via the
-   * client-mirrored trunk collider elsewhere, so this only needs to add the
-   * sightline/shot check.
+   * Waist-high crates only block rays that pass through them, so a shot fired
+   * from above (the third-person camera sits ~6 up) clears them; walls are tall
+   * enough that nothing flies over.
    */
   isPathOccluded(rayOrigin: Vector3, rayDirection: Vector3, distance: number): boolean {
     if (this.isRayOccludedByTerrain(rayOrigin, rayDirection, distance)) return true;
 
-    for (const canopy of this.canopies) {
-      if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, canopy)) return true;
-    }
-
-    for (const topCanopy of this.topCanopies) {
-      if (!this.isCanopyNearRay(rayOrigin, distance, topCanopy)) continue;
-      if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, topCanopy)) return true;
+    for (const compound of this.compounds) {
+      if (!this.isSegmentNearCompound(rayOrigin, rayDirection, distance, compound)) continue;
+      for (const box of compound.boxes) {
+        if (this.isRayOccludedByBox(rayOrigin, rayDirection, distance, box)) return true;
+      }
     }
 
     for (const trunk of this.trunks) {
@@ -400,19 +423,6 @@ export class PhysicsService {
   // }
   // }
   //
-  // for (const canopy of this.canopies) {
-  // if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, canopy)) {
-  // return { blocked: true, by: 'canopy', at: null };
-  // }
-  // }
-  //
-  // for (const topCanopy of this.topCanopies) {
-  // if (!this.isCanopyNearRay(rayOrigin, distance, topCanopy)) continue;
-  // if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, topCanopy)) {
-  // return { blocked: true, by: 'topCanopy', at: null };
-  // }
-  // }
-  //
   // for (const trunk of this.trunks) {
   // if (this.isRayOccludedByTrunk(rayOrigin, rayDirection, distance, trunk)) {
   // return { blocked: true, by: 'trunk', at: null };
@@ -425,18 +435,34 @@ export class PhysicsService {
   // ── Bot obstacle avoidance ───────────────────────────────────────────────────
 
   /**
-   * Pushes a ground-level point out of any trunk or canopy it's currently
-   * inside, in the XZ plane. Real players get this for free from
-   * TreeColliders' contact resolution in TPP.tsx (collectContacts +
-   * sphereVsCylinder/sphereVsEllipsoid) — bots move server-side with no
-   * client collider, so movement here has to run the same shape math or bots
-   * just walk straight through trunks and end up phased inside canopies on
-   * terrain tall enough to reach the low canopy plate. Only resolves XZ:
-   * callers always re-snap Y from terrain height right after, so a Y push
-   * here would just be discarded.
+   * Pushes a ground-level point out of any trunk and out of every compound's
+   * bounds, in the XZ plane. Real players get trunk collision from
+   * TreeColliders' contact resolution in TPP.tsx — bots move server-side with
+   * no client collider, so movement here has to run the same shape math or bots
+   * just walk straight through trunks. Bots have no pathfinding, so instead of
+   * threading through a compound's walls they are simply kept outside its
+   * bounds (they slide along the edge). Only resolves XZ: callers always
+   * re-snap Y from terrain height right after.
    */
   resolveGroundObstacles(position: Vector3, radius: number): Vector3 {
     const resolved = position.clone();
+
+    for (const { compound } of this.compounds) {
+      const b = compound.bounds;
+      if (!insideBounds(b, resolved.x, resolved.z, radius)) continue;
+
+      // Nearest way out of the (radius-grown) rectangle.
+      const toMinX = resolved.x - (b.minX - radius);
+      const toMaxX = b.maxX + radius - resolved.x;
+      const toMinZ = resolved.z - (b.minZ - radius);
+      const toMaxZ = b.maxZ + radius - resolved.z;
+      const nearest = Math.min(toMinX, toMaxX, toMinZ, toMaxZ);
+      const EPS = 0.01;
+      if (nearest === toMinX) resolved.x = b.minX - radius - EPS;
+      else if (nearest === toMaxX) resolved.x = b.maxX + radius + EPS;
+      else if (nearest === toMinZ) resolved.z = b.minZ - radius - EPS;
+      else resolved.z = b.maxZ + radius + EPS;
+    }
 
     for (const trunk of this.trunks) {
       const dx = resolved.x - trunk.center.x;
@@ -449,32 +475,6 @@ export class PhysicsService {
       const nz = dist > 0 ? dz / dist : 0;
       resolved.x = trunk.center.x + nx * minDist;
       resolved.z = trunk.center.z + nz * minDist;
-    }
-
-    for (const canopy of this.canopies) {
-      // Canopy sits ~25x scale above the ground, so it only matters for bots
-      // on terrain tall enough to actually reach its vertical span — cheap
-      // to skip everyone else before doing the rotated-frame math below.
-      if (Math.abs(resolved.y - canopy.center.y) >= canopy.halfExtents.y + radius) continue;
-
-      const cos = Math.cos(-canopy.rotationY);
-      const sin = Math.sin(-canopy.rotationY);
-      const relX = resolved.x - canopy.center.x;
-      const relZ = resolved.z - canopy.center.z;
-      const localX = relX * cos + relZ * sin;
-      const localZ = -relX * sin + relZ * cos;
-
-      const rx = canopy.halfExtents.x + radius;
-      const rz = canopy.halfExtents.z + radius;
-      const norm = (localX * localX) / (rx * rx) + (localZ * localZ) / (rz * rz);
-      if (norm >= 1 || norm === 0) continue;
-
-      const scale = 1 / Math.sqrt(norm);
-      const pushedLocalX = localX * scale;
-      const pushedLocalZ = localZ * scale;
-
-      resolved.x = canopy.center.x + pushedLocalX * cos + pushedLocalZ * sin;
-      resolved.z = canopy.center.z - pushedLocalX * sin + pushedLocalZ * cos;
     }
 
     return resolved;
@@ -592,12 +592,19 @@ export class PhysicsService {
 
   // ── Spawn ─────────────────────────────────────────────────────────────────────
 
+  // How far from a compound's bounds a spawn must stay (so the capsule never
+  // starts against a wall).
+  private static readonly SPAWN_COMPOUND_MARGIN = 3;
+
   private randomSpawnPoint(): Vector3 {
-    return new Vector3(
-      Math.random() * 200 - 100,
-      0,
-      Math.random() * 200 - 100,
-    );
+    // Never inside a compound (so never inside one of its boxes). Compounds
+    // cover a tiny fraction of the spawn square, so this almost never loops.
+    for (let i = 0; i < 100; i++) {
+      const x = Math.random() * 200 - 100;
+      const z = Math.random() * 200 - 100;
+      if (!this.isInsideCompound(x, z, PhysicsService.SPAWN_COMPOUND_MARGIN)) return new Vector3(x, 0, z);
+    }
+    return new Vector3(0, 0, 0);
   }
 
   private distance3D(a: Vector3, b: Vector3): number {
