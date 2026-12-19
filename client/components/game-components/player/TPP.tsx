@@ -34,6 +34,8 @@ import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
 const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
+// Longest simulated step per frame; see the top of the movement useFrame.
+const MAX_FRAME_DELTA = 1 / 20;
 // Run speed per input. The base SPRINT_SPEED is 30.
 const KEYBOARD_SPEED_MULTIPLIER = 0.8; // 24
 const JOYSTICK_SPEED_MULTIPLIER = 1.2; // 36
@@ -258,7 +260,13 @@ const Player: React.FC<PlayerProps> = ({
     }, []);
 
     // Move player based on keyboard input and check collisions
-    useFrame((_, delta) => {
+    useFrame((_, frameDelta) => {
+        // A hitch (tab switch, GC, a phone dropping to 10 fps) would otherwise move
+        // the player further in one step than a 1.5-unit-thick compound wall plus
+        // the capsule radius, and discrete collision would resolve them out the far
+        // side. Capping the step keeps the worst case (36 u/s joystick sprint) under
+        // that; the cost is slow motion below 20 fps.
+        const delta = Math.min(frameDelta, MAX_FRAME_DELTA);
 
         setInputDead(playerDeadRef.current);
 

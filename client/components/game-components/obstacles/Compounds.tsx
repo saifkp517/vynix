@@ -51,7 +51,13 @@ export const Compounds: React.FC<CompoundsProps> = ({ compounds, addObstacleRef,
     const map = new Map<string, THREE.MeshLambertMaterial>();
     for (const theme of Object.keys(PALETTE) as CompoundTheme[]) {
       for (const kind of ['wall', 'crate'] as BoxKind[]) {
-        map.set(groupKey(kind, theme), new THREE.MeshLambertMaterial({ color: PALETTE[theme][kind] }));
+        // The scene is lit mostly by a dim ambient light, which leaves a plain
+        // Lambert box near-black under the fog; a little self-illumination in
+        // the same hue keeps each theme readable at a distance.
+        map.set(
+          groupKey(kind, theme),
+          new THREE.MeshLambertMaterial({ color: PALETTE[theme][kind], emissive: PALETTE[theme][kind], emissiveIntensity: 0.35 }),
+        );
       }
     }
     return map;

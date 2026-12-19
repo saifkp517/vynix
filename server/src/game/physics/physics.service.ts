@@ -102,7 +102,7 @@ export class PhysicsService {
       join(process.cwd(), '..', 'client', 'public', name),
       join(__dirname, '../../../../client/public', name), // ts-node: src/game/physics
       join(__dirname, '../../../client/public', name), // nest build: dist/game/physics
-      join(__dirname, '../../../../../client/public', name), // nest build: dist/server/src/game/physics
+      join(__dirname, '../../../../../../client/public', name), // nest build: dist/server/src/game/physics
     ];
     for (const candidate of candidates) {
       try {
