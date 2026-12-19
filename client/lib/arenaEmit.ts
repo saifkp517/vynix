@@ -6,8 +6,9 @@
 //   playerStopped            TPP       { userId }
 //   shoot                    Gun       { userId, shootObject, roomId }
 //   setShield                TPP       { roomId, up }
+//   reload                   Gun       { roomId }
 //   sendMessage              GameInfo  { roomId, userId, message }
-//   ping-check               page.tsx  startTime
+//   ping-check               page.tsx  { t: startTime, rtt }
 
 import type { Vector3 } from 'three';
 import socket from '@/lib/socket';
@@ -50,6 +51,12 @@ export function emitShoot(userId: string, shootObject: unknown) {
   send('shoot', { userId, shootObject, roomId });
 }
 
+export function emitReload() {
+  const roomId = currentRoomId('reload');
+  if (!roomId) return;
+  send('reload', { roomId });
+}
+
 export function emitSetShield(up: boolean) {
   const roomId = currentRoomId('setShield');
   if (!roomId) return;
@@ -62,6 +69,7 @@ export function emitSendMessage(userId: string, message: string) {
   send('sendMessage', { roomId, userId, message });
 }
 
-export function emitPing(startTime: number) {
-  send('ping-check', startTime);
+export function emitPing(startTime: number, rtt: number) {
+  // rtt (last measured round trip) sizes the server's lag-compensation rewind.
+  send('ping-check', { t: startTime, rtt });
 }

@@ -11,7 +11,7 @@ import { castShotRay } from '@/lib/shotRay';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { consumeReload, isFiring } from '@/lib/input';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
-import { emitShoot } from '@/lib/arenaEmit';
+import { emitReload, emitShoot } from '@/lib/arenaEmit';
 import { playSound } from '@/lib/sound';
 
 
@@ -35,18 +35,20 @@ const Gun: React.FC<GunProps> = ({
   const userId = usePlayerStore((s) => s.socketId);
   const maxAmmo = 30;
   const gunRef = useRef<THREE.Group>(null!);
-  const muzzleFlash = useRef(false);
+  // Flash and magazine are always mounted and shown/hidden from the frame
+  // loop: toggling a ref never re-rendered, so they almost never appeared.
+  const muzzleFlashRef = useRef<Mesh>(null);
+  const flashUntil = useRef(0);
+  const magRef = useRef<Mesh>(null);
   const isReloading = useRef(false);
   const scene = useThree().scene;
 
-  const muzzleFlashTimeout = useRef<NodeJS.Timeout | null>(null);
   const barrelEndRef = useRef<Mesh>(null!);
   const isRecoiling = useRef(false);
   const recoilProgress = useRef(0);
   const bulletSpeed = 150; // units per second
   const maxTracerDistance = 100;
 
-  const ammo = useGameInfoStore(state => state.ammo);
   const shoot = useGameInfoStore(state => state.shootBullet);
   const resetAmmo = useGameInfoStore(state => state.resetAmmo);
 
@@ -239,7 +241,7 @@ const Gun: React.FC<GunProps> = ({
     const availableIndex = instanceData.current.findIndex(data => !data.active);
     if (availableIndex === -1) return;
 
-    // Tracer aims at whatever the shot really stops on (terrain and trunks, not
+    // Tracer aims at whatever the shot really stops on (terrain, trunks and
     // canopies), the same thing the server resolves the shot against.
     raycaster.current.setFromCamera(mouse.current, camera);
 
@@ -290,7 +292,7 @@ const Gun: React.FC<GunProps> = ({
     const barrelWorldPos = getBarrelWorldPos();
     const shootDirection = new Vector3();
     camera.getWorldDirection(shootDirection).normalize();
-    // Canopies are skipped and the terrain is tested (lib/shotRay.ts), so the
+    // Canopies, trunks and the terrain are tested (lib/shotRay.ts), so the
     // impact here lands where the server's isPathOccluded would stop the shot.
     const shotHit = castShotRay(raycaster.current, camera.position, shootDirection, obstacles);
 
@@ -321,9 +323,7 @@ const Gun: React.FC<GunProps> = ({
 
     playSound('gunshot', { volume: 0.5, rate: 2.0 });
 
-    muzzleFlash.current = true;
-    if (muzzleFlashTimeout.current) clearTimeout(muzzleFlashTimeout.current);
-    muzzleFlashTimeout.current = setTimeout(() => { muzzleFlash.current = false; }, 50);
+    flashUntil.current = performance.now() + 50;
 
     createBulletTracer();
 
@@ -331,7 +331,9 @@ const Gun: React.FC<GunProps> = ({
   };
 
   const reload = () => {
-    if (isReloading.current || ammo === maxAmmo) return;
+    // Live read: the `ammo` captured by this closure can be stale.
+    if (isReloading.current || useGameInfoStore.getState().ammo === maxAmmo) return;
+    emitReload();
 
     playSound('reload', { volume: 0.7 });
 
@@ -350,6 +352,10 @@ const Gun: React.FC<GunProps> = ({
     if (playerDeadRef?.current) return;
 
     if (consumeReload()) reload();
+
+    if (muzzleFlashRef.current) {
+      muzzleFlashRef.current.visible = performance.now() < flashUntil.current;
+    }
 
     if (gunRef.current && camera) {
       gunRef.current.lookAt(camera.position.clone());
@@ -470,9 +476,17 @@ const Gun: React.FC<GunProps> = ({
         if (gunRef.current) {
           gunRef.current.rotation.x = rotationX;
         }
+        if (magRef.current) {
+          magRef.current.visible = true;
+          magRef.current.position.y = -0.5 - Math.sin(time * Math.PI) * 0.3;
+        }
         animationFrame = requestAnimationFrame(animateReload);
-      } else if (gunRef.current) {
-        gunRef.current.rotation.x = 0;
+      } else {
+        if (gunRef.current) gunRef.current.rotation.x = 0;
+        if (magRef.current) magRef.current.visible = false;
+        // Keep polling so the next reload animates too (this loop used to
+        // stop for good after the first idle frame).
+        animationFrame = requestAnimationFrame(animateReload);
       }
     };
 
@@ -498,21 +512,15 @@ const Gun: React.FC<GunProps> = ({
         <boxGeometry args={[0.3, 0.3, 0.15]} />
         <meshStandardMaterial color="darkgray" />
       </mesh>
-      {muzzleFlash.current && (
-        <>
-          <mesh position={[0, 0, -0.95]}>
-            <sphereGeometry args={[0.1, 8, 8]} />
-            <meshBasicMaterial color="orange" />
-          </mesh>
-          <pointLight position={[0, 0, -0.95]} color="orange" intensity={5} distance={2} />
-        </>
-      )}
-      {isReloading.current && (
-        <mesh position={[0, -0.5 - Math.sin((Date.now() % 1200) / 1200 * Math.PI) * 0.3, -0.3]}>
-          <boxGeometry args={[0.28, 0.28, 0.13]} />
-          <meshStandardMaterial color="black" />
-        </mesh>
-      )}
+      {/* No pointLight: adding/removing a light recompiles every lit shader. */}
+      <mesh ref={muzzleFlashRef} position={[0, 0, -0.95]} visible={false}>
+        <sphereGeometry args={[0.1, 8, 8]} />
+        <meshBasicMaterial color="orange" />
+      </mesh>
+      <mesh ref={magRef} position={[0, -0.5, -0.3]} visible={false}>
+        <boxGeometry args={[0.28, 0.28, 0.13]} />
+        <meshStandardMaterial color="black" />
+      </mesh>
     </group>
   );
 };

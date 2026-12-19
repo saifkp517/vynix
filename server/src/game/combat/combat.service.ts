@@ -59,7 +59,12 @@ const RESPAWN_DELAY_MS = 5000;
 // saw on their screen and what the server hit-tests against. Bots skip this
 // entirely: a bot's ray is built from the same-tick position it fires with,
 // so there's no client-render lag to compensate for.
-const SHOT_REWIND_MS = 500; // TEMP: zeroed to rule out lag-compensation as the cause of missed hits
+// Rewind = the shooter's round trip (their view of others is about half of
+// it old, plus the shot's own trip in) + the client's remote-player smoothing,
+// capped so high-ping players can't shoot people far behind cover.
+const SHOT_REWIND_SMOOTHING_MS = 100;
+const SHOT_REWIND_DEFAULT_RTT_MS = 100; // until the first ping report arrives
+const SHOT_REWIND_MAX_MS = 250;
 
 // Regen: once a real player has gone this long without taking a hit, heal
 // them 1hp/100ms (10hp/sec) until back to full health, so it reads as a
@@ -230,7 +235,11 @@ export class CombatService {
     // Bots build their ray from the same tick's position, so there's no
     // render lag on their end to compensate for — only rewind for shots
     // fired by real clients.
-    const rewindTo = shooter.isBot ? null : Date.now() - SHOT_REWIND_MS;
+    const rewindMs = Math.min(
+      SHOT_REWIND_MAX_MS,
+      (shooter.rttMs ?? SHOT_REWIND_DEFAULT_RTT_MS) + SHOT_REWIND_SMOOTHING_MS,
+    );
+    const rewindTo = shooter.isBot ? null : Date.now() - rewindMs;
 
     // ── SHOT DIAGNOSTICS (disabled) ──
     // Uncomment this, the block at the top of the file, the per-candidate
@@ -243,9 +252,14 @@ export class CombatService {
     // const shooterBody = players[shooter.id]?.position;
     // const debugCandidates: unknown[] = [];
 
+    // A bullet stops at the first player it reaches: collect every player the
+    // ray passes through (unblocked), then damage only the nearest.
+    let nearest: { playerId: string; player: (typeof players)[string]; distance: number } | null = null;
     for (const [playerId, player] of Object.entries(players)) {
       // BUG-05 fix: compare socketId to socketId, not socketId to userId
       if (playerId === shooter.id) continue;
+      // Corpses don't take damage, trigger hit reactions or give hitmarkers.
+      if (player.isDead) continue;
 
       // Hit-test against where the target actually was at shot-time, not
       // their current position, so the shooter's screen and the server's
@@ -340,11 +354,16 @@ export class CombatService {
       //   verdict: !hit ? 'MISS_CAPSULE' : occluded ? 'VETOED_BY_OCCLUSION' : 'HIT',
       // });
 
+      if (!nearest || distance < nearest.distance) nearest = { playerId, player, distance };
+    }
+
+    if (nearest) {
+      const { playerId, player } = nearest;
       if (player.shieldUp && shieldBlocks(player.position, player.cameraDirection, rayOrigin)) {
         // Shot connects but does nothing — let the client show a "blocked"
         // spark instead of blood so it doesn't look like the bullet vanished.
         server.to(playerId).emit('hitBlocked', { rayOrigin });
-        continue;
+        return;
       }
 
       const key = this.playerKey(roomId, playerId);
@@ -371,7 +390,7 @@ export class CombatService {
       // replacing the old client-side speculative prediction.
       server.to(shooter.id).emit('youHit', { targetId: playerId });
 
-      if (newHealth > 0) continue;
+      if (newHealth > 0) return;
 
       // Health reached zero — attempt to claim the kill atomically
       await this.tryKill({
@@ -409,7 +428,7 @@ export class CombatService {
     //         dist: r3(rayOrigin.distanceTo(new Vector3(shooterBody.x, shooterBody.y, shooterBody.z))),
     //       }
     //     : null,
-    //   rewindMs: rewindTo === null ? null : SHOT_REWIND_MS,
+    //   rewindMs: rewindTo === null ? null : rewindMs,
     //   candidateCount: debugCandidates.length,
     //   candidates: debugCandidates,
     // });

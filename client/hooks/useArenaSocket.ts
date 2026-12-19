@@ -202,7 +202,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       const clampedPing = Math.min(Math.max(pingValue, 0), maxPing);
       smoothnessRef.current = maxFactor - (clampedPing / maxPing) * (maxFactor - minFactor);
     };
-    const pingInterval = setInterval(() => emitPing(Date.now()), PING_CHECK_INTERVAL);
+    const pingInterval = setInterval(() => emitPing(Date.now(), pingRef.current), PING_CHECK_INTERVAL);
 
     // --- youDied: local death flag + respawn timer.
     const handleYouDied = () => {

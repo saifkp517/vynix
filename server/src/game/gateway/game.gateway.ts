@@ -25,6 +25,12 @@ import { type PlayerSocket, type ShootObject } from '../players/players.types';
 import { MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
+const GUN_MAX_AMMO = 30;
+const GUN_RELOAD_MS = 2000;
+const GUN_RELOAD_SLACK_MS = 300; // network jitter between 'reload' and the next shot
+const GUN_FIRE_INTERVAL_MS = 120;
+const GUN_BURST = 3;
+
 interface MovementPayload {
     position: { x: number; y: number; z: number };
     velocity: { x: number; y: number; z: number };
@@ -171,8 +177,15 @@ export class GameGateway
     @SubscribeMessage('ping-check')
     handlePing(
         @ConnectedSocket() socket: PlayerSocket,
-        @MessageBody() clientTime: number,
+        @MessageBody() body: number | { t: number; rtt?: number },
     ) {
+        // New clients send { t, rtt } (their last measured round trip); old
+        // ones send just the timestamp. The rtt only sizes the shot rewind,
+        // and it is clamped there, so a lying client gains little.
+        const clientTime = typeof body === 'number' ? body : body?.t;
+        if (typeof body === 'object' && body && Number.isFinite(body.rtt)) {
+            socket.rttMs = Math.max(0, Math.min(1000, Number(body.rtt)));
+        }
         socket.emit('pong-check', clientTime);
     }
 
@@ -292,12 +305,50 @@ export class GameGateway
         @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: ShootPayload,
     ) {
+        // The client enforces fire rate and ammo too, but only this check
+        // stops a modified client from firing faster or without reloading.
+        if (!this.allowShot(socket)) return;
         await this.combatService.handleShoot(
-            { id: socket.id, username: socket.username },
+            { id: socket.id, username: socket.username, rttMs: socket.rttMs },
             payload.roomId,
             payload.shootObject,
             this.server,
         );
+    }
+
+    @SubscribeMessage('reload')
+    handleReload(@ConnectedSocket() socket: PlayerSocket) {
+        const gun = this.gunState(socket);
+        if (gun.reloadDoneAt || gun.ammo >= GUN_MAX_AMMO) return;
+        gun.reloadDoneAt = Date.now() + GUN_RELOAD_MS - GUN_RELOAD_SLACK_MS;
+    }
+
+    // Mirrors Gun.tsx: 30 rounds, 2 s reload, one shot per 120 ms. Starts empty
+    // like the client (its first trigger pull reloads).
+    private gunState(socket: PlayerSocket) {
+        if (!socket.gun) {
+            socket.gun = { ammo: 0, reloadDoneAt: 0, tokens: GUN_BURST, lastRefill: Date.now() };
+        }
+        return socket.gun;
+    }
+
+    private allowShot(socket: PlayerSocket): boolean {
+        const gun = this.gunState(socket);
+        const now = Date.now();
+        if (gun.reloadDoneAt) {
+            if (now < gun.reloadDoneAt) return false;
+            gun.ammo = GUN_MAX_AMMO;
+            gun.reloadDoneAt = 0;
+        }
+        if (gun.ammo <= 0) return false;
+        // Token bucket: one token per fire interval, a small burst allowed so
+        // packets bunched up by network jitter aren't dropped.
+        gun.tokens = Math.min(GUN_BURST, gun.tokens + (now - gun.lastRefill) / GUN_FIRE_INTERVAL_MS);
+        gun.lastRefill = now;
+        if (gun.tokens < 1) return false;
+        gun.tokens -= 1;
+        gun.ammo -= 1;
+        return true;
     }
 
     @SubscribeMessage('setShield')

@@ -29,6 +29,8 @@ export interface ShooterIdentity {
     // Bots fire with a same-tick ray already built from their current
     // position, so their shots skip CombatService's lag-compensation rewind.
     isBot?: boolean;
+    // Shooter's round-trip time, used to size the lag-compensation rewind.
+    rttMs?: number;
 }
 
 export interface PlayerMap {
@@ -65,6 +67,10 @@ export interface Vegetation {
 
 export interface PlayerSocket extends Socket {
     username: string;
+    // Last round-trip time the client reported with ping-check (clamped).
+    rttMs?: number;
+    // Server-side mirror of the client's gun (see GunGuard in the gateway).
+    gun?: { ammo: number; reloadDoneAt: number; tokens: number; lastRefill: number };
 }
 
 // Physical radius: bot obstacle avoidance and spawn resolution use this to
