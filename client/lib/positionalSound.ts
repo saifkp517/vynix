@@ -4,7 +4,6 @@ import { AudioListener, AudioLoader, PositionalAudio, Vector3 } from 'three';
 // local player, loudness falling off with distance to the source.
 export const POSITIONAL_SOUND_PATHS = {
   walk: '/sounds/walk.mp3',
-  shoot: '/sounds/gunshot.mp3',
 } as const;
 
 export type PositionalSoundName = keyof typeof POSITIONAL_SOUND_PATHS;
@@ -16,7 +15,6 @@ const REF_DISTANCE = 20;
 // ('inverse') asymptotically fades but never truly cuts off.
 const MAX_DISTANCE: Record<PositionalSoundName, number> = {
   walk: 30,
-  shoot: 80,
 };
 
 const loader = new AudioLoader();

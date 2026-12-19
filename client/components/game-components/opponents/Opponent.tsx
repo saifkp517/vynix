@@ -1,12 +1,11 @@
 import { RefObject, useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import { PositionalAudio, AudioListener, Group, Mesh, Vector3, Color } from 'three';
+import { PositionalAudio, AudioListener, Group, Mesh, Vector3, Color, AdditiveBlending } from 'three';
 import { EventEmitter } from "events";
 import { Html } from "@react-three/drei";
 
 import { PLAYER_RADIUS } from "@/types/types";
-import { createPositionalSound, retriggerPositionalSound } from "@/lib/positionalSound";
-import OpponentGun from "./OpGun"
+import { createPositionalSound } from "@/lib/positionalSound";
 import { DeathExplosion } from "./DeathExplosion"
 import { ShieldArc } from "../shield/ShieldArc";
 import { aimTargets } from "@/lib/aimAssist";
@@ -42,9 +41,7 @@ interface Snapshot {
 export const Opponent = ({
   position,
   velocity,
-  cameraDirection,
   getLatestSnapshot,
-  shootEvent,
   deathEvent,
   hitEvent,
   abilityEvent,
@@ -53,15 +50,12 @@ export const Opponent = ({
   username,
   listener,
   setAudioRef,
-  setShootAudioRef,
   localPlayerPositionRef
 }: {
   position: () => Vector3 | null;
   velocity: () => Vector3 | null;
-  cameraDirection: () => Vector3 | null;
   smoothnessRef?: RefObject<number>;
   getLatestSnapshot: () => Snapshot | null;
-  shootEvent: EventEmitter;
   deathEvent: EventEmitter;
   hitEvent: EventEmitter;
   abilityEvent: EventEmitter;
@@ -70,7 +64,6 @@ export const Opponent = ({
   username: string;
   listener: AudioListener | undefined;
   setAudioRef?: (userId: string, audio: PositionalAudio) => void;
-  setShootAudioRef?: (userId: string, audio: PositionalAudio) => void;
   localPlayerPositionRef: RefObject<Vector3>;
 }) => {
   const group = useRef<Group>(null);
@@ -79,12 +72,12 @@ export const Opponent = ({
   const currentVelocity = useRef<Vector3>(new Vector3());
   const initializedRef = useRef(false);
   const soundRef = useRef<PositionalAudio | null>(null);
-  const shootSoundRef = useRef<PositionalAudio | null>(null);
 
   const [visible, setVisible] = useState(true);
   const [dead, setDead] = useState(false);
   const [shieldUp, setShieldUp] = useState(false);
   const shieldGroupRef = useRef<Group>(null);
+  const orbGroupRef = useRef<Group>(null);
   // Defaults to full — matches spawn health, and a fresh mount is exactly
   // what happens on respawn (see removePlayer/addPlayer in RemoteOpponents).
   const [health, setHealth] = useState(100);
@@ -190,38 +183,11 @@ export const Opponent = ({
     };
   }, [listener, userId, setAudioRef]);
 
-  // Shoot sound: positional one-shot, retriggered on every shot this
-  // opponent fires, decaying with distance same as walk audio.
-  useEffect(() => {
-    if (!listener || !sphereRef.current) return;
-
-    const sound = createPositionalSound('shoot', listener, { volume: 0.6 });
-    sphereRef.current.add(sound);
-    shootSoundRef.current = sound;
-    setShootAudioRef?.(userId, sound);
-
-    const handleShoot = (payload: { id: string }) => {
-      if (payload.id !== userId) return;
-      retriggerPositionalSound(sound);
-    };
-
-    shootEvent.on('playerShot', handleShoot);
-
-    return () => {
-      shootEvent.off('playerShot', handleShoot);
-      sound.stop();
-      sphereRef.current?.remove(sound);
-      shootSoundRef.current = null;
-    };
-  }, [listener, userId, setShootAudioRef, shootEvent]);
-
   // Deliberately NOT registered as an obstacle. Players pass through each
   // other like grass: they don't block movement, they don't push the boom
   // camera in when someone walks behind you, and — the reason this came up —
-  // shooting one no longer spawns Gun.tsx's orange impact particles, since
-  // those only fire on a raycast hit against the shared `obstacles` array.
-  // Hit registration is unaffected either way: it's server-side sphere
-  // intersection (CombatService.handleShoot), never a client raycast.
+  // Fireballs never test against client meshes: they detonate on the server
+  // (FireballService), which tests the player capsule, terrain and trunks.
 
   /** Dead reckoning: the opponent moves under its own steam every frame by
    * integrating its last known velocity, rather than snapping between
@@ -274,8 +240,10 @@ export const Opponent = ({
       }
 
       const aim = snap?.cameraDirection;
-      if (shieldGroupRef.current && aim && (aim.x !== 0 || aim.z !== 0)) {
-        shieldGroupRef.current.rotation.y = Math.atan2(aim.x, aim.z) - group.current.rotation.y;
+      if (aim && (aim.x !== 0 || aim.z !== 0)) {
+        const facing = Math.atan2(aim.x, aim.z) - group.current.rotation.y;
+        if (shieldGroupRef.current) shieldGroupRef.current.rotation.y = facing;
+        if (orbGroupRef.current) orbGroupRef.current.rotation.y = facing;
       }
     }
   });
@@ -296,12 +264,18 @@ export const Opponent = ({
       <group ref={shieldGroupRef}>
         <ShieldArc up={shieldUp && !dead} />
       </group>
+      {/* Their orb, hovering at the right shoulder of where they aim. */}
       {!dead && (
-        <OpponentGun
-          cameraDirection={cameraDirection || new Vector3(0, 0, 1)}
-          shootEvent={shootEvent}
-          userId={userId}
-        />
+        <group ref={orbGroupRef}>
+          <mesh position={[-1.9, -0.5, 0]}>
+            <icosahedronGeometry args={[0.3, 1]} />
+            <meshBasicMaterial color="#ffd27a" toneMapped={false} fog={false} />
+          </mesh>
+          <mesh position={[-1.9, -0.5, 0]} scale={1.9}>
+            <icosahedronGeometry args={[0.3, 1]} />
+            <meshBasicMaterial color="#ff7a1a" transparent opacity={0.35} depthWrite={false} blending={AdditiveBlending} toneMapped={false} fog={false} />
+          </mesh>
+        </group>
       )}
       {visible && !dead && (
         <Html

@@ -1,3 +1,5 @@
+import { CastCooldownRing } from "../hud/CastCooldownRing";
+import { useGameInfoStore } from "@/hooks/useGameInfoStore";
 import React, {
   useImperativeHandle,
   forwardRef,
@@ -7,19 +9,22 @@ import React, {
 } from "react";
 
 interface CrosshairRef {
-  triggerHit: (damage?: number) => void;
+  /** `killed` swaps the green hit marker for the bigger red kill marker. */
+  triggerHit: (damage?: number, killed?: boolean) => void;
 }
 
 export const Crosshair = React.memo(
   forwardRef<CrosshairRef, { hidden?: boolean }>(({ hidden }, ref) => {
     const animationRef = useRef<HTMLDivElement>(null);
+    // Can't cast while shielding: the crosshair dims to blue with a slash through it.
+    const shieldUp = useGameInfoStore((st) => st.shieldUp);
     const [damageTexts, setDamageTexts] = useState<
-      { id: number; value: number; x: number; y: number }[]
+      { id: number; value: number; x: number; y: number; killed: boolean }[]
     >([]);
-    const [diagonalKeys, setDiagonalKeys] = useState<number[]>([]);
+    const [diagonalKeys, setDiagonalKeys] = useState<{ key: number; killed: boolean }[]>([]);
 
     // Spawn floating text near the crosshair
-    const spawnDamageText = (damage: number) => {
+    const spawnDamageText = (damage: number, killed: boolean) => {
       const id = Date.now() + Math.random();
       const angle = Math.random() * Math.PI * 2;
       const radius = 20; // distance from center in px
@@ -27,7 +32,7 @@ export const Crosshair = React.memo(
       const x = Math.cos(angle) * radius;
       const y = Math.sin(angle) * radius;
 
-      setDamageTexts((prev) => [...prev, { id, value: damage, x, y }]);
+      setDamageTexts((prev) => [...prev, { id, value: damage, x, y, killed }]);
 
       // Remove after animation finishes
       setTimeout(() => {
@@ -35,9 +40,7 @@ export const Crosshair = React.memo(
       }, 800); // match CSS animation
     };
 
-    const triggerHit = useCallback((damage: number = 10) => {
-      console.log("crosshair hit");
-
+    const triggerHit = useCallback((damage: number = 10, killed: boolean = false) => {
       // Trigger crosshair animation
       if (animationRef.current) {
         animationRef.current.classList.remove("hit-animation");
@@ -47,13 +50,13 @@ export const Crosshair = React.memo(
 
       // Trigger diagonal animations in random order
       const randomKey = Date.now();
-      setDiagonalKeys((prev) => [...prev, randomKey]);
+      setDiagonalKeys((prev) => [...prev, { key: randomKey, killed }]);
       setTimeout(() => {
-        setDiagonalKeys((prev) => prev.filter((k) => k !== randomKey));
-      }, 300); // match diagonal animation length
+        setDiagonalKeys((prev) => prev.filter((k) => k.key !== randomKey));
+      }, killed ? 450 : 300); // match diagonal animation length
 
       // Spawn floating number
-      spawnDamageText(damage);
+      spawnDamageText(damage, killed);
     }, []);
 
     useImperativeHandle(ref, () => ({
@@ -152,6 +155,19 @@ export const Crosshair = React.memo(
               animation: diagonal-expand 0.25s ease-out forwards;
             }
 
+            /* Kill marker: larger, red, slower, and a heavier floating number */
+            .diagonal-kill {
+              height: 26px;
+              width: 3px;
+              background-color: #ff2a2a;
+              box-shadow: 0 0 10px #ff2a2a;
+              animation-duration: 0.4s;
+            }
+            .damage-text.damage-kill {
+              font-size: 24px;
+              color: #ff2a2a;
+            }
+
             @keyframes diagonal-expand {
               0% {
                 opacity: 1;
@@ -173,20 +189,33 @@ export const Crosshair = React.memo(
           className="crosshair-container"
           ref={animationRef}
         >
+          {/* Fireball recharge: a ring around the crosshair, visible only while recharging */}
+          <CastCooldownRing
+            size={46}
+            stroke={3}
+            style={{ position: "absolute", left: -23, top: -23 }}
+          />
+
           {/* Main crosshair — hit markers below stay visible even when it is hidden */}
           {!hidden && (
-            <>
-              <div className="crosshair-line horizontal-line"></div>
-              <div className="crosshair-line vertical-line"></div>
+            <div style={{ opacity: shieldUp ? 0.45 : 1, transition: "opacity 120ms" }}>
+              <div className="crosshair-line horizontal-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
+              <div className="crosshair-line vertical-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
               <div className="center-dot"></div>
-            </>
+              {shieldUp && (
+                <div
+                  className="crosshair-line"
+                  style={{ width: 28, height: 2, top: "50%", left: "50%", backgroundColor: "#ff5a5a", transform: "translate(-50%, -50%) rotate(-45deg)" }}
+                />
+              )}
+            </div>
           )}
 
           {/* Floating numbers */}
           {damageTexts.map((t) => (
             <div
               key={t.id}
-              className="damage-text"
+              className={`damage-text${t.killed ? " damage-kill" : ""}`}
               style={{
                 transform: `translate(calc(-50% + ${t.x}px), calc(-50% + ${t.y}px))`,
               }}
@@ -196,13 +225,13 @@ export const Crosshair = React.memo(
           ))}
 
           {/* Diagonal hit indicators (random order on each trigger) */}
-          {diagonalKeys.map((k) => {
+          {diagonalKeys.map(({ key: k, killed }) => {
             // Pick a random rotation for each hit
             const rotations = [-45, 45, 135, 225];
             return rotations.map((rot, i) => (
               <div
                 key={`${k}-${i}`}
-                className="diagonal-line diagonal-anim"
+                className={`diagonal-line diagonal-anim${killed ? " diagonal-kill" : ""}`}
                 style={{ ["--rotation" as any]: `${rot}deg` }}
               />
             ));

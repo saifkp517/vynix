@@ -1,8 +1,10 @@
 import { Howl } from 'howler';
 
 export const SOUND_PATHS = {
-  gunshot: '/sounds/gunshot.mp3',
-  reload: '/sounds/reload.mp3',
+  // Placeholders until dedicated fireball sounds exist: the old gunshot, played
+  // low and slow, stands in for the cast, and the explosion clip is reused.
+  cast: '/sounds/gunshot.mp3',
+  explosion: '/sounds/explosion.mp3',
   walk: '/sounds/walk.mp3',
   hitWood: '/sounds/hitwood.mp3',
   breeze: '/sounds/breeze.mp3',

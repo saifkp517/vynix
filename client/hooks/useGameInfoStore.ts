@@ -1,5 +1,5 @@
-// Local player's HUD/combat state (ammo, shield, health, chat,
-// hit-flash trigger). Written by useArenaSocket and Gun.tsx; read by GameInfo.
+// Local player's HUD/combat state (shield, health, chat, hit-flash trigger).
+// Written by useArenaSocket and TPP; read by GameInfo.
 import { create } from 'zustand';
 
 export interface ChatMessage {
@@ -12,14 +12,11 @@ export interface ChatMessage {
 interface GameInfoStateType {
     roomId: string | null;
     userid: string | null;
-    ammo: number;
-    shootBullet: () => void;
-    resetAmmo: (maxAmmo: number) => void;
     kills: number;
     setKills: (kills: number) => void;
     // True while the local player holds their shield up (right mouse held).
-    // Set optimistically by TPP the moment the button goes down, so the gun
-    // stops firing immediately rather than waiting on the server round trip.
+    // Set optimistically by TPP the moment the button goes down, so casting
+    // stops immediately rather than waiting on the server round trip.
     shieldUp: boolean;
     setShieldUp: (shieldUp: boolean) => void;
     // Bumped when the server reports a shot blocked by our shield ('hitBlocked');
@@ -50,12 +47,6 @@ interface GameInfoStateType {
 export const useGameInfoStore = create<GameInfoStateType>((set) => ({
   roomId: null,
   userid: null,
-  ammo: 0,
-  shootBullet: () =>
-  set((state) => ({
-    ammo: state.ammo > 0 ? state.ammo - 1 : 0,
-  })),
-  resetAmmo: (maxAmmo: number) => set({ ammo: maxAmmo }),
   kills: 0,
   setKills: (kills) => set({ kills }),
   shieldUp: false,

@@ -5,5 +5,7 @@ export const corsOrigins: (string | RegExp)[] = [
   'http://localhost:3000',
   'https://vynix-kohl.vercel.app',
   'https://zentra-io.vercel.app',
-  ...(process.env.NODE_ENV === 'production' ? [] : [/^http:\/\/192\.168\.\d{1,3}\.\d{1,3}:3000$/]),
+  ...(process.env.NODE_ENV === 'production'
+    ? []
+    : [/^http:\/\/192\.168\.\d{1,3}\.\d{1,3}:(3000|3100)$/, 'http://localhost:3100']),
 ];

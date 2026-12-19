@@ -26,24 +26,16 @@ export interface Player {
 export interface ShooterIdentity {
     id: string;
     username: string;
-    // Bots fire with a same-tick ray already built from their current
-    // position, so their shots skip CombatService's lag-compensation rewind.
+    // Bots cast from their own same-tick position, so their fireballs get no
+    // latency fast-forward or lag-compensation rewind.
     isBot?: boolean;
-    // Shooter's round-trip time, used to size the lag-compensation rewind.
+    // Caster's round-trip time, used to size the fireball's latency fast-forward
+    // and the lag-compensation rewind of its direct-hit test.
     rttMs?: number;
 }
 
 export interface PlayerMap {
     [socketId: string]: Player;
-}
-
-export interface ShootObject {
-    // Camera-based aim ray — authoritative for hit detection. Never rendered.
-    rayOrigin: { x: number; y: number; z: number };
-    rayDirection: { x: number; y: number; z: number };
-    // Barrel position — cosmetic only, broadcast to other clients so their
-    // tracer/impact visuals originate from the gun instead of the camera.
-    muzzleOrigin: { x: number; y: number; z: number };
 }
 
 export interface RayIntersectionResult {
@@ -69,8 +61,6 @@ export interface PlayerSocket extends Socket {
     username: string;
     // Last round-trip time the client reported with ping-check (clamped).
     rttMs?: number;
-    // Server-side mirror of the client's gun (see GunGuard in the gateway).
-    gun?: { ammo: number; reloadDoneAt: number; tokens: number; lastRefill: number };
 }
 
 // Physical radius: bot obstacle avoidance and spawn resolution use this to
@@ -78,7 +68,7 @@ export interface PlayerSocket extends Socket {
 export const PLAYER_RADIUS = 1;
 
 // Vertical (Y) half-height of the *hittable* capsule in
-// CombatService.handleShoot, deliberately 3x the physical/visual radius.
+// FireballService's direct-hit test, deliberately 3x the physical/visual radius.
 // Third-person aim in this game is hard enough that a hitbox matching the
 // model exactly made shots feel like they never stuck; this trades vertical
 // realism for shots that register, while leaving horizontal (XZ) aim at

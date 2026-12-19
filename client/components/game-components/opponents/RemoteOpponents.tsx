@@ -17,13 +17,11 @@ interface Props {
   playerIds: string[];
   playerUsernamesRef: RefObject<Record<string, string>>;
   snapshotRef: RefObject<Record<string, RemotePlayerSnapshot>>;
-  shootEvent: EventEmitter;
   deathEvent: EventEmitter;
   hitEvent: EventEmitter;
   abilityEvent: EventEmitter;
   healthEvent: EventEmitter;
   setAudioRef: (userId: string, audio: PositionalAudio) => void;
-  setShootAudioRef: (userId: string, audio: PositionalAudio) => void;
 }
 
 const RemoteOpponents: React.FC<Props> = ({
@@ -34,13 +32,11 @@ const RemoteOpponents: React.FC<Props> = ({
   playerIds,
   playerUsernamesRef,
   snapshotRef,
-  shootEvent,
   deathEvent,
   hitEvent,
   abilityEvent,
   healthEvent,
   setAudioRef,
-  setShootAudioRef,
 }) => {
   return (
     <>
@@ -55,9 +51,7 @@ const RemoteOpponents: React.FC<Props> = ({
             key={id}
             position={() => playerDataRef.current[id]?.position || null}
             velocity={() => playerDataRef.current[id]?.velocity || null}
-            cameraDirection={() => playerDataRef.current[id]?.cameraDirection || null}
             getLatestSnapshot={() => snapshotRef.current[id] || null}
-            shootEvent={shootEvent}
             deathEvent={deathEvent}
             hitEvent={hitEvent}
             abilityEvent={abilityEvent}
@@ -67,7 +61,6 @@ const RemoteOpponents: React.FC<Props> = ({
             smoothnessRef={smoothnessRef}
             listener={listenerRef?.current}
             setAudioRef={setAudioRef}
-            setShootAudioRef={setShootAudioRef}
             localPlayerPositionRef={playerCenterRef}
           />
         );

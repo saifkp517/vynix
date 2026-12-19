@@ -4,12 +4,18 @@ import React, { useRef, useState, useEffect, RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber'
 import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield } from '@/lib/arenaEmit';
 import { getLoopingSound, playSound } from '@/lib/sound';
-import Explosion from '../explosion/Explosion';
-import Gun from './Gun';
 import { ShieldArc } from '../shield/ShieldArc';
-import { Vector3, Mesh, Group, Camera, Raycaster, AudioListener, SphereGeometry } from 'three';
+import { AdditiveBlending, Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
 import { collectContacts, ellipsoidTopHeightAt, findBoxSupport } from './checkCollision';
 import { castShotRay } from '@/lib/shotRay';
+import { castFireball } from './castFireball';
+import {
+    castCooldownRemaining,
+    isCastReady,
+    sampleCameraShake,
+    setLocalPlayerPosition,
+    takeKnockback,
+} from '@/lib/fireballs';
 import { climbStep, isGentleGround } from '../../../../shared/terrain';
 
 //hooks
@@ -21,8 +27,8 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 
 import { PLAYER_RADIUS } from '@/types/types';
 import {
-    consumeGrenade,
     consumeJump,
+    isFiring,
     consumeLook,
     getLookSource,
     getMove,
@@ -42,23 +48,29 @@ const MAX_SUBSTEPS = 8;
 const KEYBOARD_SPEED_MULTIPLIER = 0.8; // 24
 const JOYSTICK_SPEED_MULTIPLIER = 1.2; // 36
 
+// Fireball knockback. The push is its own velocity, added to the walking
+// velocity, so steering cannot cancel it; it just bleeds off under drag.
+// For KNOCKBACK_CONTROL_S after a hit the player also steers at only
+// KNOCKBACK_CONTROL of normal strength, so the push visibly carries.
+const KNOCKBACK_DRAG_GROUND = 2.6; // per second (a 25 u/s blast carries ~9 units)
+const KNOCKBACK_DRAG_AIR = 1.1;
+const KNOCKBACK_CONTROL_S = 0.4;
+const KNOCKBACK_CONTROL = 0.25;
+// The orb hovers this far to the right of, and below, the player's eye-level position.
+const ORB_SIDE_OFFSET = 1.9;
+const ORB_DROP = 0.5;
+
 
 interface PlayerProps {
     obstacles: any;
     handlePlayerCenterUpdate: (center: Vector3, cameraDirection: Vector3) => void;
     playerCenterRef: RefObject<Vector3>;
     pingRef: RefObject<number>;
-    grenadeCoolDownRef: RefObject<boolean>;
     getGroundHeight: (x: number, z: number) => number;
     otherPlayers: RefObject<{ [playerId: string]: { position: Vector3; velocity: Vector3 } }>;
     controlsRef: RefObject<any>;
     playerDeadRef: RefObject<boolean>;
     listenerRef: RefObject<AudioListener | null>;
-}
-
-
-type GunProps = {
-    camera: Camera
 }
 
 
@@ -68,7 +80,6 @@ const Player: React.FC<PlayerProps> = ({
     playerCenterRef,
     playerDeadRef, controlsRef,
     getGroundHeight,
-    grenadeCoolDownRef,
     otherPlayers,
     listenerRef
 }) => {
@@ -89,7 +100,21 @@ const Player: React.FC<PlayerProps> = ({
     const playerRef = useRef<Mesh>(null);
     const boomRaycaster = useRef(new Raycaster());
     const isJumpingRef = useRef(false);
-    const [fireballs, setFireballs] = useState<{ id: number; position: Vector3; direction: Vector3 }[]>([]);
+    // The ball body (rolls as it travels), the wizard's orb, and the scratch
+    // vectors the frame loop reuses.
+    const ballRef = useRef<Mesh>(null);
+    const orbRef = useRef<Group>(null);
+    const orbCoreRef = useRef<Mesh>(null);
+    const orbWorld = useRef(new Vector3());
+    const knockVelocity = useRef(new Vector3());
+    const knockbackUntil = useRef(0);
+    const knockImpulse = useRef({ x: 0, y: 0, z: 0 });
+    const lastShake = useRef(new Vector3());
+    const shakeOffset = useRef({ x: 0, y: 0, z: 0 });
+    const frameStartPos = useRef(new Vector3());
+    const rollAxis = useRef(new Vector3());
+    const rollQuat = useRef(new Quaternion());
+    const Y_AXIS = useRef(new Vector3(0, 1, 0));
     // True while the player is resting on top of an obstacle (a tree canopy, a
     // box) as opposed to terrain. Set during collision resolution, consumed by
     // the next frame's `onGround` test so gravity/jump treat an obstacle top as
@@ -99,7 +124,6 @@ const Player: React.FC<PlayerProps> = ({
     // canopy dome, so jumping off one gets the CANOPY_JUMP_MULTIPLIER boost
     // while terrain keeps the plain jumpStrength.
     const groundedOnCanopyRef = useRef(false);
-    const [explosions, setExplosions] = useState<{ id: number; position: Vector3 }[]>([]);
     const lastUpdateTime = useRef(0);
     const wasWalkingRef = useRef(false);
 
@@ -184,29 +208,7 @@ const Player: React.FC<PlayerProps> = ({
         emitPositionAndCamera(pos, velocity, cameraDirection);
     }, []);
 
-    const handleFireballShoot = () => {
-        if (!playerRef.current) return;
-
-        const startPosition = playerRef.current.position.clone();
-
-        const cameraDirection = new Vector3();
-        camera.getWorldDirection(cameraDirection);
-        const newFireball = {
-            id: Date.now(),
-            position: startPosition,
-            direction: cameraDirection,
-        };
-        setFireballs((prev) => [...prev, newFireball]);
-    };
-
     const direction = useRef<Vector3>(new Vector3());
-    const onGrenade = () => {
-        if (!grenadeCoolDownRef.current) {
-            handleFireballShoot();
-            grenadeCoolDownRef.current = true;
-            setTimeout(() => (grenadeCoolDownRef.current = false), 5000);
-        }
-    };
 
     // Keyboard + mouse -> lib/input.ts (the touch overlay writes there too).
     usePlayerInput();
@@ -285,7 +287,7 @@ const Player: React.FC<PlayerProps> = ({
         setInputDead(playerDeadRef.current);
 
         // Shield follows the held input; dying, chat or the scoreboard drop
-        // it. Set locally first so Gun stops firing at once, then tell the
+        // it. Set locally first so casting stops at once, then tell the
         // server (which broadcasts shieldChanged to everyone else).
         const wantShield = isShielding();
         if (useGameInfoStore.getState().shieldUp !== wantShield) {
@@ -293,7 +295,23 @@ const Player: React.FC<PlayerProps> = ({
             emitSetShield(wantShield);
         }
 
-        if (playerDeadRef.current) return;
+        if (orbRef.current) orbRef.current.visible = !playerDeadRef.current;
+        if (playerDeadRef.current) {
+            knockVelocity.current.set(0, 0, 0);
+            takeKnockback(knockImpulse.current); // a blast that lands on a corpse is dropped
+            return;
+        }
+
+        // Fireball knockback from the server: its own velocity, plus a moment of
+        // reduced steering. The vertical part goes straight into the jump velocity.
+        const push = takeKnockback(knockImpulse.current);
+        if (push) {
+            knockVelocity.current.x += push.x;
+            knockVelocity.current.z += push.z;
+            playerVelocity.current.y += push.y;
+            knockbackUntil.current = performance.now() / 1000 + KNOCKBACK_CONTROL_S;
+        }
+        frameStartPos.current.copy(playerPosition.current);
 
         // Look: input is already in radians (writers apply their sensitivity).
         const look = consumeLook(lookInput.current);
@@ -318,7 +336,6 @@ const Player: React.FC<PlayerProps> = ({
         if (assist) aimAssistEnd(cameraAngles.current, delta, performance.now());
 
         if (consumeJump()) jumpRequested.current = true;
-        if (consumeGrenade()) onGrenade();
 
         // Split long frames into equal steps no longer than MAX_STEP, so a
         // phone at low fps moves at full speed and never covers more than
@@ -382,6 +399,8 @@ const Player: React.FC<PlayerProps> = ({
             // Players always run; there is no sprint modifier to hold. Speed
             // scales with the analog input length (joystick), and drops while
             // the shield is up.
+            // Steering is weakened for a moment after a blast (see KNOCKBACK_CONTROL).
+            const control = currentTime < knockbackUntil.current ? KNOCKBACK_CONTROL : 1;
             const inputMagnitude = Math.min(1, direction.current.length());
             const targetSpeed =
                 SPRINT_SPEED *
@@ -404,13 +423,13 @@ const Player: React.FC<PlayerProps> = ({
                     const dot = currentDirection.dot(desiredDirection);
 
                     if (dot < 0.2) {
-                        const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta;
+                        const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta * control;
                         horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
                     }
                 }
 
                 const velocityDiff = desiredVelocity.clone().sub(horizontalVelocity.current);
-                const accelerationAmount = ACCELERATION * delta;
+                const accelerationAmount = ACCELERATION * delta * control;
 
                 if (velocityDiff.length() > accelerationAmount) {
                     velocityDiff.normalize().multiplyScalar(accelerationAmount);
@@ -418,12 +437,21 @@ const Player: React.FC<PlayerProps> = ({
 
                 horizontalVelocity.current.add(velocityDiff);
             } else {
-                const decelerationRate = DECELERATION * delta;
+                const decelerationRate = DECELERATION * delta * control;
                 horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
             }
 
+            // Knockback decays under its own drag, whatever the player does.
+            knockVelocity.current.multiplyScalar(
+                Math.exp(-(onGround ? KNOCKBACK_DRAG_GROUND : KNOCKBACK_DRAG_AIR) * delta),
+            );
+            if (knockVelocity.current.lengthSq() < 0.04) knockVelocity.current.set(0, 0, 0);
+
             // NEW: Apply rebound velocity
-            const totalVelocity = horizontalVelocity.current.clone().add(reboundVelocity.current);
+            const totalVelocity = horizontalVelocity.current
+                .clone()
+                .add(reboundVelocity.current)
+                .add(knockVelocity.current);
 
             // Apply horizontal movement, subject to the climb limit: ground that
             // would rise more than ~50 degrees (a cliff) above the player's feet
@@ -448,6 +476,12 @@ const Player: React.FC<PlayerProps> = ({
                 if (into > 0) {
                     horizontalVelocity.current.x -= climb.nx * into;
                     horizontalVelocity.current.z -= climb.nz * into;
+                }
+                // A cliff stops a blast's push too.
+                const pushInto = knockVelocity.current.x * climb.nx + knockVelocity.current.z * climb.nz;
+                if (pushInto > 0) {
+                    knockVelocity.current.x -= climb.nx * pushInto;
+                    knockVelocity.current.z -= climb.nz * pushInto;
                 }
             }
 
@@ -554,6 +588,9 @@ const Player: React.FC<PlayerProps> = ({
                         if (horizontalNormal.lengthSq() > 1e-6) {
                             horizontalNormal.normalize();
                             const into = horizontalVelocity.current.dot(horizontalNormal);
+                            // Same for the push: a wall or trunk takes the part driving into it.
+                            const pushInto = knockVelocity.current.dot(horizontalNormal);
+                            if (pushInto < 0) knockVelocity.current.addScaledVector(horizontalNormal, -pushInto);
                             if (into < 0) {
                                 horizontalVelocity.current.addScaledVector(horizontalNormal, -into);
 
@@ -676,6 +713,8 @@ const Player: React.FC<PlayerProps> = ({
 
         const idealCameraPosition = pivot.clone().addScaledVector(forward, -cameraDistance);
 
+        // Take last frame's shake back out before following, so it never accumulates.
+        camera.position.sub(lastShake.current);
         camera.position.lerp(idealCameraPosition, smoothingFactor);
 
         // Pull in if the boom would put the camera inside geometry. Cast
@@ -697,6 +736,12 @@ const Player: React.FC<PlayerProps> = ({
         // shot ray, and where the player thinks they're pointing all agree.
         camera.lookAt(camera.position.clone().addScaledVector(forward, 100));
 
+        // Explosion shake: a pure translation after lookAt, so the view
+        // direction (and the aim) is untouched.
+        const shake = sampleCameraShake(shakeOffset.current, delta);
+        lastShake.current.set(shake.x, shake.y, shake.z);
+        camera.position.add(lastShake.current);
+
         // Update player position and rotation
         if (playerRef.current) {
             playerRef.current.position.copy(playerPosition.current);
@@ -707,6 +752,47 @@ const Player: React.FC<PlayerProps> = ({
                 const rotationDiff = ((targetRotation - currentRotation + Math.PI) % (2 * Math.PI)) - Math.PI;
                 playerRef.current.rotation.y += rotationDiff * 10 * delta;
             }
+        }
+
+        // Roll the ball by the ground it covered this frame (any cause: walking,
+        // a blast's push). The rotation axis is horizontal and perpendicular to
+        // the travel, converted into the body group's rotated frame.
+        if (ballRef.current && playerRef.current) {
+            const rx = playerPosition.current.x - frameStartPos.current.x;
+            const rz = playerPosition.current.z - frameStartPos.current.z;
+            const travelled = Math.hypot(rx, rz);
+            if (travelled > 1e-4) {
+                rollAxis.current.set(rz, 0, -rx).divideScalar(travelled);
+                rollAxis.current.applyAxisAngle(Y_AXIS.current, -playerRef.current.rotation.y);
+                rollQuat.current.setFromAxisAngle(rollAxis.current, travelled / PLAYER_RADIUS);
+                ballRef.current.quaternion.premultiply(rollQuat.current);
+            }
+        }
+
+        // The orb hovers at the player's right shoulder (right of the camera
+        // heading), bobbing gently; it shrinks while the spell recharges.
+        {
+            const h = cameraAngles.current.horizontal;
+            const t = performance.now() / 1000;
+            const side = ORB_SIDE_OFFSET + 0.12 * Math.sin(t * 2.1);
+            const fwd = 0.35 * Math.sin(t * 1.3);
+            orbWorld.current.set(
+                playerPosition.current.x + Math.cos(h) * side - Math.sin(h) * fwd,
+                playerPosition.current.y - ORB_DROP + 0.18 * Math.sin(t * 3),
+                playerPosition.current.z - Math.sin(h) * side - Math.cos(h) * fwd,
+            );
+            if (orbRef.current) {
+                orbRef.current.position.copy(orbWorld.current);
+                orbRef.current.scale.setScalar(0.55 + 0.45 * (1 - castCooldownRemaining()));
+            }
+            if (orbCoreRef.current) orbCoreRef.current.rotation.y += delta * 2;
+        }
+        setLocalPlayerPosition(playerPosition.current.x, playerPosition.current.y, playerPosition.current.z);
+
+        // Cast with the fire input: off cooldown, shield down. Runs after the
+        // camera has settled this frame, so the aim ray is the one on screen.
+        if (isFiring() && !useGameInfoStore.getState().shieldUp && isCastReady()) {
+            castFireball(camera, obstacles, orbWorld.current, userId);
         }
 
         // The shield arc follows the camera heading, not the body's
@@ -766,25 +852,31 @@ const Player: React.FC<PlayerProps> = ({
 
     return (
         <>
-            {explosions.map((explosion) => (
-                <Explosion key={explosion.id} position={explosion.position} explosionRadius={15} />
-            ))}
             <group ref={playerRef} position={playerPosition.current}>
-                {/* Player body */}
-                <mesh position={[0, -1.5, 0]}>
+                {/* Player body: a ball. The two dark bands are what make its roll visible. */}
+                <mesh ref={ballRef} position={[0, -1.5, 0]}>
                     <sphereGeometry args={[PLAYER_RADIUS]} />
                     <meshStandardMaterial color="skyblue" />
+                    <mesh>
+                        <torusGeometry args={[PLAYER_RADIUS * 1.005, 0.07, 6, 28]} />
+                        <meshBasicMaterial color="#1e5a8a" />
+                    </mesh>
+                    <mesh rotation={[0, Math.PI / 2, 0]}>
+                        <torusGeometry args={[PLAYER_RADIUS * 1.005, 0.07, 6, 28]} />
+                        <meshBasicMaterial color="#1e5a8a" />
+                    </mesh>
                 </mesh>
-
-                {/* Gun (attached to player's right hand) */}
-                <Gun
-                    camera={camera}
-                    obstacles={obstacles}
-                    playerCenterRef={playerCenterRef}
-                    getGroundHeight={getGroundHeight}
-                    otherPlayers={otherPlayers}
-                    playerDeadRef={playerDeadRef}
-                />
+            </group>
+            {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here. */}
+            <group ref={orbRef}>
+                <mesh ref={orbCoreRef}>
+                    <icosahedronGeometry args={[0.3, 1]} />
+                    <meshBasicMaterial color="#ffd27a" toneMapped={false} fog={false} />
+                </mesh>
+                <mesh scale={1.9}>
+                    <icosahedronGeometry args={[0.3, 1]} />
+                    <meshBasicMaterial color="#ff7a1a" transparent opacity={0.35} depthWrite={false} blending={AdditiveBlending} toneMapped={false} fog={false} />
+                </mesh>
             </group>
             <group ref={shieldGroupRef}>
                 <ShieldArc up={shieldUp} blockSeq={blockSeq} />

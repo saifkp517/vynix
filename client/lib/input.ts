@@ -1,6 +1,6 @@
 // Platform-neutral player input. Keyboard/mouse (hooks/usePlayerInput.ts) and
 // the touch overlay (components/game-components/touch/TouchControls.tsx) both
-// write here; TPP and Gun read from it once per frame. Plain module state, not
+// write here; TPP reads it once per frame. Plain module state, not
 // React state — it's polled in useFrame, so nothing should re-render.
 //
 // Everything the readers get back is neutral (zero / false) while input is
@@ -13,8 +13,6 @@ interface InputState {
   fire: boolean;
   shield: boolean;
   jump: boolean;
-  grenade: boolean;
-  reload: boolean;
   uiBlocked: boolean;
   dead: boolean;
   lookSource: LookSource;
@@ -30,8 +28,6 @@ const state: InputState = {
   fire: false,
   shield: false,
   jump: false,
-  grenade: false,
-  reload: false,
   uiBlocked: false,
   dead: false,
   lookSource: 'none',
@@ -62,8 +58,6 @@ function clearTransient() {
   state.look.dx = 0;
   state.look.dy = 0;
   state.jump = false;
-  state.grenade = false;
-  state.reload = false;
 }
 
 /** Analog move in [-1, 1]; x = right, y = forward. Length is capped at 1. */
@@ -126,21 +120,12 @@ export const isShielding = () => enabled() && state.shield;
 export function pressJump() {
   if (enabled()) state.jump = true;
 }
-export function pressGrenade() {
-  if (enabled()) state.grenade = true;
-}
-export function pressReload() {
-  if (enabled()) state.reload = true;
-}
 
-function take(key: 'jump' | 'grenade' | 'reload') {
-  const was = state[key];
-  state[key] = false;
+export function consumeJump() {
+  const was = state.jump;
+  state.jump = false;
   return was && enabled();
 }
-export const consumeJump = () => take('jump');
-export const consumeGrenade = () => take('grenade');
-export const consumeReload = () => take('reload');
 
 /** Drops every held input — used on blur and when the game view unmounts. */
 export function resetInput() {

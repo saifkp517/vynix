@@ -7,9 +7,11 @@ import { PlayersService } from '../players/players.service';
 import { MovementService } from '../movement/movement.service';
 import { PhysicsService } from '../physics/physics.service';
 import { CombatService } from '../combat/combat.service';
+import { FireballService } from '../combat/fireball.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
 import { climbStep } from '../../../../shared/terrain';
+import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
 import {
   BOT_ID_PREFIX,
@@ -27,8 +29,9 @@ import {
   BOT_HOLD_DISTANCE_MAX,
   BOT_REACTION_DELAY_MIN_MS,
   BOT_REACTION_DELAY_MAX_MS,
-  BOT_ENGAGED_FIRE_COOLDOWN_MIN_MS,
-  BOT_ENGAGED_FIRE_COOLDOWN_MAX_MS,
+  BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS,
+  BOT_KNOCKBACK_DECAY,
+  BOT_AIM_LEAD_WINDOW_MS,
   BOT_AIM_ERROR_MAX_RAD,
   BOT_ROAM_OFFSET_RADIUS,
   BOT_MAX_ENGAGERS_PER_TARGET,
@@ -73,6 +76,9 @@ interface BotState {
   lastFiredAt: number;
   targetAcquiredAt: number;
   velocity: Vector3;
+  // Horizontal speed (units per second) left over from fireball knockback;
+  // decays every tick, see applyKnockback.
+  knockback: Vector3;
   // Direction a FLEEING bot runs along — captured once when the flee
   // triggers so it's a straight line out, not re-aimed every tick as the
   // cluster centroid drifts.
@@ -104,6 +110,7 @@ export class BotsService implements OnModuleDestroy {
     private readonly movementService: MovementService,
     private readonly physicsService: PhysicsService,
     private readonly combatService: CombatService,
+    private readonly fireballService: FireballService,
     private readonly terrainService: TerrainService,
     private readonly roomsService: RoomsService,
   ) {}
@@ -192,9 +199,10 @@ export class BotsService implements OnModuleDestroy {
       engagementRadius: randomBetween(BOT_ENGAGEMENT_RADIUS_MIN, BOT_ENGAGEMENT_RADIUS_MAX),
       holdDistance: randomBetween(BOT_HOLD_DISTANCE_MIN, BOT_HOLD_DISTANCE_MAX),
       reactionDelayMs: randomBetween(BOT_REACTION_DELAY_MIN_MS, BOT_REACTION_DELAY_MAX_MS),
+      // The server enforces FIREBALL_COOLDOWN_MS for everyone; bots add a
+      // per-bot extra so they do not all cast on the same beat.
       fireCooldownMs:
-        randomBetween(BOT_ENGAGED_FIRE_COOLDOWN_MIN_MS, BOT_ENGAGED_FIRE_COOLDOWN_MAX_MS) /
-        BOT_VENGEANCE_RATE,
+        FIREBALL_COOLDOWN_MS + randomBetween(0, BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS) / BOT_VENGEANCE_RATE,
       lowHealthThreshold: Math.min(
         randomBetween(BOT_LOW_HEALTH_THRESHOLD_MIN, BOT_LOW_HEALTH_THRESHOLD_MAX) /
           BOT_VENGEANCE_RATE,
@@ -218,6 +226,7 @@ export class BotsService implements OnModuleDestroy {
       lastFiredAt: 0,
       targetAcquiredAt: 0,
       velocity: new Vector3(0, 0, 0),
+      knockback: new Vector3(0, 0, 0),
       fleeDirection: null,
       detourDir: null,
       detourUntil: 0,
@@ -309,6 +318,9 @@ export class BotsService implements OnModuleDestroy {
     if (!state) return; // spawned before this tick's state map was populated
 
     const now = Date.now();
+
+    // A fireball blast pushes a bot before it decides anything else this tick.
+    bot = await this.applyKnockback(roomId, botId, bot, state, server);
 
     // Health check runs every tick, independent of think cadence, so a bot
     // never keeps fighting a tick past its threshold just because it wasn't
@@ -477,15 +489,45 @@ export class BotsService implements OnModuleDestroy {
     if (now - state.lastFiredAt < state.fireCooldownMs) return;
     state.lastFiredAt = now;
 
-    await this.combatService.handleShoot(
+    await this.castAt(roomId, botId, bot, newPosition, nearestTarget.id, nearestTarget.player, server);
+  }
+
+  /**
+   * Casts a fireball at where `target` will be when it arrives: the target's
+   * velocity (estimated from its position history) times the flight time, solved
+   * with a couple of fixed-point passes, then lifted for the fireball's drop.
+   * The per-bot aim error cone still applies.
+   */
+  private async castAt(
+    roomId: string,
+    botId: string,
+    bot: Player,
+    from: Vector3,
+    targetId: string,
+    target: Player,
+    server: Server,
+  ): Promise<void> {
+    const center = target.position.clone().setY(target.position.y - PLAYER_HITBOX_Y_OFFSET);
+    const velocity = this.physicsService.getVelocityEstimate(targetId, BOT_AIM_LEAD_WINDOW_MS) ?? new Vector3();
+    velocity.y = 0; // jumps are not predictable from position samples
+
+    const aim = center.clone();
+    for (let i = 0; i < 2; i++) {
+      // Flight time to the current aim point (the drop is small next to the lead).
+      const flight = from.distanceTo(aim) / FIREBALL_SPEED;
+      aim.copy(center).addScaledVector(velocity, flight);
+    }
+
+    const launch = { x: 0, y: 0, z: 0 };
+    fireballLaunchDirection(from, aim, launch);
+    const direction = this.applyAimError(new Vector3(launch.x, launch.y, launch.z), this.botStates.get(botId)!.aimErrorMaxRad);
+
+    await this.fireballService.castFireball(
       { id: botId, username: bot.username, isBot: true },
-      roomId,
       {
-        rayOrigin: { x: newPosition.x, y: newPosition.y, z: newPosition.z },
-        rayDirection: { x: cameraDirection.x, y: cameraDirection.y, z: cameraDirection.z },
-        // Bots have no separate muzzle offset — fire origin doubles as the
-        // cosmetic position broadcast to nearby clients.
-        muzzleOrigin: { x: newPosition.x, y: newPosition.y, z: newPosition.z },
+        roomId,
+        origin: { x: from.x, y: from.y, z: from.z },
+        direction: { x: direction.x, y: direction.y, z: direction.z },
       },
       server,
     );
@@ -561,6 +603,50 @@ export class BotsService implements OnModuleDestroy {
       state.fsmState = 'ROAMING';
       state.fleeDirection = null;
     }
+  }
+
+  // ── Fireball knockback ───────────────────────────────────────────────────────
+
+  /**
+   * Bots have no client to run the push, so it is played out here: queued
+   * impulses (CombatService.queueKnockback) become a horizontal velocity that
+   * moves the bot a little each tick while it decays. The walk respects the
+   * cliff climb limit and trunks, and the bot is re-snapped to the ground, so a
+   * blast never leaves it somewhere it could not have walked. The vertical part
+   * of the impulse is dropped (bots always stand on the terrain). Returns the
+   * bot as it now stands.
+   */
+  private async applyKnockback(roomId: string, botId: string, bot: Player, state: BotState, server: Server): Promise<Player> {
+    const impulse = this.combatService.takeKnockback(botId);
+    if (impulse) {
+      state.knockback.x += impulse.x;
+      state.knockback.z += impulse.z;
+    }
+    if (state.knockback.lengthSq() < 1) {
+      state.knockback.set(0, 0, 0);
+      return bot;
+    }
+
+    const dt = BOT_TICK_MS / 1000;
+    const delta = state.knockback.clone().multiplyScalar(dt);
+    state.knockback.multiplyScalar(BOT_KNOCKBACK_DECAY);
+
+    let position = this.walkOnTerrain(bot.position, delta).position;
+    position = this.physicsService.resolveGroundObstacles(position, PLAYER_RADIUS);
+    position.y = this.terrainService.getHeight(position.x, position.z) + PLAYER_HEIGHT;
+
+    const velocity = delta.clone().divideScalar(dt);
+    const { nearbySocketIds } = await this.movementService.process(botId, roomId, position, velocity, bot.cameraDirection);
+    for (const id of nearbySocketIds) {
+      server.to(id).emit('playerMoved', {
+        id: botId,
+        username: bot.username,
+        position,
+        velocity,
+        cameraDirection: bot.cameraDirection,
+      });
+    }
+    return { ...bot, position };
   }
 
   // ── Terrain walking ──────────────────────────────────────────────────────────

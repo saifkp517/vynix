@@ -1,23 +1,22 @@
 // Touch overlay: floating joystick (left half), drag-to-look (right half) and
 // hold/tap buttons on the right edge. Writes into lib/input.ts, same as the
-// keyboard/mouse hook, so TPP and Gun don't know which platform they're on.
+// keyboard/mouse hook, so TPP doesn't know which platform it's on.
 //
 // Every control tracks its own pointerId (for touch input this is stable per
 // finger, like Touch.identifier), so move + look + buttons work at once.
 // Controls capture their pointer, so a drag that leaves the element keeps
 // reporting to it.
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair as FireIcon, Shield, ArrowUp, Bomb, RotateCw, Maximize, Minimize } from 'lucide-react';
+import { Flame, Shield, ArrowUp, Maximize, Minimize } from 'lucide-react';
 
 import {
   addLook,
-  pressGrenade,
   pressJump,
-  pressReload,
   setFire,
   setShield,
   setTouchMove,
 } from '@/lib/input';
+import { CastCooldownRing } from '../hud/CastCooldownRing';
 import { getTouchSensitivity } from '@/lib/controlSettings';
 import { fullscreenSupported, isFullscreen, requestGameFullscreen, toggleGameFullscreen } from '@/lib/fullscreen';
 
@@ -246,17 +245,21 @@ const TouchControls: React.FC = () => {
         </div>
       )}
 
-      {/* Right-edge buttons (bottom to top: fire, shield beside it, jump, grenade, reload) */}
+      {/* Right-edge buttons (bottom to top: fire, shield beside it, jump) */}
       <div
         onPointerDown={fireDown}
         onPointerMove={fireMove}
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
         aria-label="Fire"
-        className={`${BTN} ${firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
+        className={`${BTN} transition-opacity ${shielding ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
-        <FireIcon size={34} />
+        <Flame size={34} />
+        {/* Can't cast while the shield is up: dim the button and strike it through */}
+        {shielding && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
+        {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}
+        <CastCooldownRing size={96} stroke={4} style={{ position: 'absolute', left: -6, top: -6 }} />
       </div>
       <div
         onPointerDown={shieldDown}
@@ -275,22 +278,6 @@ const TouchControls: React.FC = () => {
         style={{ width: 64, height: 64, right: edge, bottom: `calc(${bottom} + 96px)` }}
       >
         <ArrowUp size={28} />
-      </div>
-      <div
-        {...tap(pressGrenade)}
-        aria-label="Grenade"
-        className={`${BTN} bg-white/15 border-white/40 active:bg-white/35`}
-        style={{ width: 56, height: 56, right: `calc(${edge} + 76px)`, bottom: `calc(${bottom} + 84px)` }}
-      >
-        <Bomb size={24} />
-      </div>
-      <div
-        {...tap(pressReload)}
-        aria-label="Reload"
-        className={`${BTN} bg-white/15 border-white/40 active:bg-white/35`}
-        style={{ width: 56, height: 56, right: `calc(${edge} + 140px)`, bottom: `calc(${bottom} + 84px)` }}
-      >
-        <RotateCw size={24} />
       </div>
     </div>
   );

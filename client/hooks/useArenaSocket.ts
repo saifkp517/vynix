@@ -23,6 +23,14 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { stopAllSounds } from '@/lib/sound';
+import {
+  onFireballExploded,
+  onFireballSpawned,
+  pushKnockback,
+  resetFireballs,
+  type FireballExplodedPayload,
+  type FireballSpawnedPayload,
+} from '@/lib/fireballs';
 
 /** A remote opponent's latest known transform — written by 'playerMoved',
  *  read imperatively by RemoteOpponents/Opponent (landmine 2: never move
@@ -58,7 +66,7 @@ export interface UseArenaSocketOptions {
   playerDataRef: RefObject<Record<string, RemotePlayerData>>;
   /** page.tsx's crosshair ref; 'youHit' ticks it directly, same one-hop
    *  pattern as hitTriggerRef. */
-  crosshairRef?: RefObject<{ triggerHit: () => void } | null>;
+  crosshairRef?: RefObject<{ triggerHit: (damage?: number, killed?: boolean) => void } | null>;
   /** Fires when the local player gets credited with a kill ('playerDead'),
    *  so page.tsx can push it onto its kill-feed toast. */
   onKillCredited?: (victimName: string) => void;
@@ -88,7 +96,6 @@ export interface UseArenaSocket {
   /** One-shot event fan-out per opponent — EventEmitter, not a store, because
    *  Opponent needs "this exact shot/death/hit/ability happened," not "did a
    *  value change" (same reasoning as hitTriggerRef, different mechanism). */
-  remoteShootEvent: EventEmitter;
   remoteDeathEvent: EventEmitter;
   remoteHitEvent: EventEmitter;
   remoteAbilityEvent: EventEmitter;
@@ -97,7 +104,6 @@ export interface UseArenaSocket {
    *  resetting to full) — drives each Opponent's floating health bar. */
   remoteHealthEvent: EventEmitter;
   setRemoteWalkAudioRef: (userId: string, audio: PositionalAudio) => void;
-  setRemoteShootAudioRef: (userId: string, audio: PositionalAudio) => void;
 }
 
 const PING_CHECK_INTERVAL = 1000;
@@ -135,13 +141,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   const remotePlayerUsernamesRef = useRef<Record<string, string>>({});
   const remoteSnapshotRef = useRef<Record<string, RemotePlayerSnapshot>>({});
   const deadPlayersRef = useRef<Set<string>>(new Set());
-  const remoteShootEvent = useRef(new EventEmitter()).current;
   const remoteDeathEvent = useRef(new EventEmitter()).current;
   const remoteHitEvent = useRef(new EventEmitter()).current;
   const remoteAbilityEvent = useRef(new EventEmitter()).current;
   const remoteHealthEvent = useRef(new EventEmitter()).current;
   const walkAudioRefs = useRef<Record<string, PositionalAudio>>({});
-  const shootAudioRefs = useRef<Record<string, PositionalAudio>>({});
 
   const addRemotePlayer = useCallback((id: string, username?: string) => {
     if (!remotePlayerIdsRef.current.includes(id)) {
@@ -163,11 +167,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       try { if (walkAudio.isPlaying) walkAudio.stop(); } catch { /* already stopped */ }
       delete walkAudioRefs.current[id];
     }
-    const shootAudio = shootAudioRefs.current[id];
-    if (shootAudio) {
-      try { if (shootAudio.isPlaying) shootAudio.stop(); } catch { /* already stopped */ }
-      delete shootAudioRefs.current[id];
-    }
 
     delete playerDataRef.current[id];
     delete remoteSnapshotRef.current[id];
@@ -178,10 +177,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
   const setRemoteWalkAudioRef = useCallback((userId: string, audio: PositionalAudio) => {
     walkAudioRefs.current[userId] = audio;
-  }, []);
-
-  const setRemoteShootAudioRef = useCallback((userId: string, audio: PositionalAudio) => {
-    shootAudioRefs.current[userId] = audio;
   }, []);
 
   useEffect(() => {
@@ -274,6 +269,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handleGameOver = () => {
       setGameOver(true);
       stopAllSounds();
+      resetFireballs();
       socket.disconnect();
       document.exitPointerLock(); // the exit button needs the mouse
     };
@@ -334,7 +330,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       remoteAbilityEvent.emit('shieldChanged', { id, up });
     };
 
-    // hitBlocked — a shot landed on our raised shield; flash the arc.
+    // hitBlocked — a blast landed on our raised shield; flash the arc.
     const handleHitBlocked = () => {
       useGameInfoStore.getState().bumpBlockSeq();
     };
@@ -349,11 +345,26 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       });
     };
 
-    // youHit — server-authoritative hit-marker tick. crosshairRef is
-    // page.tsx's, handed straight to Gun today; the hook can tick it
-    // directly instead, same one-hop pattern as hitTriggerRef.
-    const handleYouHit = () => {
-      crosshairRef?.current?.triggerHit();
+    // youHit — server-authoritative hit marker for a fireball blast we fired:
+    // one per player damaged, with the damage done and whether it killed them
+    // (a kill gets the bigger red marker). crosshairRef is page.tsx's.
+    const handleYouHit = (payload?: { damage?: number; killed?: boolean }) => {
+      crosshairRef?.current?.triggerHit(payload?.damage, payload?.killed === true);
+    };
+
+    // fireballSpawned / fireballExploded — a fireball launched (by anyone,
+    // including us: matched to our predicted one by clientId) or detonated.
+    // lib/fireballs.ts owns the flight; FireballRenderer draws it.
+    const handleFireballSpawned = (payload: FireballSpawnedPayload) => {
+      onFireballSpawned(payload, socket.id ?? '', pingRef.current / 2);
+    };
+    const handleFireballExploded = (payload: FireballExplodedPayload) => {
+      onFireballExploded(payload);
+    };
+
+    // knockback — a blast pushed us; TPP adds the impulse to its velocity.
+    const handleKnockback = ({ impulse }: { impulse: { x: number; y: number; z: number } }) => {
+      if (impulse) pushKnockback(impulse);
     };
 
     // playerMoved — high-frequency remote transforms. Written straight into
@@ -396,16 +407,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().removePlayer(id);
     };
 
-    const handlePlayerShot = (payload: { id: string; rayOrigin: { x: number; y: number; z: number }; rayDirection: { x: number; y: number; z: number } }) => {
-      const { id, rayOrigin, rayDirection } = payload;
-      if (deadPlayersRef.current.has(id)) return;
-      remoteShootEvent.emit('playerShot', {
-        id,
-        rayOrigin: new Vector3(rayOrigin.x, rayOrigin.y, rayOrigin.z),
-        rayDirection: new Vector3(rayDirection.x, rayDirection.y, rayDirection.z),
-      });
-    };
-
     const handlePlayerHitReaction = (payload: { targetId: string }) => {
       remoteHitEvent.emit('playerHitReaction', { id: payload.targetId });
     };
@@ -443,7 +444,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('youHit', handleYouHit);
     socket.on('playerMoved', handlePlayerMoved);
     socket.on('playerDisconnected', handlePlayerDisconnected);
-    socket.on('playerShot', handlePlayerShot);
+    socket.on('fireballSpawned', handleFireballSpawned);
+    socket.on('fireballExploded', handleFireballExploded);
+    socket.on('knockback', handleKnockback);
     socket.on('playerHitReaction', handlePlayerHitReaction);
     socket.on('playerWalking', handlePlayerWalking);
     socket.on('playerStopped', handlePlayerStopped);
@@ -467,14 +470,17 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('youHit', handleYouHit);
       socket.off('playerMoved', handlePlayerMoved);
       socket.off('playerDisconnected', handlePlayerDisconnected);
-      socket.off('playerShot', handlePlayerShot);
+      socket.off('fireballSpawned', handleFireballSpawned);
+      socket.off('fireballExploded', handleFireballExploded);
+      socket.off('knockback', handleKnockback);
+      resetFireballs();
       socket.off('playerHitReaction', handlePlayerHitReaction);
       socket.off('playerWalking', handlePlayerWalking);
       socket.off('playerStopped', handlePlayerStopped);
       socket.off('playerHealthChanged', handlePlayerHealthChanged);
       usePlayerStore.getState().setSocketId('');
     };
-  }, [playerDataRef, crosshairRef, addRemotePlayer, removeRemotePlayer, remoteDeathEvent, remoteShootEvent, remoteHitEvent, remoteAbilityEvent, remoteHealthEvent]);
+  }, [playerDataRef, crosshairRef, addRemotePlayer, removeRemotePlayer, remoteDeathEvent, remoteHitEvent, remoteAbilityEvent, remoteHealthEvent]);
 
   return {
     hitTriggerRef,
@@ -486,21 +492,18 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     remotePlayerIds,
     remotePlayerUsernamesRef,
     remoteSnapshotRef,
-    remoteShootEvent,
     remoteDeathEvent,
     remoteHitEvent,
     remoteAbilityEvent,
     remoteHealthEvent,
     setRemoteWalkAudioRef,
-    setRemoteShootAudioRef,
   };
 }
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 20 events, currently scattered across 7 files. Migrated here one step at a
- * time (see docs/TODO-inbound.md). Column 3 is the current owner; it becomes
- * "useArenaSocket" as each row moves.
+ * 24 events, all owned by this hook (the old `playerShot` is gone with the
+ * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
  * --------------------|-------------------------------------------------|------------------------
@@ -524,10 +527,16 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players
  * playerMoved         | { id, position, velocity, cameraDirection }     | useArenaSocket → playerDataRef / remoteSnapshotRef
  * playerDisconnected  | { id }                                         | useArenaSocket → removeRemotePlayer
- * playerShot          | { id, ... }                                     | useArenaSocket → remoteShootEvent
+ * fireballSpawned     | { id, clientId, casterId, origin, velocity,     | useArenaSocket → lib/fireballs (pooled fireballs,
+ *                     |   age, t }  (age = seconds already flown)       |   drawn by FireballRenderer); our own cast is
+ *                     |                                                 |   matched to its predicted copy by clientId
+ * fireballExploded    | { id, point, hits: [{id, damage}], fizzled? }   | useArenaSocket → lib/fireballs explosion queue
+ *                     |                                                 |   (flash, sparks, scorch, shake, sound)
+ * knockback           | { impulse: {x, y, z} }                          | useArenaSocket → lib/fireballs → TPP velocity
+ * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash)
  * playerHitReaction   | { id, ... }                                     | useArenaSocket → remoteHitEvent
  * playerWalking       | { id }                                          | useArenaSocket → walkAudioRefs
  * playerStopped       | { id }                                          | useArenaSocket → walkAudioRefs
  * updateForest        | { id, position }                               | useArenaSocket → useRoomStore.forestTarget
- * youHit              | { ... }                                         | useArenaSocket → crosshairRef.triggerHit()
+ * youHit              | { targetId, damage, killed }                    | useArenaSocket → crosshairRef.triggerHit(damage, killed)
  */

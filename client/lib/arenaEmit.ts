@@ -4,9 +4,9 @@
 //   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, roomId }  -- per frame, keep allocation-free
 //   playerWalking            TPP       { userId }
 //   playerStopped            TPP       { userId }
-//   shoot                    Gun       { userId, shootObject, roomId }
+//   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
+//                                      direction (already lifted for drop); clientId is echoed in 'fireballSpawned'
 //   setShield                TPP       { roomId, up }
-//   reload                   Gun       { roomId }
 //   sendMessage              GameInfo  { roomId, userId, message }
 //   ping-check               page.tsx  { t: startTime, rtt }
 
@@ -45,16 +45,19 @@ export function emitPlayerStopped(userId: string) {
   send('playerStopped', { userId });
 }
 
-export function emitShoot(userId: string, shootObject: unknown) {
-  const roomId = currentRoomId('shoot');
+export function emitCastFireball(
+  origin: { x: number; y: number; z: number },
+  direction: { x: number; y: number; z: number },
+  clientId: string,
+) {
+  const roomId = currentRoomId('castFireball');
   if (!roomId) return;
-  send('shoot', { userId, shootObject, roomId });
-}
-
-export function emitReload() {
-  const roomId = currentRoomId('reload');
-  if (!roomId) return;
-  send('reload', { roomId });
+  send('castFireball', {
+    roomId,
+    origin: { x: origin.x, y: origin.y, z: origin.z },
+    direction: { x: direction.x, y: direction.y, z: direction.z },
+    clientId,
+  });
 }
 
 export function emitSetShield(up: boolean) {
