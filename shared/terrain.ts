@@ -16,7 +16,7 @@
 // ── Tunables ──────────────────────────────────────────────────────────────────
 
 /** Vertical distance between neighbouring plateaus. */
-export const TERRACE_STEP = 14;
+export const TERRACE_STEP = 20;
 /** Horizontal width of an ordinary cliff band (the steep faces between plateaus). */
 export const CLIFF_WIDTH = 4;
 /** Horizontal width a cliff band is stretched to where it becomes a ramp. */
@@ -171,6 +171,13 @@ export const RAMP_GATES: [number, number, number][] = [
   [541, -732, 20],
   [462, 684, 20],
   [336, -542, 20],
+  [-361, 410, 20],
+  [-442, 232, 20],
+  [-695, 185, 20],
+  [-164, -430, 20],
+  [429, 679, 20],
+  [-406, 231, 20],
+  [-700, 220, 20],
 ];
 /** Falloff distance past a gate's radius over which its effect fades out. */
 const GATE_FADE = 14;
