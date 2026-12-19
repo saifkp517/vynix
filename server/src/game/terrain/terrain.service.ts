@@ -29,12 +29,21 @@ export class TerrainService {
     const cached = this.heightCache.get(key);
     if (cached !== undefined) return cached;
 
+    const height = this.getExactHeight(x, z);
+    this.heightCache.set(key, height);
+    return height;
+  }
+
+  /**
+   * Un-cached, un-rounded height: the exact value the client's getGroundHeight
+   * (Ground.tsx) computes. getHeight() above snaps to a 1-unit grid for speed,
+   * which is up to ~0.2 units off. Offline tooling (server/scripts/
+   * generateCompounds.ts) uses this so baked world data matches the client.
+   */
+  getExactHeight(x: number, z: number): number {
     const baseHeight = this.noise2D(x * PRIMARY_FREQUENCY, z * PRIMARY_FREQUENCY) * BASE_AMPLITUDE;
     const detail =
       this.noise2D(x * SECONDARY_FREQUENCY * 3.7, z * SECONDARY_FREQUENCY * 2.3) * DETAIL_AMPLITUDE;
-
-    const height = baseHeight + detail;
-    this.heightCache.set(key, height);
-    return height;
+    return baseHeight + detail;
   }
 }

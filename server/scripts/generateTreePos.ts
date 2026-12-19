@@ -1,7 +1,8 @@
-import { writeFileSync } from 'fs';
+import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { TerrainService } from '../src/game/terrain/terrain.service';
 import { TOP_CANOPY_RADIUS, TOP_CANOPY_SCALE } from '../../shared/treeConstants';
+import { COMPOUND_TREE_CLEARANCE, CompoundsFile, insideBounds } from '../../shared/compounds';
 
 // Tree placement RNG — independent of the terrain height function (which
 // comes from TerrainService below). This seed only controls where trees are
@@ -153,6 +154,17 @@ const generateVegetation = (): Vegetation[] => {
   return vegetation;
 };
 
+// Trees inside a compound (or within COMPOUND_TREE_CLEARANCE of it) are dropped so
+// the layout in client/public/compounds.json stays clear. Done as a filter after
+// generation, so the rest of the forest is exactly what the seed always gave.
+const compoundsPath = join(__dirname, '../../client/public/compounds.json');
+const compounds = existsSync(compoundsPath)
+  ? (JSON.parse(readFileSync(compoundsPath, 'utf-8')) as CompoundsFile).compounds
+  : [];
+const vegetation = generateVegetation().filter(
+  (v) => !compounds.some((c) => insideBounds(c.bounds, v.position[0], v.position[2], COMPOUND_TREE_CLEARANCE)),
+);
+
 const outputPath = join(__dirname, '../../client/public/POS.json');
-writeFileSync(outputPath, JSON.stringify(generateVegetation(), null, 2));
+writeFileSync(outputPath, JSON.stringify(vegetation, null, 2));
 console.log(`Wrote ${outputPath}`);

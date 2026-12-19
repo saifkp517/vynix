@@ -1,0 +1,2330 @@
+{
+  "version": 1,
+  "compounds": [
+    {
+      "id": "crate-yard",
+      "name": "Crate Yard",
+      "theme": "crate_yard",
+      "center": [
+        25,
+        -90
+      ],
+      "bounds": {
+        "minX": 10,
+        "maxX": 40,
+        "minZ": -105,
+        "maxZ": -75
+      },
+      "highPoint": [
+        33.5,
+        -6.25,
+        -81.5
+      ],
+      "entrances": [
+        [
+          25,
+          -104.25,
+          8
+        ],
+        [
+          16.5,
+          -75.75,
+          7
+        ],
+        [
+          39.25,
+          -89,
+          8
+        ]
+      ],
+      "boxes": [
+        {
+          "center": [
+            15.5,
+            -3.46,
+            -104.25
+          ],
+          "size": [
+            11.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            34.5,
+            -7.82,
+            -104.25
+          ],
+          "size": [
+            11.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            11.5,
+            -8.83,
+            -75.75
+          ],
+          "size": [
+            3.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            23.33,
+            -7.65,
+            -75.75
+          ],
+          "size": [
+            6.77,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            30,
+            -7.66,
+            -75.75
+          ],
+          "size": [
+            6.77,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            36.67,
+            -5.22,
+            -75.75
+          ],
+          "size": [
+            6.77,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            39.25,
+            -7.47,
+            -102
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            39.25,
+            -8.33,
+            -96
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            39.25,
+            -7.31,
+            -80
+          ],
+          "size": [
+            1.5,
+            13.5,
+            10.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            10.75,
+            -3.51,
+            -101.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            10.75,
+            -4.82,
+            -93.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            10.75,
+            -7.51,
+            -86.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            10.75,
+            -8.81,
+            -78.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            18,
+            -3.1,
+            -96.5
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            32,
+            -7.77,
+            -99
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            25,
+            -9.03,
+            -81.5
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            16.5,
+            -8.8,
+            -91
+          ],
+          "size": [
+            4,
+            4.5,
+            4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            26,
+            -12.6,
+            -93
+          ],
+          "size": [
+            4,
+            4.5,
+            4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            29.5,
+            -14.9,
+            -87.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            33.5,
+            -14.3,
+            -94.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            13,
+            -11.81,
+            -86.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            24,
+            -9.65,
+            -101.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            36,
+            -12.2,
+            -79.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            33.5,
+            -13.5,
+            -81.5
+          ],
+          "size": [
+            5,
+            4.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            33.5,
+            -10,
+            -81.5
+          ],
+          "size": [
+            3.6,
+            2.5,
+            3.6
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        },
+        {
+          "center": [
+            33.5,
+            -7.5,
+            -81.5
+          ],
+          "size": [
+            2.4,
+            2.5,
+            2.4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "crate_yard"
+        }
+      ]
+    },
+    {
+      "id": "stone-ruins",
+      "name": "Stone Ruins",
+      "theme": "stone_ruins",
+      "center": [
+        -65,
+        5
+      ],
+      "bounds": {
+        "minX": -80,
+        "maxX": -50,
+        "minZ": -10,
+        "maxZ": 20
+      },
+      "highPoint": [
+        -65,
+        -7.26,
+        5
+      ],
+      "entrances": [
+        [
+          -70.5,
+          -9.25,
+          7
+        ],
+        [
+          -58.5,
+          19.25,
+          7
+        ],
+        [
+          -79.25,
+          4.5,
+          7
+        ]
+      ],
+      "boxes": [
+        {
+          "center": [
+            -77,
+            -6.37,
+            -9.25
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -62.75,
+            -12.22,
+            -9.25
+          ],
+          "size": [
+            8.6,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -75.5,
+            -8.04,
+            19.25
+          ],
+          "size": [
+            9.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -66.5,
+            -8.61,
+            19.25
+          ],
+          "size": [
+            9.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -52.5,
+            -5.93,
+            19.25
+          ],
+          "size": [
+            5.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -50.75,
+            -11.52,
+            -6.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -50.75,
+            -8.68,
+            8.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -50.75,
+            -8.24,
+            16.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -79.25,
+            -6.62,
+            -4.5
+          ],
+          "size": [
+            1.5,
+            13.5,
+            11.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -79.25,
+            -4.63,
+            11
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -79.25,
+            -5.58,
+            17
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -52.5,
+            -13.1,
+            2
+          ],
+          "size": [
+            4,
+            4.5,
+            3.4
+          ],
+          "rotationY": 0.5,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -53,
+            -13.96,
+            -1.5
+          ],
+          "size": [
+            2.6,
+            2.5,
+            2.6
+          ],
+          "rotationY": 1.1,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -56.5,
+            -16.18,
+            -7.3
+          ],
+          "size": [
+            3.2,
+            4.5,
+            4
+          ],
+          "rotationY": 1.2,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -53,
+            -15.63,
+            -6
+          ],
+          "size": [
+            2.6,
+            2.5,
+            2.6
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -73,
+            -6.81,
+            -2.5
+          ],
+          "size": [
+            2,
+            13.5,
+            2
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -56.5,
+            -8.97,
+            -2
+          ],
+          "size": [
+            2,
+            13.5,
+            2
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -73,
+            -6.18,
+            13
+          ],
+          "size": [
+            2,
+            13.5,
+            2
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -57,
+            -6.51,
+            13.5
+          ],
+          "size": [
+            2,
+            13.5,
+            2
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -63.5,
+            -17.18,
+            -5.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.7,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -76.5,
+            -10.38,
+            13.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.2,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -53.5,
+            -13.39,
+            5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.9,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -66.5,
+            -13.21,
+            16
+          ],
+          "size": [
+            3.4,
+            4.5,
+            3
+          ],
+          "rotationY": 0.5,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -54,
+            -12.4,
+            16.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.1,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -76,
+            -10.94,
+            -6
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -65,
+            -13.51,
+            5
+          ],
+          "size": [
+            7,
+            4.5,
+            7
+          ],
+          "rotationY": 0.25,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -65,
+            -10.26,
+            5
+          ],
+          "size": [
+            4.8,
+            2,
+            4.8
+          ],
+          "rotationY": 0.25,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        },
+        {
+          "center": [
+            -65,
+            -8.26,
+            5
+          ],
+          "size": [
+            3,
+            2,
+            3
+          ],
+          "rotationY": 0.25,
+          "kind": "crate",
+          "theme": "stone_ruins"
+        }
+      ]
+    },
+    {
+      "id": "log-fort",
+      "name": "Log Fort",
+      "theme": "log_fort",
+      "center": [
+        110,
+        10
+      ],
+      "bounds": {
+        "minX": 95,
+        "maxX": 125,
+        "minZ": -5,
+        "maxZ": 25
+      },
+      "highPoint": [
+        118.5,
+        7.52,
+        10.5
+      ],
+      "entrances": [
+        [
+          110,
+          -4.25,
+          8
+        ],
+        [
+          111,
+          24.25,
+          8
+        ],
+        [
+          95.75,
+          14,
+          8
+        ]
+      ],
+      "boxes": [
+        {
+          "center": [
+            100.5,
+            5.94,
+            -4.25
+          ],
+          "size": [
+            11.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            119.5,
+            4.51,
+            -4.25
+          ],
+          "size": [
+            11.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            98,
+            5.45,
+            24.25
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            104,
+            3.63,
+            24.25
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            120,
+            5.1,
+            24.25
+          ],
+          "size": [
+            10.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            124.25,
+            8.26,
+            -1.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            124.25,
+            8.39,
+            6.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            124.25,
+            9.69,
+            13.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            124.25,
+            6.11,
+            21.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            95.75,
+            5.86,
+            -1.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            95.75,
+            6.19,
+            6.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            95.75,
+            5.45,
+            21.5
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            97.5,
+            5.94,
+            -2.5
+          ],
+          "size": [
+            5,
+            13.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            122.5,
+            6.63,
+            -2.5
+          ],
+          "size": [
+            5,
+            13.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            122.5,
+            6.14,
+            22.5
+          ],
+          "size": [
+            5,
+            13.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            97.5,
+            5.46,
+            22.5
+          ],
+          "size": [
+            5,
+            13.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            104.5,
+            5.11,
+            4.5
+          ],
+          "size": [
+            7.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            117,
+            5.44,
+            16.5
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            100.5,
+            6.19,
+            20.5
+          ],
+          "size": [
+            5.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": -1.57,
+          "kind": "wall",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            104,
+            2.74,
+            0.5
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            112,
+            -1.52,
+            1.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            106,
+            -0.02,
+            11
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            110.5,
+            -1.55,
+            13.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            102,
+            0.68,
+            9
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            107,
+            -1.29,
+            19.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.2,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            114,
+            -1.7,
+            7
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            118,
+            0.27,
+            1
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0.15,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            118.5,
+            0.77,
+            10.5
+          ],
+          "size": [
+            5,
+            4.5,
+            5
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            118.5,
+            4.15,
+            10.5
+          ],
+          "size": [
+            3.6,
+            2.25,
+            3.6
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        },
+        {
+          "center": [
+            118.5,
+            6.4,
+            10.5
+          ],
+          "size": [
+            2.4,
+            2.25,
+            2.4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "log_fort"
+        }
+      ]
+    },
+    {
+      "id": "watchtower",
+      "name": "Watchtower",
+      "theme": "watchtower",
+      "center": [
+        5,
+        105
+      ],
+      "bounds": {
+        "minX": -10,
+        "maxX": 20,
+        "minZ": 90,
+        "maxZ": 120
+      },
+      "highPoint": [
+        5,
+        9.19,
+        105
+      ],
+      "entrances": [
+        [
+          1,
+          90.75,
+          8
+        ],
+        [
+          11,
+          119.25,
+          8
+        ],
+        [
+          19.25,
+          106,
+          8
+        ]
+      ],
+      "boxes": [
+        {
+          "center": [
+            -6.5,
+            5.61,
+            90.75
+          ],
+          "size": [
+            7.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            8.75,
+            8.62,
+            90.75
+          ],
+          "size": [
+            7.6,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            16.25,
+            7.17,
+            90.75
+          ],
+          "size": [
+            7.6,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -5.75,
+            3.2,
+            119.25
+          ],
+          "size": [
+            8.6,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            2.75,
+            4.64,
+            119.25
+          ],
+          "size": [
+            8.6,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            17.5,
+            4.96,
+            119.25
+          ],
+          "size": [
+            5.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            19.25,
+            6.19,
+            93
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            19.25,
+            4.12,
+            99
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            19.25,
+            2.77,
+            115
+          ],
+          "size": [
+            1.5,
+            13.5,
+            10.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -9.25,
+            5.02,
+            93.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -9.25,
+            5.01,
+            101.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -9.25,
+            4.44,
+            108.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -9.25,
+            3.32,
+            116.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            1.5,
+            3.85,
+            101.5
+          ],
+          "size": [
+            1.6,
+            8,
+            1.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            8.5,
+            5.01,
+            101.5
+          ],
+          "size": [
+            1.6,
+            5.67,
+            1.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            1.5,
+            3.49,
+            108.5
+          ],
+          "size": [
+            1.6,
+            8.71,
+            1.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            8.5,
+            3.86,
+            108.5
+          ],
+          "size": [
+            1.6,
+            7.97,
+            1.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            5,
+            8.49,
+            105
+          ],
+          "size": [
+            10,
+            1.4,
+            10
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -0.5,
+            -1.41,
+            114.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            4,
+            1.44,
+            114
+          ],
+          "size": [
+            4,
+            4.5,
+            4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            0,
+            -0.01,
+            95.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            4.5,
+            2.75,
+            96
+          ],
+          "size": [
+            4,
+            4.5,
+            4
+          ],
+          "rotationY": 0,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -7,
+            5.06,
+            104
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 1.57,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            15,
+            6.92,
+            95.5
+          ],
+          "size": [
+            4.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            14,
+            -2.32,
+            113.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.2,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -5,
+            -1.19,
+            113.5
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0.5,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            14.5,
+            -0.37,
+            101
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            -5.5,
+            -0.38,
+            95.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.1,
+          "kind": "crate",
+          "theme": "watchtower"
+        },
+        {
+          "center": [
+            11,
+            -0.06,
+            108.5
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0.2,
+          "kind": "crate",
+          "theme": "watchtower"
+        }
+      ]
+    },
+    {
+      "id": "collapsed-fort",
+      "name": "Collapsed Fort",
+      "theme": "collapsed_fort",
+      "center": [
+        -110,
+        95
+      ],
+      "bounds": {
+        "minX": -125,
+        "maxX": -95,
+        "minZ": 80,
+        "maxZ": 110
+      },
+      "highPoint": [
+        -104.61,
+        -18.82,
+        103.26
+      ],
+      "entrances": [
+        [
+          -105,
+          80.75,
+          8
+        ],
+        [
+          -95.75,
+          90,
+          8
+        ],
+        [
+          -115,
+          109.25,
+          8
+        ]
+      ],
+      "boxes": [
+        {
+          "center": [
+            -121,
+            -20.1,
+            80.75
+          ],
+          "size": [
+            8.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -113,
+            -20.11,
+            80.75
+          ],
+          "size": [
+            8.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -98,
+            -17.2,
+            80.75
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -122,
+            -18.04,
+            109.25
+          ],
+          "size": [
+            6.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -107,
+            -19.4,
+            109.25
+          ],
+          "size": [
+            8.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -99,
+            -19.39,
+            109.25
+          ],
+          "size": [
+            8.1,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -95.75,
+            -17.92,
+            83
+          ],
+          "size": [
+            1.5,
+            13.5,
+            6.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -95.75,
+            -20.26,
+            98
+          ],
+          "size": [
+            1.5,
+            13.5,
+            8.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -95.75,
+            -19.57,
+            106
+          ],
+          "size": [
+            1.5,
+            13.5,
+            8.1
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -124.25,
+            -18.55,
+            83.75
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -124.25,
+            -17.25,
+            91.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -124.25,
+            -17.9,
+            106.25
+          ],
+          "size": [
+            1.5,
+            13.5,
+            7.6
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -121.8,
+            -23.48,
+            100
+          ],
+          "size": [
+            4.4,
+            4.5,
+            3
+          ],
+          "rotationY": 0.35,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -121.75,
+            -24.49,
+            104
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.9,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -102,
+            -24.74,
+            107.3
+          ],
+          "size": [
+            5,
+            4.5,
+            3
+          ],
+          "rotationY": -0.3,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -116.75,
+            -18.23,
+            91.38
+          ],
+          "size": [
+            2.9,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0.46,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -114.25,
+            -17.9,
+            90.13
+          ],
+          "size": [
+            2.9,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0.46,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -108.75,
+            -18.77,
+            97.5
+          ],
+          "size": [
+            2.79,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0.38,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -106.25,
+            -19.88,
+            96.5
+          ],
+          "size": [
+            2.79,
+            13.5,
+            1.5
+          ],
+          "rotationY": 0.38,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -115,
+            -18.58,
+            98.5
+          ],
+          "size": [
+            2.4,
+            13.5,
+            2.4
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -100,
+            -18.96,
+            87
+          ],
+          "size": [
+            2.4,
+            13.5,
+            2.4
+          ],
+          "rotationY": 0,
+          "kind": "wall",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -121.5,
+            -23.71,
+            93.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -105,
+            -23.74,
+            89.5
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 0.8,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -105,
+            -23.39,
+            90.5
+          ],
+          "size": [
+            3,
+            4.5,
+            3.4
+          ],
+          "rotationY": 0.6,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -108,
+            -25.2,
+            105
+          ],
+          "size": [
+            3,
+            2.5,
+            3
+          ],
+          "rotationY": 1.2,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -121,
+            -23.51,
+            104
+          ],
+          "size": [
+            3,
+            4.5,
+            3
+          ],
+          "rotationY": 0.3,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -104.5,
+            -25.57,
+            103
+          ],
+          "size": [
+            5,
+            4.5,
+            5
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -104.3,
+            -22.2,
+            102.7
+          ],
+          "size": [
+            3.8,
+            2.25,
+            3.8
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        },
+        {
+          "center": [
+            -104.61,
+            -19.95,
+            103.26
+          ],
+          "size": [
+            2.6,
+            2.25,
+            2.6
+          ],
+          "rotationY": 0.4,
+          "kind": "crate",
+          "theme": "collapsed_fort"
+        }
+      ]
+    }
+  ]
+}
