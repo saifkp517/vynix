@@ -365,19 +365,29 @@ function footprintCorners(cx: number, cz: number, w: number, d: number, rot: num
   return out;
 }
 
-/** Lowest exact terrain height under a (rotated) footprint, 9 sample points. */
-function lowestGround(cx: number, cz: number, w: number, d: number, rot: number): number {
+/**
+ * Exact terrain height range under a (rotated) footprint (5x5 sample points).
+ * The terrain here is bumpy (a 4-unit crate can straddle a 2-4 unit rise), so a
+ * box "sits on the ground" like a real crate would: its top is measured from
+ * the HIGHEST ground under it (so it is never buried and never shorter than its
+ * nominal height), and it is sunk down past the LOWEST ground under it (plus a
+ * skirt) so no gap shows on the downhill side.
+ */
+function groundRange(cx: number, cz: number, w: number, d: number, rot: number): { lo: number; hi: number } {
   const cos = Math.cos(rot);
   const sin = Math.sin(rot);
   let lo = Infinity;
-  for (const fx of [-0.5, 0, 0.5]) {
-    for (const fz of [-0.5, 0, 0.5]) {
-      const x = fx * w;
-      const z = fz * d;
-      lo = Math.min(lo, terrain.getExactHeight(cx + x * cos + z * sin, cz - x * sin + z * cos));
+  let hi = -Infinity;
+  for (let i = 0; i <= 4; i++) {
+    for (let j = 0; j <= 4; j++) {
+      const x = (i / 4 - 0.5) * w;
+      const z = (j / 4 - 0.5) * d;
+      const g = terrain.getExactHeight(cx + x * cos + z * sin, cz - x * sin + z * cos);
+      lo = Math.min(lo, g);
+      hi = Math.max(hi, g);
     }
   }
-  return lo;
+  return { lo, hi };
 }
 
 function buildCompound(layout: Layout): { compound: Compound; problems: string[] } {
@@ -398,7 +408,7 @@ function buildCompound(layout: Layout): { compound: Compound; problems: string[]
   if (deck) {
     const stepTops = layout.specs
       .filter((s) => s.role === 'tower-step' && s.h === CHEST)
-      .map((s) => lowestGround(ox + s.x, oz + s.z, s.w, s.d, s.rot) + s.h);
+      .map((s) => groundRange(ox + s.x, oz + s.z, s.w, s.d, s.rot).hi + s.h);
     const deckTop = Math.min(...stepTops) + 5.5;
     deckBottom = deckTop - DECK_T;
   }
@@ -412,16 +422,17 @@ function buildCompound(layout: Layout): { compound: Compound; problems: string[]
       bottom = deckBottom;
       top = deckBottom + DECK_T;
     } else if (s.role === 'tower-post') {
-      bottom = lowestGround(wx, wz, s.w, s.d, s.rot) - SKIRT;
-      top = Math.max(deckBottom + 0.05, bottom + SKIRT + 1);
+      const g = groundRange(wx, wz, s.w, s.d, s.rot);
+      bottom = g.lo - SKIRT;
+      top = Math.max(deckBottom + 0.05, g.hi + 1);
     } else if (s.stackId !== undefined && stackTops.has(s.stackId)) {
       bottom = stackTops.get(s.stackId)!;
       top = bottom + s.h;
       if (s.h > MAX_STEP) problems.push(`stack ${s.stackId}: rise ${s.h} exceeds jump reach`);
     } else {
-      const ground = lowestGround(wx, wz, s.w, s.d, s.rot);
-      bottom = ground - SKIRT;
-      top = ground + s.h;
+      const g = groundRange(wx, wz, s.w, s.d, s.rot);
+      bottom = g.lo - SKIRT;
+      top = g.hi + s.h;
     }
     if (s.stackId !== undefined) stackTops.set(s.stackId, top);
     if (s.stackId === layout.highStack && top >= highTop) {
@@ -652,16 +663,17 @@ function footprintGap(a: CompoundBox, b: CompoundBox): number {
 function checkHighPointReachable(c: Compound): string[] {
   const crates = c.boxes.filter((b) => b.kind === 'crate');
   const top = (b: CompoundBox) => b.center[1] + b.size[1] / 2;
-  // Lowest terrain just outside the footprint = where a player would jump from.
+  // Highest terrain just around the footprint = the best place to jump from
+  // (a player can always approach from the uphill side).
   const groundNear = (b: CompoundBox) => {
-    let lo = Infinity;
+    let lo = -Infinity;
     const cos = Math.cos(b.rotationY);
     const sin = Math.sin(b.rotationY);
     for (let i = 0; i <= 4; i++) {
       for (let j = 0; j <= 4; j++) {
         const x = (i / 4 - 0.5) * (b.size[0] + 4);
         const z = (j / 4 - 0.5) * (b.size[2] + 4);
-        lo = Math.min(lo, terrain.getExactHeight(b.center[0] + x * cos + z * sin, b.center[2] - x * sin + z * cos));
+        lo = Math.max(lo, terrain.getExactHeight(b.center[0] + x * cos + z * sin, b.center[2] - x * sin + z * cos));
       }
     }
     return lo;
