@@ -1,9 +1,8 @@
 // What a shot (or a sight line) hits on the client, matching the server's
 // PhysicsService.isPathOccluded so impact particles, tracers and aim-assist
 // line-of-sight agree with where a shot really stops:
-//   - tree trunks and other solid colliders block;
-//   - canopies do NOT (userData.kind === 'canopy'; they are solid to stand on,
-//     but the server ignores them for shots);
+//   - tree trunks, canopies and other solid colliders block (the server
+//     tests the same canopy ellipsoids);
 //   - the terrain blocks (cliffs, plateau edges), tested by marching the ray
 //     against the shared height function exactly like the server does.
 
@@ -17,11 +16,11 @@ export const isCanopy = (object: Object3D): boolean => object.userData?.kind ===
 // Scratch lists so a shot does not allocate a fresh filtered array every time.
 const scratchTargets: Object3D[] = [];
 
-/** The obstacles a ray can be stopped by: everything except canopies. Valid until the next call. */
+/** The obstacles a ray can be stopped by (canopies included). Valid until the next call. */
 export function solidObstacles(obstacles: readonly (Object3D | null)[]): Object3D[] {
   scratchTargets.length = 0;
   for (const o of obstacles) {
-    if (o && !isCanopy(o)) scratchTargets.push(o);
+    if (o) scratchTargets.push(o);
   }
   return scratchTargets;
 }
@@ -80,7 +79,7 @@ export function castShotRay(
   return { distance: obstacleHit.distance, point: obstacleHit.point.clone(), normal, object: obstacleHit.object };
 }
 
-/** True if anything solid (terrain included, canopies excluded) lies on the ray within `far`. */
+/** True if anything solid (terrain and canopies included) lies on the ray within `far`. */
 export function isRayBlocked(
   raycaster: Raycaster,
   origin: Vector3,

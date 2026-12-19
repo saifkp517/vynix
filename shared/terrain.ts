@@ -16,7 +16,7 @@
 // ── Tunables ──────────────────────────────────────────────────────────────────
 
 /** Vertical distance between neighbouring plateaus. */
-export const TERRACE_STEP = 20;
+export const TERRACE_STEP = 26;
 /** Horizontal width of an ordinary cliff band (the steep faces between plateaus). */
 export const CLIFF_WIDTH = 4;
 /** Horizontal width a cliff band is stretched to where it becomes a ramp. */
@@ -25,23 +25,26 @@ export const RAMP_WIDTH = 40;
 export const MAX_WALK_SLOPE_DEG = 50;
 export const MAX_WALK_SLOPE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 /** Trough floor sits this far below the smooth base field. */
-export const TROUGH_DEPTH = 14;
+export const TROUGH_DEPTH = 18;
 /** Half-width range of a trough floor (full width 15-25). */
 export const TROUGH_HALF_WIDTH_MIN = 7.5;
 export const TROUGH_HALF_WIDTH_MAX = 12.5;
 /** Horizontal width of the bank between a trough floor and the level above it. */
 export const TROUGH_BANK = 7;
 /** Upper bound of terrainHeight (plateau tops + gentle noise). Lets ray tests early-out. */
-export const MAX_TERRAIN_HEIGHT = 64;
+export const MAX_TERRAIN_HEIGHT = 90; // includes MOUND_HEIGHT
 /** Lower bound of terrainHeight (deepest trough floor). */
-export const MIN_TERRAIN_HEIGHT = -76;
+export const MIN_TERRAIN_HEIGHT = -100;
 
 export const TERRAIN_SEED = 12345;
 
-const BASE_AMPLITUDE = 60;
+const BASE_AMPLITUDE = 78;
 const BASE_FREQ_1 = 0.0019;
 const BASE_FREQ_2 = 0.0047;
 const TROUGH_FREQ = 0.0030;
+/** Rolling mounds on the plateaus: peak height and feature size (world units). */
+export const MOUND_HEIGHT = 5;
+const MOUND_FREQ = 1 / 38;
 const GRAD_EPS = 4;
 
 // ── Seeded 2D simplex noise ───────────────────────────────────────────────────
@@ -178,6 +181,12 @@ export const RAMP_GATES: [number, number, number][] = [
   [429, 679, 20],
   [-406, 231, 20],
   [-700, 220, 20],
+  [379, -511, 20],
+  [-180, -303, 20],
+  [-176, 490, 20],
+  [-222, 499, 20],
+  [-194, -339, 20],
+  [397, -410, 20],
 ];
 /** Falloff distance past a gate's radius over which its effect fades out. */
 const GATE_FADE = 14;
@@ -222,6 +231,16 @@ function sampleInto(x: number, z: number, out: TerrainSample): TerrainSample {
   const s = smoothstep(1 - b, 1, t - level);
   let terraced = (level + s) * TERRACE_STEP;
   terraced += 0.7 * noise2(x * 0.03 + 7.7, z * 0.03 - 3.3); // gentle plateau texture
+
+  // Mounds: gentle, walkable bumps (at most ~25 degrees) on the plateau tops,
+  // faded to nothing at both the foot and the top of every cliff band and on
+  // ramps, so cliffs keep their height and ramps stay climbable.
+  const u = t - level;
+  const onPlateau = smoothstep(0, 0.12, u) * (1 - smoothstep(1 - b - 0.12, 1 - b, u)) * (1 - ramp);
+  if (onPlateau > 0) {
+    const m = noise2(x * MOUND_FREQ + 301.7, z * MOUND_FREQ - 77.2);
+    if (m > 0) terraced += MOUND_HEIGHT * m * m * (3 - 2 * m) * onPlateau;
+  }
 
   // Troughs: |noise| is small along winding curves; divide by its slope for a
   // distance-to-curve estimate in world units, then carve a flat-floored channel.

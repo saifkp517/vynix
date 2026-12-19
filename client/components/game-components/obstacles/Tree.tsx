@@ -12,6 +12,9 @@ import {
     TOP_CANOPY_RADIUS,
     TOP_CANOPY_Y_OFFSET,
     TOP_CANOPY_SCALE,
+    TRUNK_COLLIDER_RADIUS,
+    TRUNK_COLLIDER_RADIAL_SCALE,
+    TRUNK_TOP_RADIUS,
 } from '../../../../shared/treeConstants';
 
 function rgba(r: number, g: number, b: number, a: number): string {
@@ -49,16 +52,16 @@ export const TreeVisual: React.FC<{
     getGroundHeight: (x: number, z: number) => number;
     /** Aerial roots are decorative only; phones skip them entirely. */
     showRoots?: boolean;
-}> = ({ positions, getGroundHeight, showRoots = true }) => {
+}> = ({ positions, getGroundHeight, showRoots = false }) => {
 
     // Create realistic tree geometries
     const geometry = useMemo(() => {
         // Main trunk - thicker and more imposing, height doubled from 26 to 52
-        const mainTrunk = new THREE.CylinderGeometry(1.2, 1.5, 48, 64, 64, false);
+        const mainTrunk = new THREE.CylinderGeometry(TRUNK_TOP_RADIUS, TRUNK_COLLIDER_RADIUS, 48, 10, 6, false); // was 64x64 segments (~8k triangles per trunk)
         modifyGeometryForNaturalLook(mainTrunk);
 
         // Aerial roots - characteristic of banyan trees, height doubled from 26 to 52
-        const aerialRoot = new THREE.CylinderGeometry(0.15, 0.25, 36, 8, 6, false);
+        const aerialRoot = new THREE.CylinderGeometry(0.15, 0.25, 36, 5, 2, false);
         modifyGeometryForNaturalLook(aerialRoot);
 
         // Top canopy — the crown cluster above the trunk, now a single solid
@@ -74,11 +77,19 @@ export const TreeVisual: React.FC<{
             modifyGeometryForOrganicShape(geo);
         });
 
+        // Far versions: bare minimum shapes, drawn past TREE_NEAR_DISTANCE.
+        const farTrunk = new THREE.CylinderGeometry(TRUNK_TOP_RADIUS, TRUNK_COLLIDER_RADIUS, 48, 5, 1, true);
+        const farTopCanopy = new THREE.SphereGeometry(TOP_CANOPY_RADIUS, 6, 3);
+        const farCanopyPlate = new THREE.SphereGeometry(3.5, 6, 3);
+
         return {
             mainTrunk,
             aerialRoot,
             topCanopy,
-            canopyPlate
+            canopyPlate,
+            farTrunk,
+            farTopCanopy,
+            farCanopyPlate,
         };
     }, []);
 
@@ -284,6 +295,12 @@ export const TreeVisual: React.FC<{
 
 const CHUNK_SIZE = 50;
 const ROOTS_PER_TREE = 12;
+// Tree chunks whose centre is further than this from the camera are not drawn:
+// the fog has swallowed them by then (FogExp2 density 1/100 in Ground.tsx), and
+// a chunk is ~50 units across, so its near edge is still ~225 away.
+const TREE_DRAW_DISTANCE = 220;
+// Inside this, full trees (roots, bumpy trunk, shadows); outside, the far versions.
+const TREE_NEAR_DISTANCE = 90;
 
 // Small seeded PRNG (mulberry32) so per-tree decoration is a pure function of
 // the tree's position instead of Math.random(), which re-rolled on every
@@ -308,6 +325,9 @@ type TreeGeometries = {
     aerialRoot: THREE.BufferGeometry;
     topCanopy: THREE.BufferGeometry;
     canopyPlate: THREE.BufferGeometry;
+    farTrunk: THREE.BufferGeometry;
+    farTopCanopy: THREE.BufferGeometry;
+    farCanopyPlate: THREE.BufferGeometry;
 };
 type TreeMaterials = {
     trunkMaterial: THREE.Material;
@@ -333,6 +353,31 @@ const TreeChunk: React.FC<{
     const aerialRootsRef = useRef<THREE.InstancedMesh>(null);
     const topCanopyRef = useRef<THREE.InstancedMesh>(null);
     const canopyPlateRef = useRef<THREE.InstancedMesh>(null);
+    // Near the camera the full trees are drawn; further out only the far
+    // versions (a 5-sided trunk and two coarse blobs, no roots, no shadows);
+    // past TREE_DRAW_DISTANCE nothing. Each mesh is also frustum culled by
+    // three.js against its bounds, which are computed after the matrices.
+    const groupRef = useRef<THREE.Group>(null);
+    const farGroupRef = useRef<THREE.Group>(null);
+    const farTrunkRef = useRef<THREE.InstancedMesh>(null);
+    const farTopRef = useRef<THREE.InstancedMesh>(null);
+    const farPlateRef = useRef<THREE.InstancedMesh>(null);
+    const centre = useMemo(() => {
+        let x = 0, z = 0;
+        for (const p of positions) { x += p.position[0]; z += p.position[2]; }
+        const n = Math.max(1, positions.length);
+        return { x: x / n, z: z / n };
+    }, [positions]);
+    useFrame(({ camera }) => {
+        const g = groupRef.current;
+        const far = farGroupRef.current;
+        if (!g || !far) return;
+        const dx = camera.position.x - centre.x;
+        const dz = camera.position.z - centre.z;
+        const d2 = dx * dx + dz * dz;
+        g.visible = d2 < TREE_NEAR_DISTANCE * TREE_NEAR_DISTANCE;
+        far.visible = !g.visible && d2 < TREE_DRAW_DISTANCE * TREE_DRAW_DISTANCE;
+    });
     const dummy = useMemo(() => new THREE.Object3D(), []);
 
     // No wind-sway animation on either canopy layer: both are solid,
@@ -420,7 +465,19 @@ const TreeChunk: React.FC<{
 
         // Update all instance matrices, then recompute bounds so frustum
         // culling uses this chunk's actual extent.
-        const meshes = [trunk, top, plate, ...(roots ? [roots] : [])];
+        // The far versions share the same placement.
+        const pairs: [THREE.InstancedMesh, THREE.InstancedMesh | null][] = [
+            [trunk, farTrunkRef.current],
+            [top, farTopRef.current],
+            [plate, farPlateRef.current],
+        ];
+        const farMeshes: THREE.InstancedMesh[] = [];
+        for (const [src, dst] of pairs) {
+            if (!dst) continue;
+            dst.instanceMatrix.array.set(src.instanceMatrix.array);
+            farMeshes.push(dst);
+        }
+        const meshes = [trunk, top, plate, ...(roots ? [roots] : []), ...farMeshes];
         for (const mesh of meshes) {
             mesh.instanceMatrix.needsUpdate = true;
             mesh.computeBoundingBox();
@@ -430,6 +487,7 @@ const TreeChunk: React.FC<{
 
     return (
         <group>
+        <group ref={groupRef}>
             {/* Main trunk */}
             <instancedMesh
                 ref={mainTrunkRef}
@@ -463,6 +521,12 @@ const TreeChunk: React.FC<{
                 castShadow
                 receiveShadow
             />
+        </group>
+        <group ref={farGroupRef} visible={false}>
+            <instancedMesh ref={farTrunkRef} args={[geometry.farTrunk, materials.trunkMaterial, positions.length]} />
+            <instancedMesh ref={farPlateRef} args={[geometry.farCanopyPlate, materials.plateMaterial, positions.length]} />
+            <instancedMesh ref={farTopRef} args={[geometry.farTopCanopy, materials.canopyBaseMaterial, positions.length]} />
+        </group>
         </group>
     );
 };
@@ -536,9 +600,9 @@ export const TreeColliders: React.FC<{
                                 ref={getRefCallback(treePos.id ?? `tree-${index}`)}
                                 position={[position[0], groundHeight + trunkColliderHalfHeight, position[2]]}
                                 frustumCulled={false}
-                                scale={[baseScale * 0.8, baseScale, baseScale * 0.8]}
+                                scale={[baseScale * TRUNK_COLLIDER_RADIAL_SCALE, baseScale, baseScale * TRUNK_COLLIDER_RADIAL_SCALE]}
                             >
-                                <cylinderGeometry args={[1.5, 1.5, 48, 8]} />
+                                <cylinderGeometry args={[TRUNK_COLLIDER_RADIUS, TRUNK_COLLIDER_RADIUS, 48, 8]} />
                                 <meshBasicMaterial visible={false} />
                             </mesh>
                             {/* Bottom canopy — solid cover, same ellipsoid-collider

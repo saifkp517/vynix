@@ -343,7 +343,7 @@ const Game: React.FC = () => {
                 dpr={dpr}
                 frameloop={gameOver ? 'demand' : 'always'} // hold the last frame behind the scores
                 style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
-                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 1000 }}
+                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 2400 }}
               >
                 <ambientLight intensity={0.5} />
                 <pointLight position={[10, 10, 10]} intensity={1} />

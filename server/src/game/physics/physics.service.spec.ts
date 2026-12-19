@@ -102,8 +102,9 @@ describe('PhysicsService.isPathOccluded', () => {
       const physics = new PhysicsService(noPlayers, cliffTerrain);
       // Both ends on the plateau (eye 3 above its top), 60 units apart.
       expect(fireAt(physics, new Vector3(10, TERRACE_STEP + 3, 0), new Vector3(70, TERRACE_STEP + 3, 0))).toBe(false);
-      // A shot from the plateau down onto the low ground also clears the edge.
-      expect(fireAt(physics, new Vector3(10, TERRACE_STEP + 3, 0), new Vector3(-40, 3, 0))).toBe(false);
+      // A shot from the plateau's edge down onto the low ground clears the lip
+      // (from further back, a tall enough cliff really does hide the low ground).
+      expect(fireAt(physics, new Vector3(4, TERRACE_STEP + 3, 0), new Vector3(-40, 3, 0))).toBe(false);
     });
 
     it('blocks a shot that grazes under a ridge only on the real terrain', () => {
@@ -135,10 +136,9 @@ describe('PhysicsService.isPathOccluded', () => {
 
     it('lets a shot through a canopy pass', () => {
       const t = tree();
-      // Canopy plate height (~25 * scale), 8 units to the side of the trunk: well inside
-      // the canopy ellipsoid (radius 27-40), well outside the trunk.
-      expect(t.trunkRadius).toBeLessThan(2);
-      expect(fireAt(physics, new Vector3(t.x - 12, t.canopyY, t.z + 8), new Vector3(t.x + 12, t.canopyY, t.z + 8))).toBe(false);
+      // Canopy plate height (~25 * scale), 12 units to the side of the trunk.
+      expect(t.trunkRadius).toBeLessThan(7);
+      expect(fireAt(physics, new Vector3(t.x - 12, t.canopyY, t.z + 12), new Vector3(t.x + 12, t.canopyY, t.z + 12))).toBe(false);
     });
 
     it('blocks a shot through a trunk', () => {
@@ -185,7 +185,7 @@ describe('spawns and climbing on the real map', () => {
     expect(down.dx).toBeCloseTo(-upX * 1.2, 6);
   });
 
-  it('cannot jump a 14-unit cliff, even with the canopy jump boost', () => {
+  it('cannot jump a cliff, even with the canopy jump boost', () => {
     // Find a foot of a cliff: gentle ground with a >= 13.5 rise within 10 units in some direction.
     let found: { x: number; z: number; dx: number; dz: number } | null = null;
     for (let x = -400; x < 400 && !found; x += 5) {
@@ -222,8 +222,11 @@ describe('spawns and climbing on the real map', () => {
         highestGroundReached = Math.max(highestGroundReached, terrainHeight(x, z));
         if (feetAir <= terrainHeight(x, z) && vy < 0) vy = 0;
       }
-      // The face is 13.5+ up within 10 units; a ~8-11.5 unit jump must not reach its top.
-      expect(highestGroundReached - base).toBeLessThan(13);
+      // A ~8-11.5 unit jump (plus the small step-up allowance) can get partway
+      // up the face, but never onto the level above (TERRACE_STEP higher).
+      const top = terrainHeight(x0 + dx * 16, z0 + dz * 16);
+      expect(top - base).toBeGreaterThan(TERRACE_STEP - 2);
+      expect(highestGroundReached).toBeLessThan(top - 4);
     }
   });
 });

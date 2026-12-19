@@ -139,7 +139,7 @@ export const Forest: React.FC<ForestProps> = ({
       <TreeVisual
         positions={visibleTrees}
         getGroundHeight={getGroundHeight}
-        showRoots={!isTouch}
+        showRoots={false} // aerial roots dropped: 12 extra instances per tree for little visual gain
         key="trees"
       />
       <TreeColliders
