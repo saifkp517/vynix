@@ -8,6 +8,8 @@ import { PLAYER_RADIUS } from "@/types/types";
 import { createPositionalSound, retriggerPositionalSound } from "@/lib/positionalSound";
 import OpponentGun from "./OpGun"
 import { DeathExplosion } from "./DeathExplosion"
+import { ShieldArc } from "../shield/ShieldArc";
+import { aimTargets } from "@/lib/aimAssist";
 
 
 const RED = new Color("red");
@@ -81,31 +83,27 @@ export const Opponent = ({
 
   const [visible, setVisible] = useState(true);
   const [dead, setDead] = useState(false);
-  const [invincible, setInvincible] = useState(false);
+  const [shieldUp, setShieldUp] = useState(false);
+  const shieldGroupRef = useRef<Group>(null);
   // Defaults to full — matches spawn health, and a fresh mount is exactly
   // what happens on respawn (see removePlayer/addPlayer in RemoteOpponents).
   const [health, setHealth] = useState(100);
-  const invincibleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Shield glow: lets everyone else see this player popped invincibility,
-  // so the counterplay is "back off or pop your own" instead of wasting shots.
+  // Shield arc: shows when this player holds their shield up ('shieldChanged'
+  // is broadcast roomwide on one shared emitter, so filter by id).
   useEffect(() => {
-    const handleAbilityActivated = (payload: { id: string; invincibleUntil: number }) => {
+    const handleShieldChanged = (payload: { id: string; up: boolean }) => {
       if (payload.id !== userId) return;
-
-      if (invincibleTimeoutRef.current) clearTimeout(invincibleTimeoutRef.current);
-
-      setInvincible(true);
-      const remainingMs = Math.max(0, payload.invincibleUntil - Date.now());
-      invincibleTimeoutRef.current = setTimeout(() => setInvincible(false), remainingMs);
+      setShieldUp(payload.up);
     };
 
-    abilityEvent.on('abilityActivated', handleAbilityActivated);
+    abilityEvent.on('shieldChanged', handleShieldChanged);
     return () => {
-      abilityEvent.off('abilityActivated', handleAbilityActivated);
-      if (invincibleTimeoutRef.current) clearTimeout(invincibleTimeoutRef.current);
+      abilityEvent.off('shieldChanged', handleShieldChanged);
     };
   }, [abilityEvent, userId]);
+
+  useEffect(() => () => { aimTargets.delete(userId); }, [userId]);
 
   //reset player to normal after death
   useEffect(() => {
@@ -253,6 +251,15 @@ export const Opponent = ({
       currentVelocity.current.lerp(snap.velocity, correction);
     }
 
+    // Expose the rendered (dead-reckoned) transform to touch aim assist; the
+    // vectors are shared by reference, so this is a Map lookup per frame.
+    if (initializedRef.current) {
+      if (dead) aimTargets.delete(userId);
+      else if (!aimTargets.has(userId)) {
+        aimTargets.set(userId, { position: currentPosition.current, velocity: currentVelocity.current });
+      }
+    }
+
     if (localPlayerPos) {
       const distance = localPlayerPos.distanceTo(currentPosition.current);
       setVisible(distance <= 40);
@@ -264,6 +271,11 @@ export const Opponent = ({
       if (currentVelocity.current.lengthSq() > MOVEMENT_THRESHOLD) {
         const angle = Math.atan2(currentVelocity.current.x, currentVelocity.current.z);
         group.current.rotation.y = angle;
+      }
+
+      const aim = snap?.cameraDirection;
+      if (shieldGroupRef.current && aim && (aim.x !== 0 || aim.z !== 0)) {
+        shieldGroupRef.current.rotation.y = Math.atan2(aim.x, aim.z) - group.current.rotation.y;
       }
     }
   });
@@ -279,19 +291,11 @@ export const Opponent = ({
           <DeathExplosion radius={PLAYER_RADIUS} />
         </group>
       )}
-      {invincible && !dead && (
-        <mesh position={[0, -1.5, 0]}>
-          <sphereGeometry args={[PLAYER_RADIUS * 1.5, 16, 16]} />
-          <meshStandardMaterial
-            color={new Color('#38bdf8')}
-            emissive={new Color('#38bdf8')}
-            emissiveIntensity={0.8}
-            transparent
-            opacity={0.35}
-            depthWrite={false}
-          />
-        </mesh>
-      )}
+      {/* Own group so the arc follows the aim direction, not the body's
+          move-facing rotation (the server blocks by camera direction). */}
+      <group ref={shieldGroupRef}>
+        <ShieldArc up={shieldUp && !dead} />
+      </group>
       {!dead && (
         <OpponentGun
           cameraDirection={cameraDirection || new Vector3(0, 0, 1)}

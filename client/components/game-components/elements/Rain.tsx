@@ -24,6 +24,8 @@ export const RainEffect = memo(
     const rainMaterial = useMemo(() => {
       return new ShaderMaterial({
         transparent: true,
+        // Standard for blended particles: drops never occlude each other.
+        depthWrite: false,
         vertexShader: `
           attribute float velocity;
           attribute float opacity;
@@ -35,7 +37,9 @@ export const RainEffect = memo(
             vPosition = position;
             vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
             gl_Position = projectionMatrix * mvPosition;
-            gl_PointSize = 3.0 * (300.0 / -mvPosition.z);
+            // Capped: uncapped, a drop 1 unit away was ~900px wide and the
+            // blended overdraw from close drops was very costly on phones.
+            gl_PointSize = min(3.0 * (300.0 / -mvPosition.z), 40.0);
           }
         `,
         fragmentShader: `
@@ -140,6 +144,7 @@ export const RainEffect = memo(
 
     return (
       <points 
+        visible={count > 0}
         ref={rainRef} 
         geometry={raindrops.geometry}
         material={rainMaterial}

@@ -173,8 +173,7 @@ export class BotsService implements OnModuleDestroy {
       cameraDirection: new Vector3(0, 0, -1),
       isBot: true,
       lastHitAt: Date.now(), // unused — bots heal via their own FLEEING/HEALING states, not the regen loop
-      invincibleUntil: 0,
-      abilityCooldownUntil: 0,
+      shieldUp: false,
     };
 
     await this.playersService.setPlayerInRoom(bot);
@@ -316,9 +315,6 @@ export class BotsService implements OnModuleDestroy {
       state.fsmState = 'FLEEING';
       state.fleeDirection = this.computeFleeDirection(bot.position, cluster);
       this.botTargets.delete(botId);
-      // TEMP: bot invincibility-on-flee disabled to isolate whether stale
-      // invincibleUntil timestamps were behind missed hits after a flee.
-      // void this.combatService.activateInvincibility(roomId, botId, server);
     }
 
     if (state.fsmState === 'FLEEING' || state.fsmState === 'HEALING') {

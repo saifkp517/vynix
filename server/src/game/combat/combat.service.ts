@@ -78,11 +78,29 @@ const REGEN_TICK_MS = 100;
 const REGEN_AMOUNT = 1;
 const MAX_HEALTH = 100;
 
-// Invincibility ability: press-to-activate, 5s of full damage immunity,
-// 10s cooldown before it can be used again. Cooldown is enforced here
-// (not just client-side) so a modified client can't spam it.
-const INVINCIBILITY_DURATION_MS = 5_000;
-const ABILITY_COOLDOWN_MS = 10_000;
+// Shield: held up for as long as the player wants, no timer or cooldown.
+// It covers an arc in front of the player — shots arriving from within
+// SHIELD_HALF_ARC_RAD of their facing direction are blocked, anything from
+// the sides or behind still lands. The cost is that a shielded player can't
+// fire; that's enforced here too, not just client-side.
+const SHIELD_HALF_ARC_RAD = Math.PI / 3; // 120° total
+const SHIELD_MIN_DOT = Math.cos(SHIELD_HALF_ARC_RAD);
+
+/**
+ * Whether a shot from `shotOrigin` hits the front of a shield held by a
+ * player at `targetPos` facing `facing`. Compared on the ground plane, so
+ * looking up or down doesn't shrink the arc.
+ */
+function shieldBlocks(targetPos: Vector3, facing: Vector3, shotOrigin: Vector3): boolean {
+  const fx = facing.x;
+  const fz = facing.z;
+  const fLen = Math.hypot(fx, fz);
+  const tx = shotOrigin.x - targetPos.x;
+  const tz = shotOrigin.z - targetPos.z;
+  const tLen = Math.hypot(tx, tz);
+  if (fLen < 1e-6 || tLen < 1e-6) return true; // no usable direction — give the shield the benefit
+  return (fx * tx + fz * tz) / (fLen * tLen) >= SHIELD_MIN_DOT;
+}
 
 @Injectable()
 export class CombatService {
@@ -143,41 +161,25 @@ export class CombatService {
   }
 
   /**
-   * Activates the invincibility ability for a player, if it's not on
-   * cooldown. Emits `abilityActivated` (roomwide, so others can render the
-   * shield effect) on success or `abilityOnCooldown` (to the caller only)
-   * on failure.
+   * Raises or lowers a player's shield. Broadcasts `shieldChanged` roomwide
+   * so every client (the holder included) renders the arc. Dead players
+   * can't raise it.
    */
-  async activateInvincibility(
+  async setShield(
     roomId: string,
     playerId: string,
+    up: boolean,
     server: Server,
   ): Promise<void> {
     const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
-    if (!player || player.isDead) return;
+    if (!player) return;
+    if (up && player.isDead) return;
+    if (player.shieldUp === up) return;
 
-    const now = Date.now();
-    if (now < player.abilityCooldownUntil) {
-      server.to(playerId).emit('abilityOnCooldown', {
-        remainingMs: player.abilityCooldownUntil - now,
-      });
-      return;
-    }
-
-    const invincibleUntil = now + INVINCIBILITY_DURATION_MS;
-    const abilityCooldownUntil = now + ABILITY_COOLDOWN_MS;
-
-    const key = this.playerKey(roomId, playerId);
-    await this.redisService.hSet(key, {
-      invincibleUntil: String(invincibleUntil),
-      abilityCooldownUntil: String(abilityCooldownUntil),
+    await this.redisService.hSet(this.playerKey(roomId, playerId), {
+      shieldUp: up ? 'true' : 'false',
     });
-
-    server.to(roomId).emit('abilityActivated', {
-      id: playerId,
-      invincibleUntil,
-      abilityCooldownUntil,
-    });
+    server.to(roomId).emit('shieldChanged', { id: playerId, up });
   }
 
   async handleShoot(
@@ -206,6 +208,10 @@ export class CombatService {
       shootObject.muzzleOrigin.z,
     );
 
+    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    // Shield up means no shooting. Drop the shot before anyone sees it.
+    if (players[shooter.id]?.shieldUp) return;
+
     // BUG-04 fix: broadcast playerShot once before the per-player loop
     const cellKey = this.physicsService.getCellKey(roomId, rayOrigin);
     const nearbyIds = this.physicsService.getNearbySocketIds(
@@ -221,7 +227,6 @@ export class CombatService {
       });
     }
 
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
     // Bots build their ray from the same tick's position, so there's no
     // render lag on their end to compensate for — only rewind for shots
     // fired by real clients.
@@ -335,7 +340,7 @@ export class CombatService {
       //   verdict: !hit ? 'MISS_CAPSULE' : occluded ? 'VETOED_BY_OCCLUSION' : 'HIT',
       // });
 
-      if (Date.now() < player.invincibleUntil) {
+      if (player.shieldUp && shieldBlocks(player.position, player.cameraDirection, rayOrigin)) {
         // Shot connects but does nothing — let the client show a "blocked"
         // spark instead of blood so it doesn't look like the bullet vanished.
         server.to(playerId).emit('hitBlocked', { rayOrigin });
@@ -440,6 +445,7 @@ export class CombatService {
       // Mark dead and increment shooter's kill + victim's death in one transaction
       const multi = this.redisService.multi();
       multi.hset(key, 'isDead', 'true');
+      multi.hset(key, 'shieldUp', 'false');
       multi.hincrby(
         this.playerKey(roomId, shooter.id),
         'kills',

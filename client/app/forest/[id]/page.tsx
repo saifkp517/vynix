@@ -22,9 +22,11 @@ import RemoteOpponents from '@/components/game-components/opponents/RemoteOppone
 import HitImpact from '@/components/game-components/player/HitImpact';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
+import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
+import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getGraphicsLevel, getDprForLevel, getGrassCountForLevel } from '@/lib/graphicsSettings';
+import { getGraphicsLevel, getDprForLevel, getGrassCount, getGrassRadius } from '@/lib/graphicsSettings';
 
 interface Player {
   id: string;
@@ -49,6 +51,7 @@ const Game: React.FC = () => {
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const crosshairRef = useRef<{ triggerHit: (damage?: number) => void } | null>(null);
   const controlsRef = useRef<any>(null);
+  const isTouch = useIsTouch();
   const listenerRef = useRef<AudioListener>(new AudioListener());
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const killFeedRef = useRef<{ id: number; name: string; streak: number }[]>([]);
@@ -155,9 +158,14 @@ const Game: React.FC = () => {
 
 
   // Effects
+  // Touch devices request fullscreen on the first touch instead (TouchControls),
+  // since browsers only allow it from a user gesture.
   useEffect(() => {
-    document.documentElement.requestFullscreen?.();
-  }, []);
+    // useIsTouch is false on the first render, so also check the media query
+    // directly or phones would fire this (gesture-less, always rejected) too.
+    if (isTouch || window.matchMedia('(pointer: coarse)').matches) return;
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }, [isTouch]);
 
 
   useEffect(() => {
@@ -275,7 +283,11 @@ const Game: React.FC = () => {
 
   const graphicsLevel = useMemo(() => getGraphicsLevel(), []);
   const dpr = useMemo(() => getDprForLevel(graphicsLevel), [graphicsLevel]);
-  const grassCount = useMemo(() => getGrassCountForLevel(graphicsLevel), [graphicsLevel]);
+  // Read once, synchronously: useIsTouch starts false and flips after mount,
+  // which would build the desktop grass patch first and then rebuild it.
+  const isTouchDevice = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
+  const grassRadius = getGrassRadius();
+  const grassCount = useMemo(() => getGrassCount(graphicsLevel, isTouchDevice), [graphicsLevel, isTouchDevice]);
 
   const groundProps = useMemo(() => ({
     playerCenterRef,
@@ -285,7 +297,8 @@ const Game: React.FC = () => {
     onComponentStatusChange: handleComponentStatusChange,
     onAllComponentsLoaded: handleAllComponentsLoaded,
     grassCount,
-  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions, grassCount]);
+    grassRadius,
+  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions, grassCount, grassRadius]);
 
 
   // Calculated Values
@@ -297,6 +310,7 @@ const Game: React.FC = () => {
 
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
+      {isTouch && <RotateToLandscape />}
       {!isGroundLoaded && (
         <div className="fixed inset-0 z-50">
           <GameLoading />
@@ -311,7 +325,6 @@ const Game: React.FC = () => {
             playerCenterRef={playerCenterRef}
             cameraDirectionRef={cameraDirectionRef}
             playerDataRef={playerDataRef}
-            controlsRef={controlsRef}
             crosshairRef={crosshairRef}
             bulletsAvailable={30}
             explosionTimeout={3000}
@@ -344,7 +357,7 @@ const Game: React.FC = () => {
                 <pointLight position={[10, 10, 10]} intensity={1} />
                 <Ground {...groundProps}>
                   {/* Unmounted at game over: it re-captures the mouse on any click */}
-                  {!gameOver && <PointerLockControls ref={controlsRef} />}
+                  {!gameOver && !isTouch && <PointerLockControls ref={controlsRef} />}
                   <PlayerWithGroundHeight
                     obstacles={obstacles.current}
                     otherPlayers={playerDataRef}

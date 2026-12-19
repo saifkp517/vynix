@@ -5,6 +5,8 @@ import { TreeVisual, TreeColliders } from '../obstacles/Tree';
 import * as THREE from 'three';
 import type { Vegetation } from '@/app/types/types';
 import { useFrame } from '@react-three/fiber';
+import { useIsTouch } from '@/hooks/useIsTouch';
+import { getTreeRadius, getTreeRefreshDistance } from '@/lib/graphicsSettings';
 
 interface ForestProps {
   vegetationPositions: Vegetation[];
@@ -26,6 +28,12 @@ export const Forest: React.FC<ForestProps> = ({
 
   const [visibleVegetation, setVisibleVegetation] = useState<Map<string, Vegetation>>(new Map());
   const [, startTransition] = useTransition();
+  const isTouch = useIsTouch();
+  const radius = getTreeRadius(isTouch);
+  // Read inside the debounced timeout / frame loop, so keep the latest value
+  // in a ref instead of closing over a stale one.
+  const radiusRef = useRef(radius);
+  radiusRef.current = radius;
   const currentPosRef = useRef<[number, number, number]>([0, 0, 0]);
 
   const debounceTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
@@ -42,7 +50,7 @@ export const Forest: React.FC<ForestProps> = ({
     }
 
     debounceTimeoutRef.current = setTimeout(() => {
-      const RADIUS = 150;
+      const RADIUS = radiusRef.current;
       const RADIUS_SQUARED = RADIUS * RADIUS;
 
       const visible = vegetationPositions.filter((veg: Vegetation) => {
@@ -92,9 +100,12 @@ export const Forest: React.FC<ForestProps> = ({
   //generate forest initially
   const newCenterRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
 
+  // Runs on mount and again if the radius changes (e.g. touch detection
+  // resolving after the first render), rebuilding around the last centre.
   useEffect(() => {
-    handleUpdateForest(new THREE.Vector3(0, 0, 0));
-  }, [])
+    handleUpdateForest(newCenterRef.current.clone());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [radius])
 
   //update forest position as player moves
   const lastCheckRef = useRef(performance.now());
@@ -104,7 +115,7 @@ export const Forest: React.FC<ForestProps> = ({
 
     const now = performance.now();
     const checkInterval = 1000 / 60 * 50; // 5 frames ≈ 83.33ms
-    const innerRadius = 50;
+    const innerRadius = getTreeRefreshDistance(radiusRef.current);
 
     if (now - lastCheckRef.current >= checkInterval) {
       const distance = playerCenterRef.current.distanceTo(newCenterRef.current);
@@ -128,6 +139,7 @@ export const Forest: React.FC<ForestProps> = ({
       <TreeVisual
         positions={visibleTrees}
         getGroundHeight={getGroundHeight}
+        showRoots={!isTouch}
         key="trees"
       />
       <TreeColliders

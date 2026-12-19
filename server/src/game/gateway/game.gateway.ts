@@ -1,3 +1,4 @@
+import { corsOrigins } from '../../cors-origins';
 import {
     ConnectedSocket,
     MessageBody,
@@ -40,11 +41,7 @@ interface ShootPayload {
 @Injectable()
 @WebSocketGateway({
     cors: {
-        origin: [
-            'http://localhost:3000',
-            'https://vynix-kohl.vercel.app',
-	    'https://zentra-io.vercel.app',
-        ],
+        origin: corsOrigins,
         credentials: true,
     },
 })
@@ -303,14 +300,15 @@ export class GameGateway
         );
     }
 
-    @SubscribeMessage('useAbility')
-    async handleUseAbility(
+    @SubscribeMessage('setShield')
+    async handleSetShield(
         @ConnectedSocket() socket: PlayerSocket,
-        @MessageBody() payload: { roomId: string },
+        @MessageBody() payload: { roomId: string; up: boolean },
     ) {
-        await this.combatService.activateInvincibility(
+        await this.combatService.setShield(
             payload.roomId,
             socket.id,
+            payload.up === true,
             this.server,
         );
     }

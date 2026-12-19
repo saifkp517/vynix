@@ -1,10 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, ChevronRight, Monitor } from "lucide-react";
+import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
+import { requestGameFullscreen } from "@/lib/fullscreen";
+import { SensitivitySlider } from "@/components/settings/SensitivitySlider";
+import { useIsTouch } from "@/hooks/useIsTouch";
 import {
   MIN_GRAPHICS_LEVEL,
   MAX_GRAPHICS_LEVEL,
@@ -18,9 +21,8 @@ const LOBBY_TIPS = [
   "Staying away from fire for a while increases health over time.",
   "Try jumping on canopies to ambush enemies.",
   "Sometimes hits may not be detected on the system, due to network lag.",
-  "Right click to activate mira red dot for aiming.",
   "Press C to chat with players in the room.",
-  "Use Q to activate invincibility.",
+  "Hold right mouse (or the shield button on touch) to raise your shield. It blocks hits from the front, but you can't shoot and you move slower.",
 ];
 
 // The forest key art + darkening scrim behind the menu and the desktop-only gate.
@@ -42,29 +44,9 @@ function ArenaBackdrop() {
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black/60";
 
-// Touch-only devices (phones/tablets) can't play — the game needs keyboard +
-// mouse. Pure CSS media query, so there's no SSR flash and no UA sniffing.
-function DesktopOnlyGate() {
-  return (
-    <div className="hidden [@media(hover:none)_and_(pointer:coarse)]:flex fixed inset-0 z-[100] items-center justify-center px-6 bg-black">
-      <ArenaBackdrop />
-      <div className="relative z-10 max-w-sm w-full rounded-3xl border border-white/10 bg-white/[0.04] backdrop-blur-xl p-8 text-center">
-        <Monitor className="mx-auto h-10 w-10 text-emerald-400" />
-        <h1 className="mt-5 font-display text-2xl font-semibold text-white">
-          Zentra<span className="text-emerald-400">.io</span> is desktop only
-        </h1>
-        <p className="mt-3 text-sm text-neutral-300 leading-relaxed">
-          The arena needs a keyboard and mouse. Hop on a laptop or desktop to drop in.
-        </p>
-      </div>
-    </div>
-  );
-}
-
 export default function GameLoadoutMenu() {
   return (
     <>
-      <DesktopOnlyGate />
       <GameLoadoutMenuInner />
     </>
   );
@@ -107,7 +89,12 @@ function GameLoadoutMenuInner() {
 
   const handleMatchmaking = () => {
     if (isMatchMaking) cancelMatch();
-    else findMatch(username);
+    else {
+      // The tap is a real user gesture before the match starts: go fullscreen
+      // + landscape now on touch devices (desktop requests it in the game page).
+      if (window.matchMedia('(pointer: coarse)').matches) requestGameFullscreen();
+      findMatch(username);
+    }
   };
 
   return (
@@ -356,6 +343,7 @@ function GraphicsSettingsCard({
 
   const range = MAX_GRAPHICS_LEVEL - MIN_GRAPHICS_LEVEL;
   const fill = (level - MIN_GRAPHICS_LEVEL) / range;
+  const isTouch = useIsTouch();
 
   return (
     <div
@@ -405,13 +393,34 @@ function GraphicsSettingsCard({
         />
       </div>
 
+      {/* Controls: sensitivity applies instantly (no reload, no next-match wait) */}
+      <div className="px-6 pt-4 pb-2">
+        <p className="text-[10px] uppercase tracking-[0.18em] text-neutral-400 font-medium">
+          Controls
+        </p>
+      </div>
+      <div className="h-px mx-6 bg-white/[0.08]" />
+      <div className="py-1">
+        {isTouch ? (
+          <>
+            <SensitivitySlider kind="touch" label="Touch look sensitivity" />
+            <SensitivitySlider kind="mouse" label="Mouse look sensitivity" />
+          </>
+        ) : (
+          <>
+            <SensitivitySlider kind="mouse" label="Mouse look sensitivity" />
+            <SensitivitySlider kind="touch" label="Touch look sensitivity" />
+          </>
+        )}
+      </div>
+
       {/* Footer */}
       <div className="flex items-center justify-between px-6 py-4 border-t border-white/[0.08] bg-black/20">
         <p className="text-[10px] text-neutral-400 font-normal">
-          Lower quality gives higher FPS
+          Quality: lower = higher FPS. Sensitivity: instant
         </p>
         <p className="text-[10px] text-neutral-500 font-normal">
-          Applies next match
+          Quality applies next match
         </p>
       </div>
     </div>

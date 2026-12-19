@@ -5,7 +5,7 @@
 //   playerWalking            TPP       { userId }
 //   playerStopped            TPP       { userId }
 //   shoot                    Gun       { userId, shootObject, roomId }
-//   useAbility               GameInfo  { roomId }
+//   setShield                TPP       { roomId, up }
 //   sendMessage              GameInfo  { roomId, userId, message }
 //   ping-check               page.tsx  startTime
 
@@ -50,10 +50,10 @@ export function emitShoot(userId: string, shootObject: unknown) {
   send('shoot', { userId, shootObject, roomId });
 }
 
-export function emitUseAbility() {
-  const roomId = currentRoomId('useAbility');
+export function emitSetShield(up: boolean) {
+  const roomId = currentRoomId('setShield');
   if (!roomId) return;
-  send('useAbility', { roomId });
+  send('setShield', { roomId, up });
 }
 
 export function emitSendMessage(userId: string, message: string) {

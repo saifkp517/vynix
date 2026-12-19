@@ -2,18 +2,22 @@
 // here by useArenaSocket via useGameInfoStore; outbound emits go through
 // lib/arenaEmit.ts. This file no longer touches the socket directly.
 import React, { RefObject, useEffect, useState, useRef } from 'react';
-import { Heart, Target, MessageCircle, X, Skull } from 'lucide-react';
+import { Heart, Target, MessageCircle, Shield, Users, Settings, X } from 'lucide-react';
 import { Vector3 } from 'three';
 
-import { emitUseAbility, emitSendMessage } from '@/lib/arenaEmit';
+import { emitSendMessage } from '@/lib/arenaEmit';
+import { setInputUiBlocked } from '@/lib/input';
 import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
 import GameOverScreen from './GameOverScreen';
+import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
+import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
+import { useIsTouch } from '@/hooks/useIsTouch';
 
 interface Player {
   socketId: string;
@@ -29,7 +33,6 @@ interface Player {
 }
 
 interface GameInfoProps {
-  controlsRef?: RefObject<any>;
   crosshairRef: RefObject<any>;
   grenadeCoolDownRef: RefObject<boolean>;
   bulletsAvailable: number;
@@ -54,18 +57,19 @@ interface HitEffect {
 const LOW_HEALTH_THRESHOLD = 80;
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
-  ({ controlsRef, crosshairRef, bulletsAvailable, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
+  ({ crosshairRef, bulletsAvailable, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
     const userid = usePlayerStore((s) => s.socketId);
+    const isTouch = useIsTouch();
 
     // Server-pushed HUD state — useArenaSocket writes these into
     // useGameInfoStore on 'hit' / 'healthRegen' / 'playerRespawned' /
-    // 'abilityActivated' / 'playerDead' / 'receiveMessage'. Nothing here
+    // 'playerDead' / 'receiveMessage'. Nothing here
     // calls socket.on any more.
     const healthInfo = useGameInfoStore((s) => s.health);
     const killerName = useGameInfoStore((s) => s.killerName);
-    const abilityState = useGameInfoStore((s) => s.abilityState);
+    const shieldUp = useGameInfoStore((s) => s.shieldUp);
     const chatMessages = useGameInfoStore((s) => s.chatMessages);
     const hitSeq = useGameInfoStore((s) => s.hitSeq);
 
@@ -82,6 +86,13 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const [pingInfo, setPingInfo] = useState(0);
     const [showScoreboard, setShowScoreboard] = useState(false);
     const [showChat, setShowChat] = useState(false);
+    const [showSettings, setShowSettings] = useState(false);
+    // On desktop the mouse is pointer-locked; release it so the panel's
+    // slider can be used. Clicking outside the panel to close it re-locks.
+    const openSettings = () => {
+      if (document.pointerLockElement) document.exitPointerLock();
+      setShowSettings(true);
+    };
     const [chatMessage, setChatMessage] = useState('');
     const chatInputRef = useRef<HTMLInputElement>(null);
     const [hitEffects, setHitEffects] = useState<HitEffect[]>([]);
@@ -103,8 +114,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       }, newHitEffect.duration);
     };
 
-    // Invincibility ability — timestamps come from the server (activateInvincibility
-    // in CombatService), so cooldown can't be spoofed by editing local state.
     const [now, setNow] = useState(Date.now());
     // Server sends startTime/duration once on 'gameStarted', caught by
     // useMatchmaking on the lobby page (before this component mounts) and
@@ -113,7 +122,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const matchTiming = useRoomStore((state) => state.matchTiming);
 
     useEffect(() => {
-      const interval = setInterval(() => setNow(Date.now()), 100);
+      const interval = setInterval(() => setNow(Date.now()), 250);
       return () => clearInterval(interval);
     }, []);
 
@@ -121,23 +130,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       ? Math.max(0, matchTiming.startTime + matchTiming.duration - now)
       : null;
 
-    const isInvincible = now < abilityState.invincibleUntil;
-    const abilityCooldownRemainingMs = Math.max(0, abilityState.cooldownUntil - now);
-    const abilityReady = abilityCooldownRemainingMs <= 0;
-
-    useEffect(() => {
-      if (gameOver) return;
-      const handleAbilityKeyDown = (event: KeyboardEvent) => {
-        if (event.key.toLowerCase() === 'q' && !showChat) {
-          emitUseAbility();
-        }
-      };
-      window.addEventListener('keydown', handleAbilityKeyDown);
-      return () => window.removeEventListener('keydown', handleAbilityKeyDown);
-    }, [showChat, gameOver]);
-
     const ammo = useGameInfoStore((state) => state.ammo);
-    const isScoped = useGameInfoStore((state) => state.isScoped);
 
     useEffect(() => {
       const interval = setInterval(() => {
@@ -147,28 +140,19 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return () => clearInterval(interval);
     }, []);
 
-    // Helper function to unlock controls
-    const unlockControls = () => {
-      console.log("lock controls called")
-      if (controlsRef?.current && controlsRef.current.isLocked) {
-        controlsRef.current.isLocked = false;
-      }
-    };
-
-    // Helper function to lock controls
-    const lockControls = () => {
-      console.log("lock controls called")
-      if (controlsRef?.current && !controlsRef.current.isLocked && !showChat && !showScoreboard) {
-        controlsRef.current.isLocked = true;
-      }
-    };
+    // Gameplay input is off while chat or the scoreboard is open and once the
+    // match is over (lib/input also drops it while the player is dead).
+    useEffect(() => {
+      // The scoreboard is an overlay you glance at, so it doesn't stop movement.
+      setInputUiBlocked(showChat || showSettings || gameOver);
+      return () => setInputUiBlocked(false);
+    }, [showChat, showSettings, gameOver]);
 
     const handleSendMessage = () => {
       if (chatMessage.trim()) {
         emitSendMessage(userid, chatMessage.trim());
         setChatMessage('');
         setShowChat(false);
-        setTimeout(lockControls, 50);
       }
     };
 
@@ -178,7 +162,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         if (event.key.toLowerCase() === 'c' && !showChat) {
           event.preventDefault();
           event.stopPropagation();
-          unlockControls();
           setShowChat(true);
           setChatMessage('');
           setTimeout(() => {
@@ -188,27 +171,30 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         else if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          if (showChat) {
+          if (showSettings) {
+            setShowSettings(false);
+          } else if (showChat) {
             setShowChat(false);
             setChatMessage('');
-            setTimeout(lockControls, 50);
-          } else if (showScoreboard) {
+              } else if (showScoreboard) {
             setShowScoreboard(false);
-            setTimeout(lockControls, 50);
-          }
+              }
         }
         else if (event.key === 'Tab') {
+          // Hold to show; the keyup listener below hides it again.
           event.preventDefault();
           event.stopPropagation();
-          setShowScoreboard((prev) => {
-            return !prev;
-          });
+          if (!event.repeat) setShowScoreboard(true);
+        }
+        else if (event.key.toLowerCase() === 'p' && !showChat) {
+          event.preventDefault();
+          event.stopPropagation();
+          openSettings();
         }
         else if (event.key === 'Enter' && showChat) {
           event.preventDefault();
           event.stopPropagation();
           handleSendMessage();
-          unlockControls();
           return;
         }
 
@@ -217,12 +203,21 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         }
       };
 
+      const handleKeyUp = (event: KeyboardEvent) => {
+        if (event.key === 'Tab') {
+          event.preventDefault();
+          setShowScoreboard(false);
+        }
+      };
+
       document.addEventListener('keydown', handleKeyDown, { capture: true });
+      document.addEventListener('keyup', handleKeyUp, { capture: true });
 
       return () => {
         document.removeEventListener('keydown', handleKeyDown, { capture: true });
+        document.removeEventListener('keyup', handleKeyUp, { capture: true });
       };
-    }, [showChat, showScoreboard, chatMessage, handleSendMessage, gameOver]);
+    }, [showChat, showScoreboard, showSettings, chatMessage, handleSendMessage, gameOver]);
 
     const getPingColor = (ping: number) => {
       if (ping < 50) return 'text-emerald-400';
@@ -319,17 +314,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           />
         )}
 
-        {/* Invincibility shield — cyan edge glow, mirrors the low-health vignette
-            so it reads instantly as "protected" rather than competing with it. */}
-        {isInvincible && (
-          <div
-            className="fixed inset-0 pointer-events-none z-46"
-            style={{
-              background: `radial-gradient(ellipse at center, transparent 55%, rgba(56, 189, 248, 0.55) 100%)`,
-            }}
-          />
-        )}
-
         {/* Hit Effects Overlay */}
         {hitEffects.map(effect => (
           <HitAnimation key={effect.id} effect={effect} />
@@ -363,7 +347,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         {/* Match Timer - Top Center */}
         {matchTimeRemainingMs !== null && (
           <div className="fixed top-2 left-1/2 transform -translate-x-1/2 z-30">
-            <div className="bg-black/30 backdrop-blur-sm rounded-full px-3 py-1">
+            <div className="bg-black/50 rounded-full px-3 py-1">
               <span className="text-sm font-medium text-white/90 tabular-nums">
                 {String(Math.floor(matchTimeRemainingMs / 60000)).padStart(2, '0')}:
                 {String(Math.floor((matchTimeRemainingMs % 60000) / 1000)).padStart(2, '0')}
@@ -382,7 +366,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
               cameraDirectionRef={cameraDirectionRef}
             />
           )}
-          <div className="flex items-center space-x-2 bg-black/30 backdrop-blur-sm rounded-full px-3 py-1">
+          <div className="flex items-center space-x-2 bg-black/50 rounded-full px-3 py-1">
             <div className="flex items-end space-x-0.5">
               {getPingBars(pingInfo)}
             </div>
@@ -397,7 +381,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           <div className="fixed bottom-20 left-4 z-20 pointer-events-none">
             <div className="space-y-1 max-w-xs">
               {getRecentMessages().map((msg) => (
-                <div key={msg.id} className="bg-black/20 backdrop-blur-sm rounded px-2 py-1 text-xs transition-opacity duration-300">
+                <div key={msg.id} className="bg-black/50 rounded px-2 py-1 text-xs transition-opacity duration-300">
                   <span className="font-medium text-white/70">
                     {msg.playerName}:
                   </span>
@@ -408,9 +392,9 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         )}
 
-        {/* Bottom Center Bar - Ammo, Invincibility Ability, Chat */}
+        {/* Bottom Center Bar - Ammo, Shield, Chat */}
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
-          <div className="flex items-center space-x-3 bg-black/30 backdrop-blur-sm rounded-full px-4 py-1.5">
+          <div className="flex items-center space-x-3 bg-black/50 rounded-full px-4 py-1.5">
             <div className="flex items-center space-x-2">
               <Target size={14} className="text-orange-400" />
               <span className="text-sm font-bold text-white/90 tabular-nums">{ammo}</span>
@@ -421,28 +405,9 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
             <div className="w-px h-4 bg-white/15" />
 
             <div className="flex items-center space-x-1.5">
-              <div
-                className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center text-[9px] font-bold ${
-                  isInvincible
-                    ? 'border-sky-400 bg-sky-400/30 text-sky-200'
-                    : abilityReady
-                      ? 'border-white/60 text-white/80'
-                      : 'border-white/20 text-white/30'
-                }`}
-              >
-                Q
-              </div>
-              <span className="text-xs text-white/50">activate invincibility</span>
-              <span
-                className={`text-xs font-bold tabular-nums ${
-                  isInvincible ? 'text-sky-300' : abilityReady ? 'text-white/80' : 'text-white/40'
-                }`}
-              >
-                {isInvincible
-                  ? `${Math.ceil((abilityState.invincibleUntil - now) / 1000)}s`
-                  : abilityReady
-                    ? 'READY'
-                    : `${Math.ceil(abilityCooldownRemainingMs / 1000)}s`}
+              <Shield size={14} className={shieldUp ? 'text-sky-300' : 'text-white/40'} />
+              <span className={`text-xs ${shieldUp ? 'font-bold text-sky-300' : 'text-white/50'}`}>
+                {shieldUp ? 'SHIELD UP' : isTouch ? 'hold shield' : 'hold right mouse'}
               </span>
             </div>
 
@@ -460,7 +425,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 w-96 z-40">
             <div className="mb-2 space-y-1 max-h-32 overflow-y-auto">
               {chatMessages.slice(-4).map((msg) => (
-                <div key={msg.id} className="bg-black/60 backdrop-blur-sm rounded px-2 py-1 text-xs">
+                <div key={msg.id} className="bg-black/60 rounded px-2 py-1 text-xs">
                   <span className="font-medium">
                     {msg.playerName}:
                   </span>
@@ -469,7 +434,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
               ))}
             </div>
 
-            <div className="bg-black/80 backdrop-blur-sm rounded-lg p-2 border border-white/20">
+            <div className="bg-black/80 rounded-lg p-2 border border-white/20">
               <input
                 ref={chatInputRef}
                 type="text"
@@ -483,8 +448,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                 }}
                 onFocus={() => {
                   console.log('Input focused');
-                  unlockControls();
-                }}
+                        }}
                 onBlur={() => console.log('Input blurred')}
                 placeholder="Say something..."
                 className="w-full bg-transparent text-white text-sm placeholder-white/50 focus:outline-none"
@@ -498,7 +462,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
             killcam (spectating whoever killed you) stays visible behind it */}
         {isPlayerDead?.current && (
           <div className="fixed top-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none">
-            <div className="bg-black/60 backdrop-blur-sm rounded-lg px-5 py-2.5 border border-red-500/30 flex items-center gap-2.5">
+            <div className="bg-black/60 rounded-lg px-5 py-2.5 border border-red-500/30 flex items-center gap-2.5">
               <div className="w-3.5 h-3.5 border-2 border-red-400/30 border-t-red-500 rounded-full animate-spin" />
               <h1 className="text-white text-sm font-light tracking-wide">
                 Eliminated{killerName ? <span className="text-white/60"> by {killerName}</span> : null}
@@ -507,73 +471,89 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         )}
 
-        {/* Crosshair — stays mounted (so youHit still reaches it) but visually
-            hidden behind the scope overlay while scoped in */}
-        {
-          !isPlayerDead?.current && (
-            <Crosshair ref={crosshairRef} hidden={isScoped} />
-          )
-        }
+        {/* Crosshair */}
+        {!isPlayerDead?.current && <Crosshair ref={crosshairRef} />}
 
-        {/* Laser sight overlay — tiny glowing red dot inside a wide gun-mounted
-            reflex sight housing. viewBox is 100x100 with "slice" scaling, so
-            the visible area only spans out to r=50 on the shorter screen
-            axis — the housing has to live inside that or it renders
-            off-screen (which is what a much larger radius here did before). */}
-        {isScoped && !isPlayerDead?.current && (
-          <div className="fixed inset-0 z-40 pointer-events-none">
-            <svg
-              width="100%"
-              height="100%"
-              viewBox="0 0 100 100"
-              preserveAspectRatio="xMidYMid slice"
-              className="absolute inset-0"
+        {/* Touch controls + chat/scoreboard shortcuts (no keyboard on touch) */}
+        {isTouch && (
+          <>
+            <TouchControls />
+            <div
+              className="fixed z-40 flex gap-2"
+              style={{ top: 'calc(env(safe-area-inset-top) + 0.5rem)', left: '50%', transform: 'translateX(-50%) translateY(2.25rem)' }}
             >
-              <defs>
-                <filter id="dotGlow" x="-400%" y="-400%" width="900%" height="900%">
-                  <feGaussianBlur stdDeviation="0.5" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-              <radialGradient id="housingBevel" cx="50%" cy="50%" r="50%">
-                <stop offset="62%" stopColor="rgba(0,0,0,0)" />
-                <stop offset="80%" stopColor="rgba(15,15,15,0.65)" />
-                <stop offset="100%" stopColor="rgba(0,0,0,0.95)" />
-              </radialGradient>
-              <linearGradient id="housingRim" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#3a3a3a" />
-                <stop offset="50%" stopColor="#111" />
-                <stop offset="100%" stopColor="#050505" />
-              </linearGradient>
+              <button
+                type="button"
+                aria-label="Chat"
+                className="w-10 h-10 rounded-full bg-black/40 border border-white/20 flex items-center justify-center text-white/80 active:bg-white/20"
+                onClick={() => {
+                  setShowChat((prev) => !prev);
+                  setChatMessage('');
+                }}
+              >
+                <MessageCircle size={18} />
+              </button>
+              <button
+                type="button"
+                aria-label="Scoreboard"
+                className="w-10 h-10 rounded-full bg-black/40 border border-white/20 flex items-center justify-center text-white/80 active:bg-white/20"
+                onClick={() => setShowScoreboard((prev) => !prev)}
+              >
+                <Users size={18} />
+              </button>
 
-              {/* Housing tube — darkens off well outside the reticle so it
-                  frames the edges of the view without ever touching the
-                  aiming area around the dot. */}
-              <circle cx="50" cy="50" r="50" fill="url(#housingBevel)" />
-
-              {/* Outer rim of the sight tube */}
-              <circle cx="50" cy="50" r="46" fill="none" stroke="url(#housingRim)" strokeWidth="5" />
-              <circle cx="50" cy="50" r="43" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="0.4" />
-
-              {/* Two mounting posts top/bottom, thin enough to stay clear of
-                  the reticle and any reasonable aim adjustment */}
-              <rect x="48.5" y="0" width="3" height="8" fill="url(#housingRim)" />
-              <rect x="48.5" y="92" width="3" height="8" fill="url(#housingRim)" />
-              <circle cx="50" cy="3" r="1" fill="#4a4a4a" />
-              <circle cx="50" cy="97" r="1" fill="#4a4a4a" />
-
-              {/* Reticle */}
-              <circle cx="50" cy="50" r="1.4" fill="none" stroke="rgba(255,32,32,0.4)" strokeWidth="0.12" />
-              <g filter="url(#dotGlow)">
-                <circle cx="50" cy="50" r="0.22" fill="#ff2020" />
-              </g>
-            </svg>
-          </div>
+            </div>
+          </>
         )}
 
+
+        {/* Settings: gear at top centre on every device (P on desktop). */}
+        <div
+          className="fixed z-40"
+          style={isTouch
+            ? { top: 'calc(env(safe-area-inset-top) + 0.5rem)', left: 'calc(50% + 52px)', transform: 'translateY(2.25rem)' }
+            : { top: '3.25rem', left: '50%', transform: 'translateX(-50%)' }}
+        >
+          <button
+            type="button"
+            aria-label="Settings"
+            title={isTouch ? 'Settings' : 'Settings (P)'}
+            className="w-10 h-10 rounded-full bg-black/40 border border-white/20 flex items-center justify-center text-white/80 hover:bg-white/20 active:bg-white/20"
+            // Stop the click reaching the document, where PointerLockControls
+            // would immediately re-lock the mouse.
+            onClick={(e) => { e.stopPropagation(); openSettings(); }}
+          >
+            <Settings size={18} />
+          </button>
+        </div>
+            {showSettings && (
+              <div
+                className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3"
+                onClick={() => setShowSettings(false)}
+              >
+                <div
+                  role="dialog"
+                  aria-label="Settings"
+                  className="w-full max-w-sm max-h-[calc(100svh-1.5rem)] overflow-y-auto rounded-2xl border border-white/10 bg-neutral-900/95"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between px-6 pt-4">
+                    <span className="text-[11px] uppercase tracking-[0.2em] text-white font-medium">Settings</span>
+                    <button
+                      type="button"
+                      aria-label="Close settings"
+                      className="p-2 rounded-full active:bg-white/10"
+                      onClick={() => setShowSettings(false)}
+                    >
+                      <X size={18} className="text-neutral-300" />
+                    </button>
+                  </div>
+                  {isTouch
+                    ? <SensitivitySlider kind="touch" label="Touch look sensitivity" />
+                    : <SensitivitySlider kind="mouse" label="Mouse look sensitivity" />}
+                </div>
+              </div>
+            )}
 
         {/* Room Info - Subtle Bottom Left */}
         <div className="fixed bottom-2 left-2 z-30">

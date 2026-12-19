@@ -8,7 +8,7 @@ import { Raycaster, Vector3, Mesh, Group } from 'three';
 
 
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
-import { usePlayerInput } from '@/hooks/usePlayerInput';
+import { consumeReload, isFiring } from '@/lib/input';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { emitShoot } from '@/lib/arenaEmit';
 import { playSound } from '@/lib/sound';
@@ -81,7 +81,6 @@ const Gun: React.FC<GunProps> = ({
 
 
   //these vars are used to prevent infinite shoot loop
-  const isTriggerHeld = useRef(false);
   const lastFireTime = useRef(0);
   const fireRateMs = 120;
 
@@ -272,17 +271,6 @@ const Gun: React.FC<GunProps> = ({
     instancedTrails.current.instanceColor!.needsUpdate = true;
   };
 
-  // Integrate with usePlayerInput
-  usePlayerInput({
-    onJump: () => { },
-    onGrenade: () => { },
-    onLeftMouseDown: () => { isTriggerHeld.current = true },
-    onRightMouseDown: () => { },
-    onLeftMouseUp: () => { isTriggerHeld.current = false },
-    onRightMouseUp: () => { },
-    setMoveState: () => { },
-  });
-
   const shootBullet = () => {
     if (isReloading.current) return;
 
@@ -357,22 +345,13 @@ const Gun: React.FC<GunProps> = ({
     }, 2000);
   };
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'r' && !isReloading.current) {
-        reload();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [ammo, maxAmmo, resetAmmo]);
-
   useFrame((state, delta) => {
     // Killcam takes the camera far away from the (frozen) local player body
     // while dead — without this the gun keeps snapping to face wherever the
     // camera now is, since this useFrame isn't otherwise gated by death.
     if (playerDeadRef?.current) return;
+
+    if (consumeReload()) reload();
 
     if (gunRef.current && camera) {
       gunRef.current.lookAt(camera.position.clone());
@@ -474,7 +453,8 @@ const Gun: React.FC<GunProps> = ({
     }
 
 
-    if (isTriggerHeld.current && !isReloading.current) {
+    // No shooting while the shield is up.
+    if (isFiring() && !useGameInfoStore.getState().shieldUp && !isReloading.current) {
       const now = performance.now();
       if (now - lastFireTime.current >= fireRateMs) {
         shootBullet();

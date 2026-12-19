@@ -11,6 +11,7 @@ import { useRoomStore } from "@/hooks/useRoomStore";
 import { Sky } from "@react-three/drei";
 import { Mountains } from "../elements/Mountains";
 import { RainEffect } from "../elements/Rain";
+import { getGraphicsLevel, getRainSettings } from "@/lib/graphicsSettings";
 import TallGrass from "../elements/Grass";
 import Loot from "../player/Loot";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
@@ -107,6 +108,7 @@ type GroundProps = {
   onAllComponentsLoaded?: () => void;
   onComponentStatusChange?: (componentName: string, status: 'loading' | 'loaded' | 'failed' | 'unloaded', details?: { loadTime?: number; error?: string }) => void;
   grassCount?: number;
+  grassRadius?: number;
 };
 
 // Enhanced ForestWrapper with logging
@@ -237,7 +239,8 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
   playerCenterRef,
   onAllComponentsLoaded,
   onComponentStatusChange,
-  grassCount
+  grassCount,
+  grassRadius
 }, ref) => {
 
   const componentsToTrack = [
@@ -309,6 +312,10 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
   const materialRef = useRef<THREE.MeshStandardMaterial>(null);
   // Server-pushed via 'updateForest'; useArenaSocket writes it into the store.
   const targetPosition = useRoomStore((s) => s.forestTarget);
+  const rain = useMemo(
+    () => getRainSettings(getGraphicsLevel(), window.matchMedia('(pointer: coarse)').matches),
+    []
+  );
   const initializedRef = useRef(false);
 
   // Main component logging
@@ -539,11 +546,11 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
 
       {/* Enhanced Rain Effect */}
       <EnhancedRainEffect
-        count={500}
+        count={rain.count}
         size={0.3}
         color="#A9CCE3"
         intensity={8}
-        area={300}
+        area={rain.area}
         center={targetPosition}
         playerCenterRef={playerCenterRef}
       />
@@ -565,6 +572,7 @@ const GroundBase = forwardRef<THREE.Mesh, GroundProps>(({
           getGroundHeight={getGroundHeight}
           playerCenterRef={playerCenterRef}
           count={grassCount}
+          radius={grassRadius}
         />
       </Suspense>
 

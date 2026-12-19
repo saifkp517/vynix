@@ -1,5 +1,6 @@
 import React, { RefObject, useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
+import { useIsTouch } from "@/hooks/useIsTouch";
 
 
 interface RadarUIProps {
@@ -21,8 +22,10 @@ export const RadarUI: React.FC<RadarUIProps> = ({
   cameraDirectionRef
 }) => {
 
-  // Radar dimensions
-  const radarSize = 180;
+  // Radar dimensions. Phones are ~360-410px tall in landscape, so the radar
+  // shrinks and moves to the top-right (under the ping pill) there.
+  const isTouch = useIsTouch();
+  const radarSize = isTouch ? 96 : 180;
   const radius = radarSize / 2;
   const maxWorldDistance = 500; // Max distance shown on radar
 
@@ -123,7 +126,14 @@ export const RadarUI: React.FC<RadarUIProps> = ({
 
 
   return (
-    <div className="fixed bottom-4 right-4 select-none">
+    <div
+      className={`fixed select-none ${isTouch ? 'pointer-events-none' : 'bottom-4 right-4'}`}
+      style={
+        isTouch
+          ? { top: 'calc(env(safe-area-inset-top) + 2.75rem)', right: 'calc(env(safe-area-inset-right) + 0.5rem)' }
+          : undefined
+      }
+    >
 
       {/* Main radar display */}
       <div
@@ -165,44 +175,41 @@ export const RadarUI: React.FC<RadarUIProps> = ({
         {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
           <div
             key={angle}
-            className="absolute w-0.5 h-4 bg-green-300/60"
+            className={`absolute w-0.5 bg-green-300/60 ${isTouch ? 'h-2' : 'h-4'}`}
             style={{
               top: 8,
               left: '50%',
-              transformOrigin: '50% 82px',
+              transformOrigin: `50% ${radius - 8}px`,
               transform: `translateX(-50%) rotate(${angle}deg)`,
             }}
           />
         ))}
 
-        {/* Compass labels */}
-        <div
-          className="absolute text-green-300 text-sm font-bold font-mono"
-          style={{ top: -25, left: '50%', transform: 'translateX(-50%)' }}
-        >
-          N
-        </div>
-        <div
-          className="absolute text-green-300 text-sm font-bold font-mono"
-          style={{ bottom: -25, left: '50%', transform: 'translateX(-50%)' }}
-        >
-          S
-        </div>
-        <div
-          className="absolute text-green-300 text-sm font-bold font-mono"
-          style={{ left: -25, top: '50%', transform: 'translateY(-50%)' }}
-        >
-          W
-        </div>
-        <div
-          className="absolute text-green-300 text-sm font-bold font-mono"
-          style={{ right: -25, top: '50%', transform: 'translateY(-50%)' }}
-        >
-          E
-        </div>
-
-
-
+        {/* Compass labels: outside the ring on desktop, tucked inside on phones */}
+        {(['N', 'S', 'W', 'E'] as const).map((label) => {
+          const pos: React.CSSProperties = isTouch
+            ? {
+                N: { top: 10, left: '50%', transform: 'translateX(-50%)' },
+                S: { bottom: 10, left: '50%', transform: 'translateX(-50%)' },
+                W: { left: 10, top: '50%', transform: 'translateY(-50%)' },
+                E: { right: 10, top: '50%', transform: 'translateY(-50%)' },
+              }[label]
+            : {
+                N: { top: -25, left: '50%', transform: 'translateX(-50%)' },
+                S: { bottom: -25, left: '50%', transform: 'translateX(-50%)' },
+                W: { left: -25, top: '50%', transform: 'translateY(-50%)' },
+                E: { right: -25, top: '50%', transform: 'translateY(-50%)' },
+              }[label];
+          return (
+            <div
+              key={label}
+              className={`absolute text-green-300 font-bold font-mono ${isTouch ? 'text-[8px] leading-none' : 'text-sm'}`}
+              style={pos}
+            >
+              {label}
+            </div>
+          );
+        })}
 
         {/* My player (center dot) */}
         <div
@@ -217,10 +224,12 @@ export const RadarUI: React.FC<RadarUIProps> = ({
         {radarPlayers.map(({ playerId, x, y }) => (
           <div
             key={playerId}
-            className="absolute w-0.5 h-0.5 bg-red-500 rounded-full border border-red-300
-           shadow-[0_0_15px_5px_rgba(255,0,0,0.9),0_0_30px_10px_rgba(255,0,0,0.6),0_0_45px_15px_rgba(255,0,0,0.3)]
-           before:absolute before:inset-0 before:rounded-full before:bg-red-500
-           before:shadow-[0_0_20px_8px_rgba(255,0,0,0.8)] before:animate-ping"
+            className={`absolute w-0.5 h-0.5 bg-red-500 rounded-full border border-red-300
+           before:absolute before:inset-0 before:rounded-full before:bg-red-500 before:animate-ping ${
+             isTouch
+               ? 'shadow-[0_0_6px_2px_rgba(255,0,0,0.9)] before:shadow-[0_0_8px_3px_rgba(255,0,0,0.8)]'
+               : 'shadow-[0_0_15px_5px_rgba(255,0,0,0.9),0_0_30px_10px_rgba(255,0,0,0.6),0_0_45px_15px_rgba(255,0,0,0.3)] before:shadow-[0_0_20px_8px_rgba(255,0,0,0.8)]'
+           }`}
             style={{
               left: radius + x - 6,
               top: radius + y - 6,
@@ -231,11 +240,13 @@ export const RadarUI: React.FC<RadarUIProps> = ({
         ))}
 
         {/* Range indicator */}
-        <div
-          className="absolute bottom-2 left-2 text-green-300 text-xs font-mono bg-black/70 px-2 py-1 rounded"
-        >
-          {maxWorldDistance}m
-        </div>
+        {!isTouch && (
+          <div
+            className="absolute bottom-2 left-2 text-green-300 text-xs font-mono bg-black/70 px-2 py-1 rounded"
+          >
+            {maxWorldDistance}m
+          </div>
+        )}
 
         {/* CSS for animations */}
         <style>

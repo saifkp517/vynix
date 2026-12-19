@@ -6,6 +6,7 @@ import { Vector3 } from 'three';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { sortByScore } from './sortByScore';
+import { useIsTouch } from '@/hooks/useIsTouch';
 
 interface ScoreboardProps {
   roomId: string | null;
@@ -35,6 +36,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
   onToggle,
   onClose,
 }) => {
+  const isTouch = useIsTouch();
   const killFeed = useRoomStore((s) => s.killFeed);
 
   const handleToggle = () => {
@@ -85,19 +87,19 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
       <div className="fixed left-0 top-1/2 transform -translate-y-1/2 z-30">
         <button
           onClick={handleToggle}
-          className="bg-black/30 backdrop-blur-sm p-2 rounded-r-lg border-r border-white/10 hover:bg-black/50 transition-colors"
+          className="bg-black/50 p-2 rounded-r-lg border-r border-white/10 hover:bg-black/50 transition-colors"
         >
           <Users size={16} className="text-white/70" />
         </button>
       </div>
 
       {/* Kill Feed - Right Side */}
-      <div className="fixed right-4 top-4 z-30 w-64">
+      <div className={isTouch ? "fixed right-2 top-[150px] z-30 w-44" : "fixed right-4 top-4 z-30 w-64"}>
         <div className="space-y-1">
-          {killFeed.map((kill, index) => (
+          {(isTouch ? killFeed.slice(0, 2) : killFeed).map((kill, index) => (
             <div
               key={kill.id}
-              className="bg-black/40 backdrop-blur-sm rounded-lg p-2 border border-red-500/20 animate-in slide-in-from-right-2 fade-in-0 duration-300"
+              className={`bg-black/40 rounded-lg border border-red-500/20 ${isTouch ? "px-1.5 py-0.5" : "p-2"} animate-in slide-in-from-right-2 fade-in-0 duration-300`}
               style={{
                 opacity: Math.max(0.3, 1 - (index * 0.15)), // Fade older items
               }}
@@ -118,7 +120,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 
       {/* Scoreboard Panel */}
       {isVisible && (
-        <div className="fixed left-0 top-0 h-full w-80 bg-black/50 backdrop-blur-sm border-r border-black/10 z-40">
+        <div className="fixed left-0 top-0 h-full w-80 bg-black/50 border-r border-black/10 z-40">
           <div className="p-4">
             {/* Header */}
             <div className="flex justify-between items-center mb-4">
@@ -155,7 +157,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                     key={player.socketId}
                     className={`grid grid-cols-12 gap-2 items-center p-2 rounded text-xs transition-colors ${isCurrentPlayer
                       ? 'bg-blue-500/20 border border-blue-500/30'
-                      : 'bg-black/20 hover:bg-black/30'
+                      : 'bg-black/50 hover:bg-black/30'
                       }`}
                   >
                     {/* Rank */}

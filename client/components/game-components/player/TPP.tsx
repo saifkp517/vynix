@@ -2,11 +2,12 @@
 
 import React, { useRef, useState, useEffect, RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber'
-import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped } from '@/lib/arenaEmit';
+import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield } from '@/lib/arenaEmit';
 import { getLoopingSound, playSound } from '@/lib/sound';
 import Explosion from '../explosion/Explosion';
 import Gun from './Gun';
-import { Vector3, Mesh, Camera, PerspectiveCamera, Raycaster, AudioListener, FogExp2, SphereGeometry } from 'three';
+import { ShieldArc } from '../shield/ShieldArc';
+import { Vector3, Mesh, Group, Camera, Raycaster, AudioListener, SphereGeometry } from 'three';
 import { collectContacts, ellipsoidTopHeightAt } from './checkCollision';
 
 //hooks
@@ -17,7 +18,24 @@ import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 
 import { PLAYER_RADIUS } from '@/types/types';
-import { ZOOM_LEVELS, zoomPercent } from '@/lib/scope';
+import {
+    consumeGrenade,
+    consumeJump,
+    consumeLook,
+    getLookSource,
+    getMove,
+    isTouchMoving,
+    isInputEnabled,
+    isShielding,
+    setInputDead,
+} from '@/lib/input';
+import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
+
+// Horizontal move speed is scaled by this while the shield is up (jump is not).
+const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
+// Run speed per input. The base SPRINT_SPEED is 30.
+const KEYBOARD_SPEED_MULTIPLIER = 0.8; // 24
+const JOYSTICK_SPEED_MULTIPLIER = 1.2; // 36
 
 
 interface PlayerProps {
@@ -52,21 +70,13 @@ const Player: React.FC<PlayerProps> = ({
 
     const userId = usePlayerStore((s) => s.socketId);
 
-    const [isFPS, setIsFPS] = useState(false);
-
-    // Sniper scope: FOV-based zoom, stepped by scroll while aiming (isFPS).
-    // Magnification is a discrete stop (not continuous) so the HUD readout
-    // is stable and each scroll click feels intentional.
-    // Stops and the MAX_ZOOM cap live in lib/scope.ts so the HUD can render the
-    // same range as a percentage without ever exposing the magnification.
-    const baseFovRef = useRef(75);
-    const zoomIndexRef = useRef(0);
-    const currentFovRef = useRef(75);
-    const sensitivityScaleRef = useRef(1);
-    const baseFogDensityRef = useRef<number | null>(null);
-    const setScope = useGameInfoStore((state) => state.setScope);
-
-    const { camera, scene } = useThree();
+    const { camera } = useThree();
+    const shieldUp = useGameInfoStore((s) => s.shieldUp);
+    const blockSeq = useGameInfoStore((s) => s.blockSeq);
+    const shieldGroupRef = useRef<Group>(null);
+    const moveInput = useRef({ x: 0, y: 0 });
+    const lookInput = useRef({ dx: 0, dy: 0 });
+    const assistMove = useRef({ x: 0, y: 0 });
     const collidingRef = useRef(false);
     const collisionNormalRef = useRef<Vector3 | null>(null);
     const collisionObjectRef = useRef<Mesh | null>(null);
@@ -120,7 +130,9 @@ const Player: React.FC<PlayerProps> = ({
 
     // Movement constants
     const SPRINT_SPEED = 30;
-    const ACCELERATION = 20;
+    // Reach full speed in ~0.2s. It was 20 (1.5s to full speed), which made
+    // starts and every joystick steer feel like the player was dragging.
+    const ACCELERATION = 160;
     const DECELERATION = 70;
     const DIRECTION_CHANGE_DECELERATION = 120;
 
@@ -160,21 +172,6 @@ const Player: React.FC<PlayerProps> = ({
 
     useAudioListener(camera, listenerRef);
 
-    useEffect(() => {
-        if ((camera as PerspectiveCamera).fov) {
-            baseFovRef.current = (camera as PerspectiveCamera).fov;
-            currentFovRef.current = (camera as PerspectiveCamera).fov;
-        }
-
-        return () => {
-            const perspectiveCamera = camera as PerspectiveCamera;
-            if (perspectiveCamera.fov !== undefined) {
-                perspectiveCamera.fov = baseFovRef.current;
-                perspectiveCamera.updateProjectionMatrix();
-            }
-        };
-    }, [camera]);
-
     const handlePositionAndCameraChange = React.useCallback((pos: Vector3, velocity: Vector3, cameraDirection: Vector3) => {
         emitPositionAndCamera(pos, velocity, cameraDirection);
     }, []);
@@ -195,77 +192,18 @@ const Player: React.FC<PlayerProps> = ({
     };
 
     const direction = useRef<Vector3>(new Vector3());
-    const [moveState, setMoveState] = useState({
-        forward: false,
-        backward: false,
-        left: false,
-        right: false
-    });
+    const onGrenade = () => {
+        if (!grenadeCoolDownRef.current) {
+            handleFireballShoot();
+            grenadeCoolDownRef.current = true;
+            setTimeout(() => (grenadeCoolDownRef.current = false), 5000);
+        }
+    };
 
-    // Handle keyboard input
-    usePlayerInput({
-        onJump: () => { jumpRequested.current = true; },
-        onGrenade: () => {
-            if (!grenadeCoolDownRef.current) {
-                handleFireballShoot();
-                grenadeCoolDownRef.current = true;
-                setTimeout(() => (grenadeCoolDownRef.current = false), 5000);
-                zoomIndexRef.current = 0;
-            }
-        },
-        onRightMouseDown: () => {
-            setIsFPS(true);
-        },
-        onRightMouseUp: () => {
-            setIsFPS(false);
-            zoomIndexRef.current = 0;
-        },
-        onLeftMouseDown() { },
-        onLeftMouseUp() { },
-        onScroll: (deltaY: number) => {
-            if (!isFPS) return;
-            const direction = deltaY > 0 ? -1 : 1;
-            zoomIndexRef.current = Math.max(
-                0,
-                Math.min(ZOOM_LEVELS.length - 1, zoomIndexRef.current + direction)
-            );
-        },
-        setMoveState,
-    });
+    // Keyboard + mouse -> lib/input.ts (the touch overlay writes there too).
+    usePlayerInput();
 
     const cameraAngles = useRef({ horizontal: 0, vertical: 0 });
-
-    useEffect(() => {
-        interface MouseMoveEvent extends MouseEvent {
-            movementX: number;
-            movementY: number;
-        }
-
-        interface CameraAngles {
-            horizontal: number;
-            vertical: number;
-        }
-
-        const handleMouseMove = (event: MouseMoveEvent) => {
-            const sensitivity: number = 0.004 * sensitivityScaleRef.current;
-
-            (cameraAngles.current as CameraAngles).horizontal -= event.movementX * sensitivity;
-            (cameraAngles.current as CameraAngles).vertical += event.movementY * sensitivity;
-
-            const maxVerticalAngle: number = Math.PI / 2;
-            const minVerticalAngle: number = -Math.PI / 2;
-            (cameraAngles.current as CameraAngles).vertical = Math.max(
-                minVerticalAngle,
-                Math.min(maxVerticalAngle, (cameraAngles.current as CameraAngles).vertical)
-            );
-        };
-
-        document.addEventListener('mousemove', handleMouseMove);
-
-        return () => {
-            document.removeEventListener('mousemove', handleMouseMove);
-        };
-    }, []);
 
     //respawn logic
     useEffect(() => {
@@ -323,14 +261,43 @@ const Player: React.FC<PlayerProps> = ({
     // Move player based on keyboard input and check collisions
     useFrame((_, delta) => {
 
-        if (playerDeadRef.current) {
-            // Force out of the scope on death so a respawn never inherits a
-            // narrowed FOV or a stale "scoped" HUD state.
-            if (zoomIndexRef.current !== 0) zoomIndexRef.current = 0;
-            const scopedStore = useGameInfoStore.getState();
-            if (scopedStore.isScoped) setScope(false, 1, 0);
-            return;
+        setInputDead(playerDeadRef.current);
+
+        // Shield follows the held input; dying, chat or the scoreboard drop
+        // it. Set locally first so Gun stops firing at once, then tell the
+        // server (which broadcasts shieldChanged to everyone else).
+        const wantShield = isShielding();
+        if (useGameInfoStore.getState().shieldUp !== wantShield) {
+            useGameInfoStore.getState().setShieldUp(wantShield);
+            emitSetShield(wantShield);
         }
+
+        if (playerDeadRef.current) return;
+
+        // Look: input is already in radians (writers apply their sensitivity).
+        const look = consumeLook(lookInput.current);
+
+        // Touch-only aim assist: friction scales the look delta before it is
+        // applied, pull nudges the angles after. Desktop mouse never enters.
+        const assist = getLookSource() === 'touch' && isInputEnabled();
+        if (assist) {
+            getMove(assistMove.current);
+            const steering = look.dx !== 0 || look.dy !== 0 || assistMove.current.x !== 0 || assistMove.current.y !== 0;
+            aimAssistBegin(cameraAngles.current, look, camera.position, obstacles, steering, performance.now());
+        } else {
+            aimAssistReset();
+        }
+
+        cameraAngles.current.horizontal -= look.dx;
+        cameraAngles.current.vertical = Math.max(
+            -Math.PI / 2,
+            Math.min(Math.PI / 2, cameraAngles.current.vertical + look.dy),
+        );
+
+        if (assist) aimAssistEnd(cameraAngles.current, delta, performance.now());
+
+        if (consumeJump()) jumpRequested.current = true;
+        if (consumeGrenade()) onGrenade();
 
         const currentTime = performance.now() / 1000; // Convert to seconds
 
@@ -357,9 +324,10 @@ const Player: React.FC<PlayerProps> = ({
         // Calculate movement direction based on camera orientation
         // Only apply input if not blocked
         if (!isInputBlocked) {
-            direction.current.z = Number(moveState.backward) - Number(moveState.forward);
-            direction.current.x = Number(moveState.right) - Number(moveState.left);
-            direction.current.normalize();
+            // Analog input (length <= 1): y is forward, z points backward.
+            const move = getMove(moveInput.current);
+            direction.current.z = -move.y;
+            direction.current.x = move.x;
         } else {
             // Input is blocked - zero out direction
             direction.current.set(0, 0, 0);
@@ -378,138 +346,74 @@ const Player: React.FC<PlayerProps> = ({
         if (!smoothedHeadPosition.current) {
             smoothedHeadPosition.current = playerHeadPosition.clone();
         }
-        const followSpeed = 10;
+        // Only the height is smoothed (that's where the noise is: terrain and
+        // canopy snaps). Smoothing x/z too made the camera trail the player,
+        // which read as laggy movement.
+        const followSpeed = 15;
         const camT = 1 - Math.exp(-followSpeed * delta);
-        smoothedHeadPosition.current.lerp(playerHeadPosition, camT);
+        smoothedHeadPosition.current.x = playerHeadPosition.x;
+        smoothedHeadPosition.current.z = playerHeadPosition.z;
+        smoothedHeadPosition.current.y += (playerHeadPosition.y - smoothedHeadPosition.current.y) * camT;
         const smoothedHead = smoothedHeadPosition.current;
 
-        // Scope zoom: narrow the FOV rather than dollying the camera forward.
-        // Dollying broke down at high magnification (camera would clip through
-        // walls/desync from the eye point the server validates hits against).
-        // FOV only affects the projection, so the aim ray in Gun.tsx (which is
-        // always the camera ray) is completely unaffected.
-        const targetZoomIndex = isFPS ? zoomIndexRef.current : 0;
-        const targetZoomLevel = ZOOM_LEVELS[targetZoomIndex];
-        const targetFov = baseFovRef.current / targetZoomLevel;
-        currentFovRef.current += (targetFov - currentFovRef.current) * Math.min(1, delta * 12);
+        // Third-person boom camera.
+        const cameraDistance = 6;
+        const cameraHeight = 3;
+        // Frame-rate independent; the old fixed 0.5 per frame lagged more at phone frame rates.
+        const smoothingFactor = 1 - Math.exp(-30 * delta);
 
-        const perspectiveCamera = camera as PerspectiveCamera;
-        if (perspectiveCamera.fov !== undefined && Math.abs(perspectiveCamera.fov - currentFovRef.current) > 0.01) {
-            perspectiveCamera.fov = currentFovRef.current;
-            perspectiveCamera.updateProjectionMatrix();
+        const horizontalAngle = cameraAngles.current.horizontal;
+        const verticalAngle = cameraAngles.current.vertical;
+
+        // The look direction, built from the mouse angles exactly as the
+        // FPS branch does. This — not the boom geometry — is what the
+        // camera's forward axis must end up being, because that axis is
+        // simultaneously the crosshair and the shot ray Gun.tsx reads via
+        // camera.getWorldDirection().
+        //
+        // The previous version derived forward from `lookAt(smoothedHead)`,
+        // which aimed the camera at the player's own head. That made the
+        // boom's +cameraHeight elevation reappear as downward pitch: with
+        // verticalAngle at 0 the offset was (sin·6, 3, cos·6), so forward
+        // came out 26.6 degrees below horizontal. Every "level" shot was
+        // fired into the ground a few units ahead, and screen centre was
+        // the player's own body rather than anything downrange.
+        const forward = new Vector3(
+            -Math.sin(horizontalAngle) * Math.cos(verticalAngle),
+            -Math.sin(verticalAngle),
+            -Math.cos(horizontalAngle) * Math.cos(verticalAngle)
+        ).normalize();
+
+        // Pivot the boom orbits: the head, raised. Elevation lives here,
+        // in the camera's *position*, so it never leaks into the aim
+        // direction the way it did before. No lateral offset — the boom
+        // stays centred behind the player, so the crosshair sits on the
+        // same vertical line as the body and there's no side parallax
+        // between where you aim and where the ray actually goes.
+        const pivot = smoothedHead.clone();
+        pivot.y += cameraHeight;
+
+        const idealCameraPosition = pivot.clone().addScaledVector(forward, -cameraDistance);
+
+        camera.position.lerp(idealCameraPosition, smoothingFactor);
+
+        // Pull in if the boom would put the camera inside geometry. Cast
+        // from the pivot backwards along the boom, which is now just
+        // -forward rather than a separate offset vector.
+        const raycaster = new Raycaster();
+        const boomDirection = forward.clone().negate();
+        raycaster.set(pivot, boomDirection);
+
+        const intersects = raycaster.intersectObjects(obstacles, true);
+        if (intersects.length > 0 && intersects[0].distance < cameraDistance) {
+            const safeDistance = Math.max(intersects[0].distance * 0.9, 0.5);
+            camera.position.copy(pivot.clone().addScaledVector(boomDirection, safeDistance));
         }
 
-        // Thin the fog while scoped in — a distant target shouldn't be
-        // swallowed by the same haze that's tuned for hip-fire visibility.
-        // Density is scaled by the same zoom ratio driving the FOV, so it
-        // eases back in smoothly as the scope de-magnifies.
-        const fog = scene.fog as FogExp2 | null;
-        if (fog) {
-            if (baseFogDensityRef.current === null) baseFogDensityRef.current = fog.density;
-            const zoomRatio = baseFovRef.current / currentFovRef.current;
-            fog.density = baseFogDensityRef.current / zoomRatio;
-        }
-
-        // Mouse sensitivity scales down with magnification (roughly 1/zoom,
-        // slightly gentler than linear) so high zoom stays aimable instead of
-        // sweeping the reticle across the screen on a small mouse move.
-        sensitivityScaleRef.current = Math.pow(currentFovRef.current / baseFovRef.current, 0.85);
-
-        const isScopedNow = isFPS;
-        const scopedStore = useGameInfoStore.getState();
-        if (scopedStore.isScoped !== isScopedNow || scopedStore.scopeLevel !== targetZoomLevel) {
-            setScope(isScopedNow, targetZoomLevel, zoomPercent(targetZoomIndex));
-        }
-
-        if (isFPS) {
-            const horizontalAngle = cameraAngles.current.horizontal;
-            const verticalAngle = cameraAngles.current.vertical;
-
-            // smoothedHead now reads playerPosition.current directly (true eye
-            // level, no extra playerHeight added) — offset dropped from -2.5 to
-            // +0.5 to keep the FPS eye at the same visual height as before this
-            // pivot fix (was smoothedHead(eye+3) - 2.5 = eye+0.5).
-            const eyeOffsetY = 0.5;
-            const eye = smoothedHead.clone();
-            eye.y += eyeOffsetY;
-
-            // ADS: the gun sits offset from the player's body (see Gun.tsx's
-            // group position), so a camera glued to the player's own eye line
-            // looks past the gun rather than down its sight. Nudge the camera
-            // toward the gun's mount so what's on screen actually lines up
-            // with the sight the player is supposedly looking through.
-            const right = new Vector3(-Math.cos(horizontalAngle), 0, Math.sin(horizontalAngle));
-            eye.addScaledVector(right, 0.35);
-            eye.y -= 0.15;
-
-            camera.position.copy(eye);
-
-            const forward = new Vector3(
-                -Math.sin(horizontalAngle) * Math.cos(verticalAngle),
-                -Math.sin(verticalAngle),
-                -Math.cos(horizontalAngle) * Math.cos(verticalAngle)
-            ).normalize();
-
-            camera.lookAt(eye.clone().add(forward));
-
-        } else {
-            const cameraDistance = 6;
-            const cameraHeight = 3;
-            const smoothingFactor = 0.5;
-
-            const horizontalAngle = cameraAngles.current.horizontal;
-            const verticalAngle = cameraAngles.current.vertical;
-
-            // The look direction, built from the mouse angles exactly as the
-            // FPS branch does. This — not the boom geometry — is what the
-            // camera's forward axis must end up being, because that axis is
-            // simultaneously the crosshair and the shot ray Gun.tsx reads via
-            // camera.getWorldDirection().
-            //
-            // The previous version derived forward from `lookAt(smoothedHead)`,
-            // which aimed the camera at the player's own head. That made the
-            // boom's +cameraHeight elevation reappear as downward pitch: with
-            // verticalAngle at 0 the offset was (sin·6, 3, cos·6), so forward
-            // came out 26.6 degrees below horizontal. Every "level" shot was
-            // fired into the ground a few units ahead, and screen centre was
-            // the player's own body rather than anything downrange.
-            const forward = new Vector3(
-                -Math.sin(horizontalAngle) * Math.cos(verticalAngle),
-                -Math.sin(verticalAngle),
-                -Math.cos(horizontalAngle) * Math.cos(verticalAngle)
-            ).normalize();
-
-            // Pivot the boom orbits: the head, raised. Elevation lives here,
-            // in the camera's *position*, so it never leaks into the aim
-            // direction the way it did before. No lateral offset — the boom
-            // stays centred behind the player, so the crosshair sits on the
-            // same vertical line as the body and there's no side parallax
-            // between where you aim and where the ray actually goes.
-            const pivot = smoothedHead.clone();
-            pivot.y += cameraHeight;
-
-            const idealCameraPosition = pivot.clone().addScaledVector(forward, -cameraDistance);
-
-            camera.position.lerp(idealCameraPosition, smoothingFactor);
-
-            // Pull in if the boom would put the camera inside geometry. Cast
-            // from the pivot backwards along the boom, which is now just
-            // -forward rather than a separate offset vector.
-            const raycaster = new Raycaster();
-            const boomDirection = forward.clone().negate();
-            raycaster.set(pivot, boomDirection);
-
-            const intersects = raycaster.intersectObjects(obstacles, true);
-            if (intersects.length > 0 && intersects[0].distance < cameraDistance) {
-                const safeDistance = Math.max(intersects[0].distance * 0.9, 0.5);
-                camera.position.copy(pivot.clone().addScaledVector(boomDirection, safeDistance));
-            }
-
-            // Look *along* the aim direction, not at the player. Keeps the
-            // camera's forward axis exactly equal to `forward`, so crosshair,
-            // shot ray, and where the player thinks they're pointing all agree.
-            camera.lookAt(camera.position.clone().addScaledVector(forward, 100));
-        }
+        // Look *along* the aim direction, not at the player. Keeps the
+        // camera's forward axis exactly equal to `forward`, so crosshair,
+        // shot ray, and where the player thinks they're pointing all agree.
+        camera.lookAt(camera.position.clone().addScaledVector(forward, 100));
 
         // Get movement direction from camera horizontal angle
         const forwardDirection = new Vector3(
@@ -529,8 +433,15 @@ const Player: React.FC<PlayerProps> = ({
         moveVector.addScaledVector(rightDirection, direction.current.x);
         moveVector.normalize();
 
-        // Players always run; there is no sprint modifier to hold.
-        const targetSpeed = SPRINT_SPEED;
+        // Players always run; there is no sprint modifier to hold. Speed
+        // scales with the analog input length (joystick), and drops while
+        // the shield is up.
+        const inputMagnitude = Math.min(1, direction.current.length());
+        const targetSpeed =
+            SPRINT_SPEED *
+            (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
+            inputMagnitude *
+            (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1);
 
         const desiredVelocity = new Vector3();
         if (moveVector.length() > 0 && !isInputBlocked) {
@@ -738,6 +649,13 @@ const Player: React.FC<PlayerProps> = ({
             }
         }
 
+        // The shield arc follows the camera heading, not the body's
+        // move-facing rotation: the server blocks by camera direction.
+        if (shieldGroupRef.current) {
+            shieldGroupRef.current.position.copy(playerPosition.current);
+            shieldGroupRef.current.rotation.y = cameraAngles.current.horizontal + Math.PI;
+        }
+
         // Update player position for networking
         const cameraDirection = new Vector3();
 
@@ -807,6 +725,9 @@ const Player: React.FC<PlayerProps> = ({
                     otherPlayers={otherPlayers}
                     playerDeadRef={playerDeadRef}
                 />
+            </group>
+            <group ref={shieldGroupRef}>
+                <ShieldArc up={shieldUp} blockSeq={blockSeq} />
             </group>
         </>
     );
