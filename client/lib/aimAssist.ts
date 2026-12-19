@@ -157,7 +157,7 @@ function resetTracking() {
 function lineOfSightClear(id: string, origin: Vector3, dirX: number, dirY: number, dirZ: number, dist: number, obstacles: Object3D[], now: number) {
   if (los.id === id && now - los.at < AIM_ASSIST.losRecheckMs) return los.clear;
   losDir.set(dirX, dirY, dirZ).normalize();
-  // Same occluders as a real shot: trunks and terrain block, canopies do not.
+  // Same occluders as a real shot: trunks, canopies and terrain block.
   los.clear = !isRayBlocked(raycaster, origin, losDir, obstacles, Math.max(0, dist - AIM_ASSIST.bodyRadius));
   los.id = id;
   los.at = now;

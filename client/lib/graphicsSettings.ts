@@ -33,10 +33,10 @@ export function getDprForLevel(level: number): number {
 // Tree bubble: only trees within this many world units of the player are
 // rendered and given client colliders (the server keeps the full tree set for
 // shot blocking, so this never changes what exists — only what this client
-// draws). Fog is FogExp2 with density 1/37.5, so trees past ~60-75 units are
-// effectively invisible anyway; phones get a tighter bubble.
-const DESKTOP_TREE_RADIUS = 110;
-const TOUCH_TREE_RADIUS = 85;
+// draws). Trees past this are not loaded at all; the ground still covers the
+// whole map. Same reach on phones and desktop.
+const DESKTOP_TREE_RADIUS = 125;
+const TOUCH_TREE_RADIUS = 125;
 
 export function getTreeRadius(isTouch: boolean): number {
   return isTouch ? TOUCH_TREE_RADIUS : DESKTOP_TREE_RADIUS;

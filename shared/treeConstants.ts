@@ -17,7 +17,10 @@ export const CANOPY_PLATE_SCALE: [number, number, number] = [8.0, 1.6, 8.0];
 
 // Trunk collider: a CylinderGeometry(radius, radius, height, 8) scaled by
 // [baseScale * radialScale, baseScale, baseScale * radialScale].
-export const TRUNK_COLLIDER_RADIUS = 1.5;
+// Base (bottom) radius of the trunk, before a tree's scale. The visual trunk
+// tapers to TRUNK_TOP_RADIUS at the top. Tripled from 1.5 / 1.2 for thick trunks.
+export const TRUNK_COLLIDER_RADIUS = 4.5;
+export const TRUNK_TOP_RADIUS = 3.6;
 export const TRUNK_COLLIDER_HEIGHT = 48;
 export const TRUNK_COLLIDER_RADIAL_SCALE = 0.8;
 

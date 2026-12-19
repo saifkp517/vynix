@@ -2,11 +2,15 @@
 // height function (shared/terrain.ts), the very same one the player, bots and
 // server stand on.
 //
-// One mesh for the whole 2000x2000 map would be millions of vertices, and
-// everything past ~110 units is fogged out anyway, so the ground is built as
-// square chunks in a disc around the player, a couple per frame, and dropped
-// again once the player is well past them. Each chunk is NON-INDEXED (three
-// private vertices per triangle) so every face can take its own colour:
+// The whole map is built at load as square chunks, each at one of three
+// detail levels picked by its distance from the player: fine near the player
+// (cliffs read sharp), coarser further out, very coarse at the far side of the
+// map, where a 2-unit cell would be smaller than a pixel. As the player moves,
+// only chunks whose level changes are rebuilt, a few per frame, so the map is
+// never missing anywhere. Each chunk carries a skirt (a strip hanging down
+// from its edges) that hides the cracks where neighbours of different detail
+// meet. Each chunk is NON-INDEXED (three private vertices per triangle) so
+// every face can take its own colour:
 //   - near-flat faces are green, each a touch lighter or darker than its neighbours;
 //   - steep faces are grey-brown rock;
 //   - the thin band in between is brown dirt.
@@ -24,16 +28,35 @@ export const CHUNK_SIZE = 48;
 const WORLD_HALF = 1008;
 
 export interface TerrainQuality {
-  /** World units between vertices (must divide CHUNK_SIZE evenly). */
-  cell: number;
-  /** Chunks are built when their centre is within this many units of the player. */
-  radius: number;
+  /**
+   * Detail levels, nearest first: a chunk uses the first level whose `upTo`
+   * covers the distance from the player to the chunk's centre (the last level
+   * covers the rest of the map). `cell` is world units between vertices and
+   * must divide CHUNK_SIZE evenly.
+   */
+  levels: { cell: number; upTo: number }[];
 }
 
-// ~2 units per vertex near the player on desktop (cliffs read sharp), a bit
-// coarser and a shorter reach on phones.
-export const DESKTOP_TERRAIN: TerrainQuality = { cell: 2, radius: 125 };
-export const TOUCH_TERRAIN: TerrainQuality = { cell: 2.4, radius: 95 };
+// Desktop: 2-unit cells out to 110, 8 to 220, then one quad per 48-unit
+// chunk for the rest of the map (deep in the fog by then: FogExp2 1/100).
+// Phones: coarser and shorter at every level.
+export const DESKTOP_TERRAIN: TerrainQuality = {
+  levels: [
+    { cell: 2, upTo: 110 },
+    { cell: 8, upTo: 220 },
+    { cell: 48, upTo: Infinity },
+  ],
+};
+export const TOUCH_TERRAIN: TerrainQuality = {
+  levels: [
+    { cell: 3, upTo: 80 },
+    { cell: 12, upTo: 180 },
+    { cell: 48, upTo: Infinity },
+  ],
+};
+
+/** Hysteresis so a chunk on a level boundary does not flip back and forth. */
+const LEVEL_SLACK = CHUNK_SIZE * 0.5;
 
 // ── Colours ───────────────────────────────────────────────────────────────────
 
@@ -73,6 +96,8 @@ function faceColour(ny: number, gi: number, gj: number, tri: number, out: THREE.
 // ── Chunk geometry ────────────────────────────────────────────────────────────
 
 const _c = new THREE.Color();
+/** How far chunk skirts hang below the edge: deeper than any gap between detail levels. */
+const SKIRT_DEPTH = 12;
 
 export function buildChunkGeometry(ci: number, cj: number, cell: number): THREE.BufferGeometry {
   const n = Math.round(CHUNK_SIZE / cell);
@@ -86,7 +111,9 @@ export function buildChunkGeometry(ci: number, cj: number, cell: number): THREE.
     for (let i = 0; i <= n; i++) heights[j * stride + i] = terrainHeight(x0 + i * cell, z0 + j * cell);
   }
 
-  const triCount = n * n * 2;
+  // Skirt: two triangles per edge cell on each of the four sides, hanging
+  // SKIRT_DEPTH below the edge.
+  const triCount = n * n * 2 + 4 * n * 2;
   const positions = new Float32Array(triCount * 9);
   const colours = new Float32Array(triCount * 9);
   let p = 0;
@@ -139,6 +166,27 @@ export function buildChunkGeometry(ci: number, cj: number, cell: number): THREE.
     }
   }
 
+  // Skirts. Winding does not matter much (they are only ever seen in a crack),
+  // but both faces are emitted so a crack never shows sky from either side.
+  const skirt = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, gi: number, gj: number) => {
+    pushTri(ax, ay, az, bx, by, bz, ax, ay - SKIRT_DEPTH, az, gi, gj, 5);
+    pushTri(bx, by, bz, bx, by - SKIRT_DEPTH, bz, ax, ay - SKIRT_DEPTH, az, gi, gj, 6);
+  };
+  for (let i = 0; i < n; i++) {
+    const xa = x0 + i * cell, xb = xa + cell;
+    // south edge (j = 0) and north edge (j = n)
+    skirt(xa, heights[i], z0, xb, heights[i + 1], z0, ci * n + i, cj * n);
+    const zn = z0 + n * cell;
+    skirt(xb, heights[n * stride + i + 1], zn, xa, heights[n * stride + i], zn, ci * n + i, cj * n + n);
+  }
+  for (let j = 0; j < n; j++) {
+    const za = z0 + j * cell, zb = za + cell;
+    // west edge (i = 0) and east edge (i = n)
+    skirt(x0, heights[(j + 1) * stride], zb, x0, heights[j * stride], za, ci * n, cj * n + j);
+    const xn = x0 + n * cell;
+    skirt(xn, heights[j * stride + n], za, xn, heights[(j + 1) * stride + n], zb, ci * n + n, cj * n + j);
+  }
+
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
@@ -149,31 +197,37 @@ export function buildChunkGeometry(ci: number, cj: number, cell: number): THREE.
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-// Chunks built per frame once the initial ring exists (each ~1-2 ms). A long
-// queue (the player just respawned somewhere far away) is worked off faster so
-// there is no visible hole, at the cost of one hitch.
+// Chunks rebuilt per frame when their detail level changes (each ~1-2 ms at
+// the finest level). A long queue (the player just respawned far away) is
+// worked off faster, at the cost of one hitch.
 const CHUNKS_PER_FRAME = 3;
 const CHUNKS_PER_FRAME_CATCH_UP = 10;
-// Chunks further than radius + this are dropped.
-const KEEP_MARGIN = CHUNK_SIZE * 1.5;
 
 interface TerrainMeshProps {
   playerCenterRef: React.RefObject<THREE.Vector3>;
   quality: TerrainQuality;
-  /** Called once the chunks around the spawn point exist (the ground is "loaded"). */
+  /** Called once the whole map exists (the ground is "loaded"). */
   onReady?: () => void;
 }
 
+interface Chunk {
+  mesh: THREE.Mesh;
+  level: number;
+}
+
+const CHUNKS_PER_SIDE = Math.ceil((WORLD_HALF * 2) / CHUNK_SIZE);
+const FIRST_CHUNK = -Math.floor(CHUNKS_PER_SIDE / 2);
+
 export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quality, onReady }) => {
   const groupRef = useRef<THREE.Group>(null);
-  const chunks = useRef(new Map<string, THREE.Mesh>());
+  const chunks = useRef(new Map<string, Chunk>());
   const lastChunk = useRef<{ ci: number; cj: number } | null>(null);
-  const queue = useRef<{ ci: number; cj: number }[]>([]);
+  const queue = useRef<{ ci: number; cj: number; level: number }[]>([]);
   const readyRef = useRef(false);
   const stats = useRef({ vertices: 0, triangles: 0 });
 
   const material = useMemo(
-    () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
+    () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }),
     [],
   );
 
@@ -184,72 +238,73 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
     return spawn ? { x: spawn.x, z: spawn.z } : { x: 0, z: 0 };
   };
 
-  const addChunk = (ci: number, cj: number) => {
+  const levels = quality.levels;
+
+  /** Detail level for a chunk at distance d, with slack around the current level. */
+  const levelFor = (d: number, current: number | undefined): number => {
+    let level = levels.length - 1;
+    for (let k = 0; k < levels.length; k++) {
+      if (d <= levels[k].upTo) { level = k; break; }
+    }
+    if (current === undefined || current === level) return level;
+    // Only move to a coarser level once clearly past the boundary, and to a
+    // finer one once clearly inside it.
+    if (level > current && d <= levels[current].upTo + LEVEL_SLACK) return current;
+    if (level < current && d > levels[level].upTo - LEVEL_SLACK) return current;
+    return level;
+  };
+
+  const setChunk = (ci: number, cj: number, level: number) => {
     const group = groupRef.current;
     if (!group) return;
     const key = `${ci},${cj}`;
-    if (chunks.current.has(key)) return;
-    const geometry = buildChunkGeometry(ci, cj, quality.cell);
+    const old = chunks.current.get(key);
+    if (old && old.level === level) return;
+    const geometry = buildChunkGeometry(ci, cj, levels[level].cell);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;
     mesh.userData.kind = 'terrain';
     group.add(mesh);
-    chunks.current.set(key, mesh);
     const count = geometry.attributes.position.count;
     stats.current.vertices += count;
     stats.current.triangles += count / 3;
-  };
-
-  const removeFar = (fx: number, fz: number) => {
-    const keep = quality.radius + KEEP_MARGIN;
-    for (const [key, mesh] of chunks.current) {
-      const [ci, cj] = key.split(',').map(Number);
-      const cx = (ci + 0.5) * CHUNK_SIZE;
-      const cz = (cj + 0.5) * CHUNK_SIZE;
-      if (Math.hypot(cx - fx, cz - fz) > keep) {
-        mesh.parent?.remove(mesh);
-        stats.current.vertices -= mesh.geometry.attributes.position.count;
-        stats.current.triangles -= mesh.geometry.attributes.position.count / 3;
-        mesh.geometry.dispose();
-        chunks.current.delete(key);
-      }
+    if (old) {
+      group.remove(old.mesh);
+      const oldCount = old.mesh.geometry.attributes.position.count;
+      stats.current.vertices -= oldCount;
+      stats.current.triangles -= oldCount / 3;
+      old.mesh.geometry.dispose();
     }
+    chunks.current.set(key, { mesh, level });
   };
 
+  /** Every chunk of the map whose detail level should change, nearest first. */
   const plan = (fx: number, fz: number) => {
-    const reach = Math.ceil((quality.radius + CHUNK_SIZE) / CHUNK_SIZE);
-    const ci0 = Math.floor(fx / CHUNK_SIZE);
-    const cj0 = Math.floor(fz / CHUNK_SIZE);
-    const wanted: { ci: number; cj: number; d: number }[] = [];
-    for (let dj = -reach; dj <= reach; dj++) {
-      for (let di = -reach; di <= reach; di++) {
-        const ci = ci0 + di;
-        const cj = cj0 + dj;
-        const cx = (ci + 0.5) * CHUNK_SIZE;
-        const cz = (cj + 0.5) * CHUNK_SIZE;
-        if (Math.abs(cx) > WORLD_HALF || Math.abs(cz) > WORLD_HALF) continue;
-        const d = Math.hypot(cx - fx, cz - fz);
-        if (d > quality.radius + CHUNK_SIZE * 0.5) continue;
-        if (!chunks.current.has(`${ci},${cj}`)) wanted.push({ ci, cj, d });
+    const wanted: { ci: number; cj: number; level: number; d: number }[] = [];
+    for (let cj = FIRST_CHUNK; cj < FIRST_CHUNK + CHUNKS_PER_SIDE; cj++) {
+      for (let ci = FIRST_CHUNK; ci < FIRST_CHUNK + CHUNKS_PER_SIDE; ci++) {
+        const d = Math.hypot((ci + 0.5) * CHUNK_SIZE - fx, (cj + 0.5) * CHUNK_SIZE - fz);
+        const current = chunks.current.get(`${ci},${cj}`)?.level;
+        const level = levelFor(d, current);
+        if (level !== current) wanted.push({ ci, cj, level, d });
       }
     }
     wanted.sort((a, b) => a.d - b.d);
     queue.current = wanted;
   };
 
-  // The ring around the spawn point is built right away (before the first
-  // frame) so the player never stands over a hole; later chunks stream in.
+  // The whole map is built before the first frame, so there is never a hole.
   useEffect(() => {
     const { x, z } = focus();
     plan(x, z);
     const t0 = performance.now();
-    for (const { ci, cj } of queue.current) addChunk(ci, cj);
+    for (const { ci, cj, level } of queue.current) setChunk(ci, cj, level);
     queue.current = [];
     lastChunk.current = { ci: Math.floor(x / CHUNK_SIZE), cj: Math.floor(z / CHUNK_SIZE) };
     const { vertices, triangles } = stats.current;
     console.log(
       `[terrain] ${chunks.current.size} chunks, ${vertices} vertices, ${triangles} triangles ` +
-        `(cell ${quality.cell}, radius ${quality.radius}) built in ${(performance.now() - t0).toFixed(0)} ms`,
+        `(levels ${levels.map((l) => l.cell).join('/')}) built in ${(performance.now() - t0).toFixed(0)} ms`,
     );
     (window as unknown as { __terrainStats?: unknown }).__terrainStats = stats.current;
     readyRef.current = true;
@@ -257,7 +312,7 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
 
     const map = chunks.current;
     return () => {
-      for (const mesh of map.values()) {
+      for (const { mesh } of map.values()) {
         mesh.parent?.remove(mesh);
         mesh.geometry.dispose();
       }
@@ -278,12 +333,11 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
     if (!last || last.ci !== ci || last.cj !== cj) {
       lastChunk.current = { ci, cj };
       plan(x, z);
-      removeFar(x, z);
     }
     const budget = queue.current.length > 12 ? CHUNKS_PER_FRAME_CATCH_UP : CHUNKS_PER_FRAME;
     for (let k = 0; k < budget && queue.current.length > 0; k++) {
       const next = queue.current.shift()!;
-      addChunk(next.ci, next.cj);
+      setChunk(next.ci, next.cj, next.level);
     }
   });
 

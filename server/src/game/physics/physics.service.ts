@@ -7,6 +7,12 @@ import { PlayersService } from '../players/players.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { PLAYER_HEIGHT } from '../players/players.types';
 import {
+  CANOPY_PLATE_RADIUS,
+  CANOPY_PLATE_Y_OFFSET,
+  CANOPY_PLATE_SCALE,
+  TOP_CANOPY_RADIUS,
+  TOP_CANOPY_Y_OFFSET,
+  TOP_CANOPY_SCALE,
   TRUNK_COLLIDER_RADIUS,
   TRUNK_COLLIDER_HEIGHT,
   TRUNK_COLLIDER_RADIAL_SCALE,
@@ -43,6 +49,13 @@ interface BoxObstacle {
   sin: number;
 }
 
+interface CanopyObstacle {
+  center: Vector3;
+  // Half-extents along the canopy's own local axes (before rotation).
+  halfExtents: Vector3;
+  rotationY: number;
+}
+
 interface TrunkObstacle {
   // Ground-level (x, z) center; the cylinder is axis-aligned along Y, so
   // rotation doesn't affect it.
@@ -51,6 +64,17 @@ interface TrunkObstacle {
   // World-space Y range the cylinder occupies.
   bottomY: number;
   topY: number;
+}
+
+/**
+ * Mirrors getCanopyYOffset() in Tree.tsx: `canopyHeightOffset` is baked into
+ * POS.json by generateTreePos.ts's proximity-aware tiering (trees close
+ * enough for their canopies to overlap get pushed onto different height
+ * tiers), not derived from a tree's own fields — so the server just reads
+ * the same baked value the client does, rather than recomputing it.
+ */
+function getCanopyYOffset(entry: { canopyHeightOffset?: number }): number {
+  return CANOPY_PLATE_Y_OFFSET + (entry.canopyHeightOffset ?? 0);
 }
 
 interface PositionSnapshot {
@@ -74,6 +98,9 @@ export class PhysicsService {
   // they were at shot-time instead of testing against their current (later)
   // position — see getPositionAt / FireballService.
   private readonly positionHistory = new Map<string, PositionSnapshot[]>();
+  // Bottom canopy plate and top crown: both block shots and sight again.
+  private readonly canopies: CanopyObstacle[] = [];
+  private readonly topCanopies: CanopyObstacle[] = [];
   private readonly trunks: TrunkObstacle[] = [];
   private readonly boxes: BoxObstacle[] = [];
 
@@ -120,9 +147,8 @@ export class PhysicsService {
   /**
    * Reads the same POS.json the client renders from and builds a world-space
    * cylinder for every tree trunk, so shots and bot line-of-sight are blocked
-   * by trunks. Canopies are deliberately NOT loaded: they neither block shots
-   * nor movement (they are drawn only), and skipping them keeps the per-shot
-   * cost to the trunks that are actually in the way.
+   * by trunks, and world-space ellipsoids for both canopy layers, which block
+   * shots and sight too.
    */
   private loadTrunks(): void {
     const file = this.readClientPublicFile('POS.json');
@@ -139,6 +165,7 @@ export class PhysicsService {
         position: [number, number, number];
         rotation: number;
         scale: number;
+        canopyHeightOffset?: number;
       }[] = JSON.parse(file.raw);
 
       for (const entry of vegetation) {
@@ -146,6 +173,32 @@ export class PhysicsService {
 
         const baseScale = entry.scale * 1.2;
         const groundHeight = this.terrainService.getHeight(entry.position[0], entry.position[2]);
+        const halfExtents = new Vector3(
+          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[0] * baseScale,
+          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[1] * baseScale,
+          CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[2] * baseScale,
+        );
+        const centerY = groundHeight + getCanopyYOffset(entry) * baseScale;
+
+        this.canopies.push({
+          center: new Vector3(entry.position[0], centerY, entry.position[2]),
+          halfExtents,
+          rotationY: entry.rotation,
+        });
+
+        const topHalfExtents = new Vector3(
+          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[0] * baseScale,
+          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[1] * baseScale,
+          TOP_CANOPY_RADIUS * TOP_CANOPY_SCALE[2] * baseScale,
+        );
+        const topCenterY = groundHeight + TOP_CANOPY_Y_OFFSET * baseScale;
+
+        this.topCanopies.push({
+          center: new Vector3(entry.position[0], topCenterY, entry.position[2]),
+          halfExtents: topHalfExtents,
+          rotationY: entry.rotation,
+        });
+
         const trunkRadius = TRUNK_COLLIDER_RADIUS * TRUNK_COLLIDER_RADIAL_SCALE * baseScale;
         const trunkHeight = TRUNK_COLLIDER_HEIGHT * baseScale;
         this.trunks.push({
@@ -156,7 +209,9 @@ export class PhysicsService {
         });
       }
 
-      this.logger.log(`Loaded ${this.trunks.length} trunk obstacles for occlusion from ${file.loadedFrom}`);
+      this.logger.log(
+        `Loaded ${this.canopies.length} canopy, ${this.topCanopies.length} top-canopy and ${this.trunks.length} trunk obstacles for occlusion from ${file.loadedFrom}`,
+      );
     } catch (err) {
       // Non-fatal: worst case, trunks don't block shots/sightlines yet —
       // the rest of the server has no other dependency on this data.
@@ -224,6 +279,60 @@ export class PhysicsService {
     }
 
     return tEnter > 0 && tEnter < distance ? tEnter : null;
+  }
+
+  /** Ray vs a single canopy ellipsoid, accounting for its Y rotation. */
+  private isRayOccludedByCanopy(
+    rayOrigin: Vector3,
+    rayDirection: Vector3,
+    distance: number,
+    canopy: CanopyObstacle,
+  ): boolean {
+    // Transform into the canopy's local (unrotated, centered) frame.
+    const cos = Math.cos(-canopy.rotationY);
+    const sin = Math.sin(-canopy.rotationY);
+
+    const rel = rayOrigin.clone().sub(canopy.center);
+    const localOrigin = new Vector3(rel.x * cos + rel.z * sin, rel.y, -rel.x * sin + rel.z * cos);
+    const localDir = new Vector3(
+      rayDirection.x * cos + rayDirection.z * sin,
+      rayDirection.y,
+      -rayDirection.x * sin + rayDirection.z * cos,
+    );
+
+    // Scale space so the ellipsoid becomes a unit sphere, then solve the
+    // standard ray-sphere quadratic.
+    const ox = localOrigin.x / canopy.halfExtents.x;
+    const oy = localOrigin.y / canopy.halfExtents.y;
+    const oz = localOrigin.z / canopy.halfExtents.z;
+    const dx = localDir.x / canopy.halfExtents.x;
+    const dy = localDir.y / canopy.halfExtents.y;
+    const dz = localDir.z / canopy.halfExtents.z;
+
+    const a = dx * dx + dy * dy + dz * dz;
+    if (a === 0) return false;
+    const b = 2 * (ox * dx + oy * dy + oz * dz);
+    const c = ox * ox + oy * oy + oz * oz - 1;
+
+    const discriminant = b * b - 4 * a * c;
+    if (discriminant < 0) return false;
+
+    const sqrtDisc = Math.sqrt(discriminant);
+    const t0 = (-b - sqrtDisc) / (2 * a);
+    const t1 = (-b + sqrtDisc) / (2 * a);
+
+    // Occluded if the entry point of the ellipsoid lies strictly between the
+    // ray's origin and the target, in "local" t (same units as rayDirection,
+    // which is a unit vector, so t is a world-space distance).
+    const tEntry = Math.min(t0, t1);
+    return tEntry > 0 && tEntry < distance;
+  }
+
+  private isCanopyNearRay(rayOrigin: Vector3, distance: number, canopy: CanopyObstacle): boolean {
+    const maxReach = Math.max(canopy.halfExtents.x, canopy.halfExtents.z);
+    const dx = canopy.center.x - rayOrigin.x;
+    const dz = canopy.center.z - rayOrigin.z;
+    return Math.sqrt(dx * dx + dz * dz) <= distance + maxReach;
   }
 
   /** Ray vs a single trunk, modeled as a vertical (Y-axis) cylinder. */
@@ -317,8 +426,7 @@ export class PhysicsService {
    * True if terrain, a box obstacle, OR a trunk blocks the straight line from
    * `rayOrigin` to a point `distance` away along `rayDirection`. The single
    * check callers (shot resolution, bot line-of-sight) should use. Tree
-   * canopies are intentionally absent: they are solid to stand on but neither
-   * block shots nor sight (the client's Gun/aim-assist raycasts skip them too).
+   * canopies block too (the client's Gun/aim-assist raycasts match).
    * Cliffs and plateau edges are terrain, so they do block.
    */
   isPathOccluded(rayOrigin: Vector3, rayDirection: Vector3, distance: number): boolean {
@@ -326,6 +434,16 @@ export class PhysicsService {
 
     for (const box of this.boxes) {
       if (this.isRayOccludedByBox(rayOrigin, rayDirection, distance, box)) return true;
+    }
+
+    for (const canopy of this.canopies) {
+      if (!this.isCanopyNearRay(rayOrigin, distance, canopy)) continue;
+      if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, canopy)) return true;
+    }
+
+    for (const topCanopy of this.topCanopies) {
+      if (!this.isCanopyNearRay(rayOrigin, distance, topCanopy)) continue;
+      if (this.isRayOccludedByCanopy(rayOrigin, rayDirection, distance, topCanopy)) return true;
     }
 
     for (const trunk of this.trunks) {
