@@ -34,8 +34,9 @@ import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
 const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
-// Longest simulated step per frame; see the top of the movement useFrame.
-const MAX_FRAME_DELTA = 1 / 20;
+// Movement is simulated in steps no longer than this (see the movement useFrame).
+const MAX_STEP = 1 / 30;
+const MAX_SUBSTEPS = 8;
 // Run speed per input. The base SPRINT_SPEED is 30.
 const KEYBOARD_SPEED_MULTIPLIER = 0.8; // 24
 const JOYSTICK_SPEED_MULTIPLIER = 1.2; // 36
@@ -261,12 +262,7 @@ const Player: React.FC<PlayerProps> = ({
 
     // Move player based on keyboard input and check collisions
     useFrame((_, frameDelta) => {
-        // A hitch (tab switch, GC, a phone dropping to 10 fps) would otherwise move
-        // the player further in one step than a 1.5-unit-thick compound wall plus
-        // the capsule radius, and discrete collision would resolve them out the far
-        // side. Capping the step keeps the worst case (36 u/s joystick sprint) under
-        // that; the cost is slow motion below 20 fps.
-        const delta = Math.min(frameDelta, MAX_FRAME_DELTA);
+        const delta = frameDelta; // movement below runs in smaller steps
 
         setInputDead(playerDeadRef.current);
 
@@ -306,37 +302,248 @@ const Player: React.FC<PlayerProps> = ({
         if (consumeJump()) jumpRequested.current = true;
         if (consumeGrenade()) onGrenade();
 
-        const currentTime = performance.now() / 1000; // Convert to seconds
+        // Split long frames into equal steps no longer than MAX_STEP, so a
+        // phone at low fps moves at full speed and never covers more than
+        // ~1.2 units per step (thinner than a wall plus the capsule radius).
+        // Past MAX_SUBSTEPS (under ~4 fps) the game slows instead.
+        const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(frameDelta / MAX_STEP)));
+        const stepDelta = Math.min(frameDelta / steps, MAX_STEP);
+        let onGround = false;
+        let horizontalMove = new Vector3();
+        for (let step = 0; step < steps; step++) {
+            const delta = stepDelta;
+            const currentTime = performance.now() / 1000; // Convert to seconds
 
-        // Get ground height for the player
-        const groundY = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
+            // Get ground height for the player
+            const groundY = getGroundHeight(playerPosition.current.x, playerPosition.current.z);
 
-        // Standing on an obstacle (a compound crate/wall top) counts as
-        // grounded too — otherwise a player on top of one is permanently
-        // "airborne", so gravity keeps pulling them into it every frame and
-        // jumping doesn't work. Set by the contact-resolution pass below (any
-        // obstacle with an upward-facing normal) and the box-top support probe,
-        // never by a horizontal-only height scan, which would teleport a player
-        // walking under a raised surface straight up onto it.
-        const onGround =
-            playerPosition.current.y <= groundY + playerHeight + 1 ||
-            groundedOnObstacleRef.current;
+            // Standing on an obstacle (a compound crate/wall top) counts as
+            // grounded too — otherwise a player on top of one is permanently
+            // "airborne", so gravity keeps pulling them into it every frame and
+            // jumping doesn't work. Set by the contact-resolution pass below (any
+            // obstacle with an upward-facing normal) and the box-top support probe,
+            // never by a horizontal-only height scan, which would teleport a player
+            // walking under a raised surface straight up onto it.
+            onGround =
+                playerPosition.current.y <= groundY + playerHeight + 1 ||
+                groundedOnObstacleRef.current;
 
-        // NEW: Check if input is blocked
-        const isInputBlocked = currentTime < inputBlockedUntil.current;
+            // NEW: Check if input is blocked
+            const isInputBlocked = currentTime < inputBlockedUntil.current;
 
-        // Calculate movement direction based on camera orientation
-        // Only apply input if not blocked
-        if (!isInputBlocked) {
-            // Analog input (length <= 1): y is forward, z points backward.
-            const move = getMove(moveInput.current);
-            direction.current.z = -move.y;
-            direction.current.x = move.x;
-        } else {
-            // Input is blocked - zero out direction
-            direction.current.set(0, 0, 0);
+            // Calculate movement direction based on camera orientation
+            // Only apply input if not blocked
+            if (!isInputBlocked) {
+                // Analog input (length <= 1): y is forward, z points backward.
+                const move = getMove(moveInput.current);
+                direction.current.z = -move.y;
+                direction.current.x = move.x;
+            } else {
+                // Input is blocked - zero out direction
+                direction.current.set(0, 0, 0);
+            }
+
+            // Get movement direction from camera horizontal angle
+            const forwardDirection = new Vector3(
+                Math.sin(cameraAngles.current.horizontal),
+                0,
+                Math.cos(cameraAngles.current.horizontal)
+            );
+            const rightDirection = new Vector3(
+                Math.cos(cameraAngles.current.horizontal),
+                0,
+                -Math.sin(cameraAngles.current.horizontal)
+            );
+
+            // Calculate movement vector
+            const moveVector = new Vector3();
+            moveVector.addScaledVector(forwardDirection, direction.current.z);
+            moveVector.addScaledVector(rightDirection, direction.current.x);
+            moveVector.normalize();
+
+            // Players always run; there is no sprint modifier to hold. Speed
+            // scales with the analog input length (joystick), and drops while
+            // the shield is up.
+            const inputMagnitude = Math.min(1, direction.current.length());
+            const targetSpeed =
+                SPRINT_SPEED *
+                (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
+                inputMagnitude *
+                (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1);
+
+            const desiredVelocity = new Vector3();
+            if (moveVector.length() > 0 && !isInputBlocked) {
+                moveVector.normalize();
+                desiredVelocity.copy(moveVector).multiplyScalar(targetSpeed);
+            }
+
+            const currentSpeed = horizontalVelocity.current.length();
+
+            if (desiredVelocity.length() > 0 && !isInputBlocked) {
+                if (currentSpeed > 0) {
+                    const currentDirection = horizontalVelocity.current.clone().normalize();
+                    const desiredDirection = desiredVelocity.clone().normalize();
+                    const dot = currentDirection.dot(desiredDirection);
+
+                    if (dot < 0.2) {
+                        const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta;
+                        horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
+                    }
+                }
+
+                const velocityDiff = desiredVelocity.clone().sub(horizontalVelocity.current);
+                const accelerationAmount = ACCELERATION * delta;
+
+                if (velocityDiff.length() > accelerationAmount) {
+                    velocityDiff.normalize().multiplyScalar(accelerationAmount);
+                }
+
+                horizontalVelocity.current.add(velocityDiff);
+            } else {
+                const decelerationRate = DECELERATION * delta;
+                horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
+            }
+
+            // NEW: Apply rebound velocity
+            const totalVelocity = horizontalVelocity.current.clone().add(reboundVelocity.current);
+
+            // Apply horizontal movement to player position
+            playerPosition.current.x += totalVelocity.x * delta;
+            playerPosition.current.z += totalVelocity.z * delta;
+
+            // NEW: Decay rebound velocity
+            reboundVelocity.current.multiplyScalar(REBOUND_DECAY);
+
+            // Stop rebound when it's negligible
+            if (reboundVelocity.current.length() < 0.1) {
+                reboundVelocity.current.set(0, 0, 0);
+            }
+
+            horizontalMove = moveVector.multiplyScalar(playerSpeed.current * delta);
+
+            // Handle gravity and jumping
+            if (!onGround) {
+                playerVelocity.current.y += gravity * delta;
+            } else if (jumpRequested.current) {
+                playerVelocity.current.y = jumpStrength;
+                isJumpingRef.current = true;
+                jumpRequested.current = false;
+            }
+
+            // Apply vertical movement
+            playerPosition.current.y += playerVelocity.current.y * delta;
+
+            // Terrain ground collision. Standing on an elevated obstacle (a compound
+            // box) is handled below by the generic contact resolution pass instead —
+            // it positionally separates the player from the exact surface it's
+            // touching (see the onGround comment above).
+            if (playerPosition.current.y < groundY + playerHeight) {
+                isJumpingRef.current = false;
+                playerPosition.current.y = groundY + playerHeight;
+                playerVelocity.current.y = 0;
+            }
+
+            // ---- Obstacle collision: depth-based, multi-contact resolution ----
+            // Each overlapping obstacle is separated from by its exact penetration
+            // depth along the true surface normal. The old resolver had neither —
+            // it restored the previous position or applied a fixed nudge, which
+            // can't guarantee separation once the player is already inside a
+            // volume, and it only ever handled one obstacle, so a player touching
+            // both chunks of a rock was pushed out of one and into the other
+            // forever.
+            let supportedByObstacle = false;
+            let trunkRebound: Vector3 | null = null;
+            for (let pass = 0; pass < COLLISION_PASSES; pass++) {
+                const contacts = collectContacts(
+                    playerPosition.current,
+                    obstacles,
+                    PLAYER_COLLISION_RADIUS,
+                    playerHeight,
+                );
+
+                if (pass === 0) {
+                    collidingRef.current = contacts.length > 0;
+                    collisionNormalRef.current = contacts.length ? contacts[0].normal : null;
+                    collisionObjectRef.current = contacts.length ? contacts[0].object : null;
+                }
+
+                if (contacts.length === 0) break;
+
+                for (const contact of contacts) {
+                    const { normal, depth, object } = contact;
+
+                    playerPosition.current.addScaledVector(normal, depth);
+
+                    if (normal.y > GROUND_NORMAL_THRESHOLD) {
+                        // Resting on top of it. Separation above already placed the
+                        // player on the surface, so all that's left is to stop the
+                        // downward velocity and report grounded.
+                        //
+                        // Crucially, horizontal velocity is left completely alone
+                        // here. A domed rock top has a normal that tilts downhill,
+                        // so walking *up* the slope registers as moving "into" the
+                        // surface — cancelling that (as the wall case below does)
+                        // pinned the player in place on top of a rock, movable only
+                        // by jumping clear of the contact. Walkable ground must
+                        // never brake horizontal movement; the per-frame positional
+                        // push-out is what keeps the player on the surface.
+                        supportedByObstacle = true;
+                        if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
+                    } else {
+                        if (normal.y < -GROUND_NORMAL_THRESHOLD) {
+                            // Clipped the underside — stop rising.
+                            if (playerVelocity.current.y > 0) playerVelocity.current.y = 0;
+                        }
+
+                        // Wall-like contact: cancel only the velocity going *into*
+                        // the surface, leaving the tangential component intact, so
+                        // the player slides along a rock face instead of being
+                        // stopped dead or bounced off.
+                        const horizontalNormal = new Vector3(normal.x, 0, normal.z);
+                        if (horizontalNormal.lengthSq() > 1e-6) {
+                            horizontalNormal.normalize();
+                            const into = horizontalVelocity.current.dot(horizontalNormal);
+                            if (into < 0) {
+                                horizontalVelocity.current.addScaledVector(horizontalNormal, -into);
+
+                                // Trunks keep their hard rebound, but only for a real
+                                // head-on run into one — grazing contact now slides.
+                                if (object.name === 'tree' && into < -TRUNK_REBOUND_MIN_SPEED) {
+                                    trunkRebound = horizontalNormal.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Resting on a box top without sinking into it (standing still, walking
+            // along it) produces no contact, so probe for support directly. This keeps
+            // the player grounded and level on crate/wall/deck tops frame to frame.
+            if (!supportedByObstacle && playerVelocity.current.y <= 0) {
+                const supportTop = findBoxSupport(playerPosition.current, playerHeight, obstacles);
+                if (supportTop !== null) {
+                    playerPosition.current.y = supportTop + playerHeight;
+                    playerVelocity.current.y = 0;
+                    supportedByObstacle = true;
+                }
+            }
+
+            groundedOnObstacleRef.current = supportedByObstacle;
+            if (trunkRebound) {
+                const timeSinceLastCollision = currentTime - lastCollisionTime.current;
+                if (timeSinceLastCollision > COLLISION_COOLDOWN) {
+                    reboundVelocity.current.copy(trunkRebound).multiplyScalar(REBOUND_STRENGTH);
+                    horizontalVelocity.current.set(0, 0, 0);
+                    inputBlockedUntil.current = currentTime + INPUT_BLOCK_DURATION;
+                    lastCollisionTime.current = currentTime;
+                    playSound('hitWood', { volume: 1, rate: 0.5 });
+                }
+            }
+
         }
 
+        // Camera follows the position after this frame's movement.
         // playerPosition.current is already eye-level (see the ground-snap
         // above: it's clamped to groundY + playerHeight), so the camera pivot
         // reads it directly instead of adding playerHeight a second time —
@@ -418,204 +625,6 @@ const Player: React.FC<PlayerProps> = ({
         // camera's forward axis exactly equal to `forward`, so crosshair,
         // shot ray, and where the player thinks they're pointing all agree.
         camera.lookAt(camera.position.clone().addScaledVector(forward, 100));
-
-        // Get movement direction from camera horizontal angle
-        const forwardDirection = new Vector3(
-            Math.sin(cameraAngles.current.horizontal),
-            0,
-            Math.cos(cameraAngles.current.horizontal)
-        );
-        const rightDirection = new Vector3(
-            Math.cos(cameraAngles.current.horizontal),
-            0,
-            -Math.sin(cameraAngles.current.horizontal)
-        );
-
-        // Calculate movement vector
-        const moveVector = new Vector3();
-        moveVector.addScaledVector(forwardDirection, direction.current.z);
-        moveVector.addScaledVector(rightDirection, direction.current.x);
-        moveVector.normalize();
-
-        // Players always run; there is no sprint modifier to hold. Speed
-        // scales with the analog input length (joystick), and drops while
-        // the shield is up.
-        const inputMagnitude = Math.min(1, direction.current.length());
-        const targetSpeed =
-            SPRINT_SPEED *
-            (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
-            inputMagnitude *
-            (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1);
-
-        const desiredVelocity = new Vector3();
-        if (moveVector.length() > 0 && !isInputBlocked) {
-            moveVector.normalize();
-            desiredVelocity.copy(moveVector).multiplyScalar(targetSpeed);
-        }
-
-        const currentSpeed = horizontalVelocity.current.length();
-
-        if (desiredVelocity.length() > 0 && !isInputBlocked) {
-            if (currentSpeed > 0) {
-                const currentDirection = horizontalVelocity.current.clone().normalize();
-                const desiredDirection = desiredVelocity.clone().normalize();
-                const dot = currentDirection.dot(desiredDirection);
-
-                if (dot < 0.2) {
-                    const decelerationRate = DIRECTION_CHANGE_DECELERATION * delta;
-                    horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
-                }
-            }
-
-            const velocityDiff = desiredVelocity.clone().sub(horizontalVelocity.current);
-            const accelerationAmount = ACCELERATION * delta;
-
-            if (velocityDiff.length() > accelerationAmount) {
-                velocityDiff.normalize().multiplyScalar(accelerationAmount);
-            }
-
-            horizontalVelocity.current.add(velocityDiff);
-        } else {
-            const decelerationRate = DECELERATION * delta;
-            horizontalVelocity.current.multiplyScalar(Math.max(0, 1 - decelerationRate));
-        }
-
-        // NEW: Apply rebound velocity
-        const totalVelocity = horizontalVelocity.current.clone().add(reboundVelocity.current);
-
-        // Apply horizontal movement to player position
-        playerPosition.current.x += totalVelocity.x * delta;
-        playerPosition.current.z += totalVelocity.z * delta;
-
-        // NEW: Decay rebound velocity
-        reboundVelocity.current.multiplyScalar(REBOUND_DECAY);
-
-        // Stop rebound when it's negligible
-        if (reboundVelocity.current.length() < 0.1) {
-            reboundVelocity.current.set(0, 0, 0);
-        }
-
-        const horizontalMove = moveVector.multiplyScalar(playerSpeed.current * delta);
-
-        // Handle gravity and jumping
-        if (!onGround) {
-            playerVelocity.current.y += gravity * delta;
-        } else if (jumpRequested.current) {
-            playerVelocity.current.y = jumpStrength;
-            isJumpingRef.current = true;
-            jumpRequested.current = false;
-        }
-
-        // Apply vertical movement
-        playerPosition.current.y += playerVelocity.current.y * delta;
-
-        // Terrain ground collision. Standing on an elevated obstacle (a compound
-        // box) is handled below by the generic contact resolution pass instead —
-        // it positionally separates the player from the exact surface it's
-        // touching (see the onGround comment above).
-        if (playerPosition.current.y < groundY + playerHeight) {
-            isJumpingRef.current = false;
-            playerPosition.current.y = groundY + playerHeight;
-            playerVelocity.current.y = 0;
-        }
-
-        // ---- Obstacle collision: depth-based, multi-contact resolution ----
-        // Each overlapping obstacle is separated from by its exact penetration
-        // depth along the true surface normal. The old resolver had neither —
-        // it restored the previous position or applied a fixed nudge, which
-        // can't guarantee separation once the player is already inside a
-        // volume, and it only ever handled one obstacle, so a player touching
-        // both chunks of a rock was pushed out of one and into the other
-        // forever.
-        let supportedByObstacle = false;
-        let trunkRebound: Vector3 | null = null;
-        for (let pass = 0; pass < COLLISION_PASSES; pass++) {
-            const contacts = collectContacts(
-                playerPosition.current,
-                obstacles,
-                PLAYER_COLLISION_RADIUS,
-                playerHeight,
-            );
-
-            if (pass === 0) {
-                collidingRef.current = contacts.length > 0;
-                collisionNormalRef.current = contacts.length ? contacts[0].normal : null;
-                collisionObjectRef.current = contacts.length ? contacts[0].object : null;
-            }
-
-            if (contacts.length === 0) break;
-
-            for (const contact of contacts) {
-                const { normal, depth, object } = contact;
-
-                playerPosition.current.addScaledVector(normal, depth);
-
-                if (normal.y > GROUND_NORMAL_THRESHOLD) {
-                    // Resting on top of it. Separation above already placed the
-                    // player on the surface, so all that's left is to stop the
-                    // downward velocity and report grounded.
-                    //
-                    // Crucially, horizontal velocity is left completely alone
-                    // here. A domed rock top has a normal that tilts downhill,
-                    // so walking *up* the slope registers as moving "into" the
-                    // surface — cancelling that (as the wall case below does)
-                    // pinned the player in place on top of a rock, movable only
-                    // by jumping clear of the contact. Walkable ground must
-                    // never brake horizontal movement; the per-frame positional
-                    // push-out is what keeps the player on the surface.
-                    supportedByObstacle = true;
-                    if (playerVelocity.current.y < 0) playerVelocity.current.y = 0;
-                } else {
-                    if (normal.y < -GROUND_NORMAL_THRESHOLD) {
-                        // Clipped the underside — stop rising.
-                        if (playerVelocity.current.y > 0) playerVelocity.current.y = 0;
-                    }
-
-                    // Wall-like contact: cancel only the velocity going *into*
-                    // the surface, leaving the tangential component intact, so
-                    // the player slides along a rock face instead of being
-                    // stopped dead or bounced off.
-                    const horizontalNormal = new Vector3(normal.x, 0, normal.z);
-                    if (horizontalNormal.lengthSq() > 1e-6) {
-                        horizontalNormal.normalize();
-                        const into = horizontalVelocity.current.dot(horizontalNormal);
-                        if (into < 0) {
-                            horizontalVelocity.current.addScaledVector(horizontalNormal, -into);
-
-                            // Trunks keep their hard rebound, but only for a real
-                            // head-on run into one — grazing contact now slides.
-                            if (object.name === 'tree' && into < -TRUNK_REBOUND_MIN_SPEED) {
-                                trunkRebound = horizontalNormal.clone();
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Resting on a box top without sinking into it (standing still, walking
-        // along it) produces no contact, so probe for support directly. This keeps
-        // the player grounded and level on crate/wall/deck tops frame to frame.
-        if (!supportedByObstacle && playerVelocity.current.y <= 0) {
-            const supportTop = findBoxSupport(playerPosition.current, playerHeight, obstacles);
-            if (supportTop !== null) {
-                playerPosition.current.y = supportTop + playerHeight;
-                playerVelocity.current.y = 0;
-                supportedByObstacle = true;
-            }
-        }
-
-        groundedOnObstacleRef.current = supportedByObstacle;
-        if (trunkRebound) {
-            const timeSinceLastCollision = currentTime - lastCollisionTime.current;
-            if (timeSinceLastCollision > COLLISION_COOLDOWN) {
-                reboundVelocity.current.copy(trunkRebound).multiplyScalar(REBOUND_STRENGTH);
-                horizontalVelocity.current.set(0, 0, 0);
-                inputBlockedUntil.current = currentTime + INPUT_BLOCK_DURATION;
-                lastCollisionTime.current = currentTime;
-                playSound('hitWood', { volume: 1, rate: 0.5 });
-            }
-        }
 
         // Update player position and rotation
         if (playerRef.current) {
