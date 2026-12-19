@@ -119,6 +119,7 @@ export class GameGateway
         this.socketState.remove(socket.id);
         this.physicsService.removeFromGrid(socket.id);
         this.fireballService.forgetCaster(socket.id);
+        this.combatService.forgetPlayer(socket.id);
         void this.matchmakingService.removeFromWaitPool(socket.id);
 
         const roomId = socket.data?.roomId as string | undefined;
@@ -390,6 +391,10 @@ export class GameGateway
         const roomPlayers =
             await this.playersService.getAllPlayersFromRoom(roomId);
         socket.emit('roomSnapshot', { roomPlayers });
+        // Streak levels of players already in the room (rune rings, fireball colours).
+        for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
+            socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });
+        }
 
         // BUG-09 fix: broadcast actual spawn position, not Vector3(0,0,0)
         socket.to(roomId).emit('playerJoined', {

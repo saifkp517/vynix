@@ -14,6 +14,7 @@ import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
 import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 
+import { LevelBanner } from '../levels/LevelBanner';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
@@ -323,6 +324,8 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           onToggle={() => setShowScoreboard(!showScoreboard)}
           onClose={() => setShowScoreboard(false)}
         />
+
+        <LevelBanner />
 
         {/* Match Timer - Top Center */}
         {matchTimeRemainingMs !== null && (
