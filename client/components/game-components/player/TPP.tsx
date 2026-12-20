@@ -6,6 +6,7 @@ import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShi
 import { getLoopingSound, playSound } from '@/lib/sound';
 import { ShieldArc } from '../shield/ShieldArc';
 import { RuneAura } from '../levels/RuneAura';
+import { LocalCrown } from '../status/LocalCrown';
 import { PotionAura } from '../potions/PotionAura';
 import { potionSpeedMultiplier } from '@/lib/potions';
 import { AdditiveBlending, Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
@@ -874,6 +875,7 @@ const Player: React.FC<PlayerProps> = ({
                 <group position={[0, -1.5, 0]}>
                     <RuneAura playerId={userId ?? ''} />
                     <PotionAura playerId={userId ?? ''} />
+                    <LocalCrown />
                 </group>
             </group>
             {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here. */}

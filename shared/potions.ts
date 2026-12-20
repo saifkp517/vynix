@@ -8,7 +8,7 @@
 export type PotionType = 'heal' | 'mana' | 'haste' | 'volatile';
 
 /** Spots per room, and how the types are dealt out among them (repeats in order). */
-export const POTION_SPOT_COUNT = 2;
+export const POTION_SPOT_COUNT = 0;
 export const POTION_TYPES: PotionType[] = ['heal', 'mana'];
 /** A drunk spot refills this long after. */
 export const POTION_RESPAWN_MS = 30_000;

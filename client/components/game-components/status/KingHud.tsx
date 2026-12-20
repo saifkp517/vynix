@@ -1,7 +1,7 @@
 // King HUD. Everyone but the king gets an edge-of-screen arrow toward the king
 // while the king is off screen or behind the camera (the crown over their head,
-// in OpponentMarkers, covers the on-screen case). The king sees a "YOU ARE KING"
-// badge instead. The arrow is driven by requestAnimationFrame and written
+// in OpponentMarkers, covers the on-screen case). The king wears a crown on
+// their own ball instead (LocalCrown). The arrow is driven by requestAnimationFrame and written
 // straight to the DOM, so it never re-renders React.
 import React, { RefObject, useEffect, useRef } from 'react';
 import { Vector3 } from 'three';
@@ -77,14 +77,8 @@ export const KingHud: React.FC<Props> = ({ playerCenterRef, cameraDirectionRef, 
 
   if (!kingId) return null;
 
-  if (kingId === me) {
-    return (
-      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-0.5 text-xs font-extrabold tracking-widest" style={{ color: '#fbbf24', textShadow: '0 0 6px rgba(251,191,36,0.8)' }}>
-        <Crown size={13} fill="#fbbf24" />
-        YOU ARE KING
-      </div>
-    );
-  }
+  // The king wears a crown instead (status/LocalCrown.tsx).
+  if (kingId === me) return null;
 
   return (
     <div
