@@ -14,7 +14,11 @@ import {
   DEFAULT_GRAPHICS_LEVEL,
   getGraphicsLevel,
   setGraphicsLevel,
-  getDprForLevel,
+  getDistanceScale,
+  RESOLUTION_STEPS,
+  DEFAULT_RESOLUTION,
+  getRenderResolution,
+  setRenderResolution,
 } from "@/lib/graphicsSettings";
 
 const LOBBY_TIPS = [
@@ -67,9 +71,17 @@ function GameLoadoutMenuInner() {
   const [showSettings, setShowSettings] = useState(false);
   const [graphicsLevel, setGraphicsLevelState] = useState(DEFAULT_GRAPHICS_LEVEL);
 
+  const [resolution, setResolutionState] = useState(DEFAULT_RESOLUTION);
+
   useEffect(() => {
     setGraphicsLevelState(getGraphicsLevel());
+    setResolutionState(getRenderResolution());
   }, []);
+
+  const handleResolutionChange = (r: number) => {
+    setResolutionState(r);
+    setRenderResolution(r);
+  };
 
   const handleGraphicsLevelChange = (level: number) => {
     setGraphicsLevelState(level);
@@ -123,6 +135,8 @@ function GameLoadoutMenuInner() {
               <GraphicsSettingsCard
                 level={graphicsLevel}
                 onChange={handleGraphicsLevelChange}
+                resolution={resolution}
+                onResolutionChange={handleResolutionChange}
                 onClose={() => setShowSettings(false)}
               />
             </motion.div>
@@ -330,12 +344,21 @@ function SettingRow({
 function GraphicsSettingsCard({
   level,
   onChange,
+  resolution,
+  onResolutionChange,
   onClose,
 }: {
   level: number;
   onChange: (level: number) => void;
+  resolution: number;
+  onResolutionChange: (r: number) => void;
   onClose: () => void;
 }) {
+  const resIndex = Math.max(0, RESOLUTION_STEPS.indexOf(resolution));
+  const stepResolution = (delta: number) => {
+    const next = Math.min(RESOLUTION_STEPS.length - 1, Math.max(0, resIndex + delta));
+    if (next !== resIndex) onResolutionChange(RESOLUTION_STEPS[next]);
+  };
   const step = (delta: number) => {
     const next = Math.min(MAX_GRAPHICS_LEVEL, Math.max(MIN_GRAPHICS_LEVEL, level + delta));
     if (next !== level) onChange(next);
@@ -384,12 +407,19 @@ function GraphicsSettingsCard({
           value={QUALITY_PRESET_NAMES[level - MIN_GRAPHICS_LEVEL]}
           fill={fill}
           onStep={step}
+          hint="Draw distance: more ground and trees loaded ahead"
+        />
+        <SettingRow
+          label="Draw Distance"
+          value={`${Math.round(getDistanceScale(level) * 100)}%`}
+          fill={fill}
+          hint="Derived from quality"
         />
         <SettingRow
           label="Render Resolution"
-          value={`${Math.round(getDprForLevel(level) * 100)}%`}
-          fill={fill}
-          hint="Derived from quality"
+          value={`${Math.round(resolution * 100)}%`}
+          fill={resIndex / (RESOLUTION_STEPS.length - 1)}
+          onStep={stepResolution}
         />
       </div>
 

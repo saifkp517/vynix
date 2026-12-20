@@ -10,7 +10,7 @@ interface GameOverScreenProps {
   onExit: () => void;
 }
 
-const COLUMNS = 'grid grid-cols-[2rem_1fr_4rem_4rem] items-center gap-2 px-3';
+const COLUMNS = 'grid grid-cols-[2rem_1fr_4rem_3rem_3rem_3rem] items-center gap-2 px-3';
 
 const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }) => {
   const players = sortByScore(useRoomStore((s) => s.players));
@@ -41,7 +41,9 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
         <div className={`${COLUMNS} mt-6 pb-2 text-xs text-neutral-400`}>
           <span>#</span>
           <span>Player</span>
+          <span className="text-right">Score</span>
           <span className="text-right">Kills</span>
+          <span className="text-right">Assists</span>
           <span className="text-right">Deaths</span>
         </div>
         <ol className="max-h-[50vh] space-y-1 overflow-y-auto">
@@ -57,7 +59,9 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
                   {player.username}
                   {isYou && <span className="ml-2 text-xs font-normal text-emerald-300">You</span>}
                 </span>
+                <span className="text-right font-semibold">{player.score ?? 0}</span>
                 <span className="text-right">{player.kills}</span>
+                <span className="text-right">{player.assists ?? 0}</span>
                 <span className="text-right">{player.deaths}</span>
               </li>
             );

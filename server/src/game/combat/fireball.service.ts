@@ -299,6 +299,7 @@ export class FireballService implements OnModuleDestroy {
       directTargetId,
       server,
       players,
+      shotOrigin: fireball.origin,
     });
     server.to(fireball.roomId).emit('fireballExploded', {
       id: fireball.id,

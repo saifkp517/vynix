@@ -9,7 +9,7 @@ import { emitSendMessage } from '@/lib/arenaEmit';
 import { setInputUiBlocked } from '@/lib/input';
 import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
-import GameOverScreen from './GameOverScreen';
+import { GameOverSequence, MatchTimer } from './GameOverSequence';
 import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
 import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
@@ -297,7 +297,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       Math.min(1, (LOW_HEALTH_THRESHOLD - healthInfo) / LOW_HEALTH_THRESHOLD),
     );
 
-    if (gameOver) return <GameOverScreen currentUserId={userid} onExit={onExit} />;
+    if (gameOver) return <GameOverSequence currentUserId={userid} onExit={onExit} />;
 
     return (
       <>
@@ -328,16 +328,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         <LevelBanner />
 
         {/* Match Timer - Top Center */}
-        {matchTimeRemainingMs !== null && (
-          <div className="fixed top-2 left-1/2 transform -translate-x-1/2 z-30">
-            <div className="bg-black/50 rounded-full px-3 py-1">
-              <span className="text-sm font-medium text-white/90 tabular-nums">
-                {String(Math.floor(matchTimeRemainingMs / 60000)).padStart(2, '0')}:
-                {String(Math.floor((matchTimeRemainingMs % 60000) / 1000)).padStart(2, '0')}
-              </span>
-            </div>
-          </div>
-        )}
+        {matchTimeRemainingMs !== null && <MatchTimer remainingMs={matchTimeRemainingMs} />}
 
         {/* Network Status - Top Right */}
         <div className="fixed top-2 right-2 z-30">

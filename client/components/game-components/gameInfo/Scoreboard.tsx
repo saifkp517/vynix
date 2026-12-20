@@ -1,7 +1,8 @@
 // Player list + kill feed panel. Reads useRoomStore; no socket import —
 // playerJoined/playerDead are populated by useArenaSocket.
 import React, { RefObject, useEffect } from 'react';
-import { Users, X, Skull } from 'lucide-react';
+import { Users, X, Skull, Crosshair } from 'lucide-react';
+import { LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
 import { Vector3 } from 'three';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
@@ -112,7 +113,15 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                 <span className={`font-medium truncate max-w-20 ${kill.victimId === currentUserId ? 'text-blue-300' : 'text-gray-300'}`}>
                   {kill.victimName}
                 </span>
+                {kill.bonuses?.includes('kingslayer') && <span title="Kingslayer">👑</span>}
+                {kill.bonuses?.includes('longshot') && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="Long shot" />}
+                {kill.bonuses?.includes('level3') && (
+                  <span className="text-[10px] font-bold" style={{ color: LEVEL_FIREBALL_COLOR[3] }} title="Level 3 kill">L3</span>
+                )}
               </div>
+              {!!kill.assisterNames?.length && (
+                <div className="text-[10px] text-gray-400 truncate">+ {kill.assisterNames.join(', ')}</div>
+              )}
             </div>
           ))}
         </div>
@@ -140,8 +149,9 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
             {/* Table Header */}
             <div className="grid grid-cols-12 gap-2 mb-2 pb-2 border-b border-white/10 text-xs text-gray-400 font-medium">
               <div className="col-span-1">#</div>
-              <div className="col-span-5">Player</div>
-              <div className="col-span-2 text-center">K/D</div>
+              <div className="col-span-3">Player</div>
+              <div className="col-span-2 text-center">Score</div>
+              <div className="col-span-2 text-center">K/A/D</div>
               <div className="col-span-2 text-center">Ratio</div>
               <div className="col-span-2 text-center">HP</div>
             </div>
@@ -172,7 +182,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                     </div>
 
                     {/* Player Name & Status */}
-                    <div className="col-span-5 flex items-center gap-2">
+                    <div className="col-span-3 flex items-center gap-2 min-w-0">
                       <div
                         className={`w-2 h-2 rounded-full ${getStatusColor(player)}`}
                         title={player.health <= 0 ? 'Dead' : `Health: ${player.health}%`}
@@ -193,9 +203,16 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                       )}
                     </div>
 
-                    {/* Kills/Deaths */}
+                    {/* Score */}
+                    <div className="col-span-2 text-center">
+                      <span className="text-white font-semibold tabular-nums">{player.score ?? 0}</span>
+                    </div>
+
+                    {/* Kills/Assists/Deaths */}
                     <div className="col-span-2 text-center">
                       <span className="text-green-400 font-medium">{player.kills}</span>
+                      <span className="text-gray-500">/</span>
+                      <span className="text-sky-300 font-medium">{player.assists ?? 0}</span>
                       <span className="text-gray-500">/</span>
                       <span className="text-red-400 font-medium">{player.deaths}</span>
                     </div>

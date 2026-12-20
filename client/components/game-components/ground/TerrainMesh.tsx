@@ -55,12 +55,21 @@ export const TOUCH_TERRAIN: TerrainQuality = {
   ],
 };
 
+/** Stretch a terrain profile's detail distances by the graphics draw-distance scale. */
+export function scaleTerrain(q: TerrainQuality, scale: number): TerrainQuality {
+  return { levels: q.levels.map((l) => ({ cell: l.cell, upTo: l.upTo * scale })) };
+}
+
 /** Hysteresis so a chunk on a level boundary does not flip back and forth. */
 const LEVEL_SLACK = CHUNK_SIZE * 0.5;
 
 // ── Colours ───────────────────────────────────────────────────────────────────
 
-const GRASS = new THREE.Color('#4f8f2e');
+// Grass shades from the tree canopy's palette (Tree.tsx: crown #1B5E20,
+// plate #1F5A3A), kept close to the foliage's darkness.
+// Each grass face picks a shade between these two.
+const GRASS_DARK = new THREE.Color('#1d5221');
+const GRASS_LIGHT = new THREE.Color('#2c6b31');
 const DIRT = new THREE.Color('#7a5632');
 const ROCK = new THREE.Color('#6b5f54');
 
@@ -82,9 +91,7 @@ function faceColour(ny: number, gi: number, gj: number, tri: number, out: THREE.
   const jitter = (hash2(gi + 91, gj - 17, tri) - 0.5) * 0.05;
   const shade = 0.9 + r * 0.2; // each face slightly lighter or darker
   if (ny >= GRASS_MIN_NY + jitter) {
-    out.copy(GRASS);
-    // A faint warm/cool drift on top of the brightness, so big plateaus are not one flat green.
-    out.offsetHSL((hash2(gi, gj, tri + 7) - 0.5) * 0.02, 0, 0);
+    out.copy(GRASS_DARK).lerp(GRASS_LIGHT, hash2(gi, gj, tri + 7));
   } else if (ny >= ROCK_MAX_NY + jitter) {
     out.copy(DIRT);
   } else {

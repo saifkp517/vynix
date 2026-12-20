@@ -1,14 +1,12 @@
-// Graphics quality is a single 1-5 level stored in localStorage. Every
-// graphics-affecting setting (render resolution, rain, ...) is derived from
-// that one level so they always move together.
+// Graphics quality is a single 1-5 level stored in localStorage. It sets how
+// far the world is drawn (terrain detail, tree bubble) and rain. Render
+// resolution is a separate setting (below).
 export const MIN_GRAPHICS_LEVEL = 1;
 export const MAX_GRAPHICS_LEVEL = 5;
 export const DEFAULT_GRAPHICS_LEVEL = 3;
 
 const STORAGE_KEY = "graphicsQuality";
 
-// Level 5 (high graphics) = dpr 1; dpr scales linearly down to 0.2 at level 1.
-const MAX_DPR = 1;
 
 function clampLevel(level: number): number {
   return Math.min(MAX_GRAPHICS_LEVEL, Math.max(MIN_GRAPHICS_LEVEL, Math.round(level)));
@@ -26,8 +24,34 @@ export function setGraphicsLevel(level: number): void {
   window.localStorage.setItem(STORAGE_KEY, String(clampLevel(level)));
 }
 
-export function getDprForLevel(level: number): number {
-  return (clampLevel(level) / MAX_GRAPHICS_LEVEL) * MAX_DPR;
+// Render resolution: a fraction of the device pixel ratio, stored on its own.
+export const RESOLUTION_STEPS = [0.2, 0.4, 0.6, 0.8, 1];
+export const DEFAULT_RESOLUTION = 0.6;
+const RESOLUTION_KEY = "renderResolution";
+
+function snapResolution(r: number): number {
+  return RESOLUTION_STEPS.reduce((best, s) => (Math.abs(s - r) < Math.abs(best - r) ? s : best));
+}
+
+export function getRenderResolution(): number {
+  if (typeof window === "undefined") return DEFAULT_RESOLUTION;
+  const stored = Number(window.localStorage.getItem(RESOLUTION_KEY));
+  if (!stored || Number.isNaN(stored)) return DEFAULT_RESOLUTION;
+  return snapResolution(stored);
+}
+
+export function setRenderResolution(r: number): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(RESOLUTION_KEY, String(snapResolution(r)));
+}
+
+// Draw distance multiplier per quality level (Medium = 1, the old fixed reach).
+// Higher levels build fine terrain and load trees further out, so the edge
+// where things appear sits deeper in the fog.
+const DISTANCE_SCALE = [0.7, 0.85, 1, 1.35, 1.7];
+
+export function getDistanceScale(level: number): number {
+  return DISTANCE_SCALE[clampLevel(level) - MIN_GRAPHICS_LEVEL];
 }
 
 // Tree bubble: only trees within this many world units of the player are
@@ -38,8 +62,8 @@ export function getDprForLevel(level: number): number {
 const DESKTOP_TREE_RADIUS = 125;
 const TOUCH_TREE_RADIUS = 125;
 
-export function getTreeRadius(isTouch: boolean): number {
-  return isTouch ? TOUCH_TREE_RADIUS : DESKTOP_TREE_RADIUS;
+export function getTreeRadius(isTouch: boolean, level: number = getGraphicsLevel()): number {
+  return (isTouch ? TOUCH_TREE_RADIUS : DESKTOP_TREE_RADIUS) * getDistanceScale(level);
 }
 
 // How far the player may drift from the last bubble centre before the bubble

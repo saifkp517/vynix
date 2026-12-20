@@ -3,6 +3,7 @@
 // Ground, TPP. Never per-frame-hot data — see landmine 2 in TODO-inbound.md.
 import { create } from "zustand";
 import { Vector3 } from "three";
+import type { KillBonus } from "../../shared/scoring";
 
 export interface Player {
     socketId: string;
@@ -15,6 +16,8 @@ export interface Player {
     kills: number;
     deaths: number;
     health: number;
+    score?: number;
+    assists?: number;
 }
 
 export interface MatchTiming {
@@ -29,6 +32,8 @@ export interface KillFeedItem {
     killerName: string;
     victimName: string;
     timestamp: number;
+    bonuses?: KillBonus[];
+    assisterNames?: string[];
 }
 
 const MAX_KILL_FEED_ITEMS = 8;

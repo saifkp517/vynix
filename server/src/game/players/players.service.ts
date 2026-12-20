@@ -81,6 +81,8 @@ export class PlayersService {
 
       kills: Number(data.kills),
       deaths: Number(data.deaths),
+      score: Number(data.score) || 0,
+      assists: Number(data.assists) || 0,
       health: Number(data.health),
       isBot: data.isBot === 'true',
       // Players persisted before this field existed won't have it in Redis —

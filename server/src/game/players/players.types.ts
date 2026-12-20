@@ -11,6 +11,9 @@ export interface Player {
     isDead: boolean;
     kills: number;
     deaths: number;
+    // Points (shared/scoring.ts) and assists; missing in older Redis rows = 0.
+    score?: number;
+    assists?: number;
     cameraDirection: Vector3;
     isBot?: boolean;
     // ms timestamp of the last time this player took damage — drives

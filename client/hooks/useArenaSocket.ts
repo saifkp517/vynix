@@ -18,6 +18,8 @@ import { playSound } from '@/lib/sound';
 import { usePotionsStore, type EffectName } from '@/lib/potions';
 import type { PotionSpot, PotionType } from '../../shared/potions';
 import { useLevelsStore } from '@/lib/levels';
+import { useScorePopups } from '@/lib/scorePopups';
+import type { KillBonus, ScoreReason } from '../../shared/scoring';
 import type { StreakLevel } from '../../shared/levels';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { EventEmitter } from 'events';
@@ -223,11 +225,17 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       victimSocketId,
       killerName,
       victimName,
+      killerScore,
+      bonuses = [],
+      assisters = [],
     }: {
       killerSocketId: string;
       victimSocketId: string;
       killerName: string;
       victimName: string;
+      killerScore?: number;
+      bonuses?: KillBonus[];
+      assisters?: { id: string; name: string; score: number; assists: number }[];
     }) => {
       // effect 1 of 4 — killcam capture, only when we're the victim
       // effect 3 of 4 — GameInfo's "Eliminated by <name>" toast, same guard
@@ -238,7 +246,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
       // effect 2 of 4 — Scoreboard: kills/deaths tally + kill feed entry
       const room = useRoomStore.getState();
-      room.updatePlayer(killerSocketId, { kills: (room.getPlayer(killerSocketId)?.kills || 0) + 1 });
+      room.updatePlayer(killerSocketId, {
+        kills: (room.getPlayer(killerSocketId)?.kills || 0) + 1,
+        ...(killerScore !== undefined && { score: killerScore }),
+      });
+      for (const a of assisters) room.updatePlayer(a.id, { score: a.score, assists: a.assists });
       room.updatePlayer(victimSocketId, { deaths: (room.getPlayer(victimSocketId)?.deaths || 0) + 1 });
       room.addKillFeedItem({
         id: `${killerName}-${victimName}-${Date.now()}`,
@@ -247,6 +259,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
         killerName,
         victimName,
         timestamp: Date.now(),
+        bonuses,
+        assisterNames: assisters.map((a) => a.name),
       });
 
       // effect 4 of 4 — RemoteOpponents: kill toast (only when we're the
@@ -260,6 +274,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       setTimeout(() => {
         removeRemotePlayer(victimSocketId);
       }, 2500);
+    };
+
+    // --- scored: private to whoever earned points; drives the "+100 KILL" popups.
+    const handleScored = ({ reasons }: { reasons: ScoreReason[]; points: number }) => {
+      useScorePopups.getState().push(reasons);
     };
 
     // --- playerJoined: append the new player to the room store; Scoreboard
@@ -468,6 +487,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('pong-check', handlePong);
     socket.on('youDied', handleYouDied);
     socket.on('playerDead', handlePlayerDead);
+    socket.on('scored', handleScored);
     socket.on('playerJoined', handlePlayerJoined);
     socket.on('gameOver', handleGameOver);
     socket.on('hit', handleShotAnimation);
@@ -502,6 +522,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('pong-check', handlePong);
       socket.off('youDied', handleYouDied);
       socket.off('playerDead', handlePlayerDead);
+      socket.off('scored', handleScored);
       socket.off('playerJoined', handlePlayerJoined);
       socket.off('gameOver', handleGameOver);
       socket.off('hit', handleShotAnimation);

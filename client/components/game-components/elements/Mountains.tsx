@@ -4,6 +4,10 @@ import * as THREE from 'three';
 import { SimplexNoise } from 'three-stdlib';
 
 // Mountain Component that creates borders around a square map
+// Wall bottom sits well below the lowest trough (MIN_TERRAIN_HEIGHT -100), so nobody can slip
+// under it; sunk deep so the peaks rise less high above the ground.
+const MOUNTAIN_BASE_Y = -240;
+
 export const Mountains = ({
   mapSize = 2000,
   height = 400,
@@ -129,7 +133,7 @@ export const Mountains = ({
       <mesh
         name="mountain"
         ref={(ref) => addObstacleRef?.(ref)}
-        position={[0, height / 2 - 20, -offset]}
+        position={[0, height / 2 + MOUNTAIN_BASE_Y, -offset]}
         geometry={createMountainGeometry(mapSize + thickness * 2, thickness)}
         material={mountainMaterial}
         castShadow
@@ -141,7 +145,7 @@ export const Mountains = ({
       <mesh
         name="mountain"
         ref={(ref) => addObstacleRef?.(ref)}
-        position={[0, height / 2 - 20, offset]}
+        position={[0, height / 2 + MOUNTAIN_BASE_Y, offset]}
         geometry={createMountainGeometry(mapSize + thickness * 2, thickness)}
         material={mountainMaterial}
         castShadow
@@ -154,7 +158,7 @@ export const Mountains = ({
       <mesh
         name="mountain"
         ref={(ref) => addObstacleRef?.(ref)}
-        position={[offset, height / 2 - 20, 0]}
+        position={[offset, height / 2 + MOUNTAIN_BASE_Y, 0]}
         geometry={createMountainGeometry(mapSize + thickness * 2, thickness, true)}
         material={mountainMaterial}
         castShadow
@@ -167,7 +171,7 @@ export const Mountains = ({
       <mesh
         name="mountain"
         ref={(ref) => addObstacleRef?.(ref)}
-        position={[-offset, height / 2 - 20, 0]}
+        position={[-offset, height / 2 + MOUNTAIN_BASE_Y, 0]}
         geometry={createMountainGeometry(mapSize + thickness * 2, thickness, true)}
         material={mountainMaterial}
         castShadow

@@ -24,11 +24,12 @@ import FireballRenderer from '@/components/game-components/fireball/FireballRend
 import { PotionFlasks } from '@/components/game-components/potions/PotionFlasks';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
+import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getGraphicsLevel, getDprForLevel } from '@/lib/graphicsSettings';
+import { getRenderResolution } from '@/lib/graphicsSettings';
 
 interface Player {
   id: string;
@@ -279,8 +280,7 @@ const Game: React.FC = () => {
   }, [handlePlayerCenterUpdate, roomId]);
   //
 
-  const graphicsLevel = useMemo(() => getGraphicsLevel(), []);
-  const dpr = useMemo(() => getDprForLevel(graphicsLevel), [graphicsLevel]);
+  const dpr = useMemo(() => getRenderResolution(), []);
   const groundProps = useMemo(() => ({
     playerCenterRef,
     addObstacleRef,
@@ -306,6 +306,7 @@ const Game: React.FC = () => {
           <GameLoading />
         </div>
       )}
+      <ScorePopups />
       <KillFeedRenderer subscribe={(cb: (list: { id: number; name: string; streak: number }[]) => void) => listenersRef.current.push(cb)} />
       {isReady ? (
         <>

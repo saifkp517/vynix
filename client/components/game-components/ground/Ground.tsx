@@ -11,8 +11,8 @@ import { useRoomStore } from "@/hooks/useRoomStore";
 import { Sky } from "@react-three/drei";
 import { Mountains } from "../elements/Mountains";
 import { RainEffect } from "../elements/Rain";
-import { getGraphicsLevel, getRainSettings } from "@/lib/graphicsSettings";
-import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN } from "./TerrainMesh";
+import { getGraphicsLevel, getRainSettings, getDistanceScale } from "@/lib/graphicsSettings";
+import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
 import { terrainHeight } from "../../../../shared/terrain";
 import Loot from "../player/Loot";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
@@ -294,7 +294,10 @@ const GroundBase: React.FC<GroundProps> = ({
   );
   const initializedRef = useRef(false);
   const isTouch = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
-  const terrainQuality = isTouch ? TOUCH_TERRAIN : DESKTOP_TERRAIN;
+  const terrainQuality = useMemo(
+    () => scaleTerrain(isTouch ? TOUCH_TERRAIN : DESKTOP_TERRAIN, getDistanceScale(getGraphicsLevel())),
+    [isTouch],
+  );
 
   // Main component logging
   const { markLoaded } = useComponentLogger('Ground');

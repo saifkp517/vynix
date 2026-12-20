@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { VOLATILE_BLAST_SCALE, VOLATILE_DAMAGE_SCALE } from '../../../../shared/potions';
 import { PotionsService } from './potions.service';
 import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
+import { POINTS, assistersFor, isKing, killBonuses, pointsFor, type ScoreReason } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
 // Shot diagnostics (disabled) — see the block below.
@@ -94,8 +95,20 @@ export class CombatService {
     return playerIds.map((id) => ({ id, level: this.levelOf(id) })).filter((l) => l.level > 1);
   }
 
+  // Who hit each player and when (victim id -> attacker id -> ms), for assists.
+  // Cleared when the victim dies.
+  private readonly recentHits = new Map<string, Map<string, number>>();
+
   forgetPlayer(playerId: string): void {
     this.streaks.delete(playerId);
+    this.recentHits.delete(playerId);
+    for (const hits of this.recentHits.values()) hits.delete(playerId);
+  }
+
+  private noteHit(victimId: string, attackerId: string): void {
+    let hits = this.recentHits.get(victimId);
+    if (!hits) this.recentHits.set(victimId, (hits = new Map()));
+    hits.set(attackerId, Date.now());
   }
 
   private setStreak(roomId: string, playerId: string, streak: number, username: string, server: Server): void {
@@ -223,6 +236,8 @@ export class CombatService {
     damageScale?: number;
     /** Shields don't help (volatile flask). */
     ignoreShields?: boolean;
+    /** Where the fireball was cast from (long-shot scoring); absent for volatile blasts. */
+    shotOrigin?: Vector3;
   }): Promise<ExplosionResult> {
     const { roomId, caster, center, directTargetId, server } = params;
     const players = params.players ?? (await this.playersService.getAllPlayersFromRoom(roomId));
@@ -276,6 +291,7 @@ export class CombatService {
       const newHealth = Math.max(0, await this.redisService.hIncrBy(key, 'health', -damage));
       // Any hit restarts the idle window before health regenerates.
       await this.redisService.hSet(key, { lastHitAt: String(Date.now()) });
+      if (caster.id !== playerId) this.noteHit(playerId, caster.id);
 
       // Health is authoritative from here on: the client takes this number as is.
       server.to(playerId).emit('hit', { rayOrigin: center, health: newHealth });
@@ -284,7 +300,11 @@ export class CombatService {
 
       const killed =
         newHealth <= 0 &&
-        (await this.tryKill({ key, roomId, playerId, player, shooter: caster, server }));
+        (await this.tryKill({
+          key, roomId, playerId, player, shooter: caster, server,
+          directShotDistance:
+            playerId === directTargetId && params.shotOrigin ? params.shotOrigin.distanceTo(center) : null,
+        }));
       // Confirms the hit to the caster: drives the crosshair hit marker (a
       // distinct one when the hit killed).
       if (!caster.isBot) server.to(caster.id).emit('youHit', { targetId: playerId, damage, killed });
@@ -317,12 +337,14 @@ export class CombatService {
     player,
     shooter,
     server,
+    directShotDistance,
   }: {
     key: string;
     roomId: string;
     playerId: string;
     player: { username: string };
     shooter: ShooterIdentity;
+    directShotDistance: number | null;
     server: Server;
   }): Promise<boolean> {
     const MAX_RETRIES = 3;
@@ -337,8 +359,25 @@ export class CombatService {
         return false; // another concurrent blast already claimed the kill
       }
 
+      // Scoring, decided before anything changes: whether the victim was #1
+      // and level 3, the long shot, and who gets an assist.
+      const room = await this.playersService.getAllPlayersFromRoom(roomId);
+      const bonuses = killBonuses({
+        king: isKing(playerId, Object.entries(room).map(([id, p]) => ({ id, score: p.score ?? 0, kills: p.kills }))),
+        victimLevel: this.levelOf(playerId),
+        directShotDistance,
+      });
+      const killPoints = pointsFor(bonuses);
+      const assisters = assistersFor(this.recentHits.get(playerId) ?? new Map(), shooter.id, playerId, Date.now())
+        .filter((id) => room[id]);
+
       // Mark dead and increment shooter's kill + victim's death in one transaction
       const multi = this.redisService.multi();
+      multi.hincrby(this.playerKey(roomId, shooter.id), 'score', killPoints);
+      for (const id of assisters) {
+        multi.hincrby(this.playerKey(roomId, id), 'assists', 1);
+        multi.hincrby(this.playerKey(roomId, id), 'score', POINTS.assist);
+      }
       multi.hset(key, 'isDead', 'true');
       multi.hset(key, 'shieldUp', 'false');
       multi.hincrby(
@@ -365,12 +404,29 @@ export class CombatService {
       // which point updatePlayerCell relocates/refreshes it naturally.
 
       server.to(playerId).emit('youDied', { message: 'You are dead!' });
+      this.recentHits.delete(playerId);
+      const scoreOf = (id: string, gained: number) => (room[id]?.score ?? 0) + gained;
       server.to(roomId).emit('playerDead', {
         killerSocketId: shooter.id,
         victimSocketId: playerId,
         killerName: shooter.username,
         victimName: player.username,
+        killerScore: scoreOf(shooter.id, killPoints),
+        bonuses,
+        assisters: assisters.map((id) => ({
+          id,
+          name: room[id].username,
+          score: scoreOf(id, POINTS.assist),
+          assists: (room[id].assists ?? 0) + 1,
+        })),
       });
+      if (!shooter.isBot) {
+        const reasons: ScoreReason[] = ['kill', ...bonuses];
+        server.to(shooter.id).emit('scored', { reasons, points: killPoints });
+      }
+      for (const id of assisters) {
+        if (!room[id].isBot) server.to(id).emit('scored', { reasons: ['assist'], points: POINTS.assist });
+      }
 
       this.recordKill(roomId, shooter, playerId, player.username, server);
 
