@@ -22,6 +22,7 @@ import RemoteOpponents from '@/components/game-components/opponents/RemoteOppone
 import HitImpact from '@/components/game-components/player/HitImpact';
 import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
 import { PotionFlasks } from '@/components/game-components/potions/PotionFlasks';
+import { TrapMarkers } from '@/components/game-components/traps/TrapMarkers';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
@@ -29,7 +30,7 @@ import RotateToLandscape from '@/components/game-components/touch/RotateToLandsc
 import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getRenderResolution } from '@/lib/graphicsSettings';
+import { getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
 
 interface Player {
   id: string;
@@ -281,6 +282,7 @@ const Game: React.FC = () => {
   //
 
   const dpr = useMemo(() => getRenderResolution(), []);
+  const viewDistance = useMemo(() => getViewDistance(getGraphicsLevel()), []);
   const groundProps = useMemo(() => ({
     playerCenterRef,
     addObstacleRef,
@@ -340,7 +342,7 @@ const Game: React.FC = () => {
                 dpr={dpr}
                 frameloop={gameOver ? 'demand' : 'always'} // hold the last frame behind the scores
                 style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
-                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: 2400 }}
+                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
               >
                 <ambientLight intensity={0.5} />
                 <pointLight position={[10, 10, 10]} intensity={1} />
@@ -375,6 +377,7 @@ const Game: React.FC = () => {
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
                   <FireballRenderer />
                   <PotionFlasks />
+                  <TrapMarkers />
                 </Ground>
               </Canvas>
             </div>

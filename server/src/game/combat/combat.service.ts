@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { VOLATILE_BLAST_SCALE, VOLATILE_DAMAGE_SCALE } from '../../../../shared/potions';
 import { PotionsService } from './potions.service';
+import { TrapsService } from './traps.service';
+import { ManaService } from './mana.service';
+import { shieldBlockGain } from '../../../../shared/mana';
 import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
 import { POINTS, assistersFor, isKing, killBonuses, pointsFor, type ScoreReason } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
@@ -54,7 +57,8 @@ const REGEN_TICK_MS = 100;
 const REGEN_AMOUNT = 1;
 const MAX_HEALTH = 100;
 
-// Shield: held up for as long as the player wants, no timer or cooldown.
+// Shield: held up for as long as the player wants, no timer or cooldown, and
+// free to hold. Each blast it blocks EARNS mana (shared/mana.ts, see absorbBlock).
 // It covers an arc in front of the player — blasts arriving from within
 // SHIELD_HALF_ARC_RAD of their facing direction are blocked, anything from
 // the sides or behind still lands. The cost is that a shielded player can't
@@ -86,6 +90,40 @@ export class CombatService {
   private readonly streaks = new Map<string, number>();
   private regenTickCount = 0;
 
+  // Which room each player with a streak entry is in, and each room's king
+  // (highest current streak, at least 1). Ties keep the current king.
+  private readonly roomOfPlayer = new Map<string, string>();
+  private readonly kings = new Map<string, string>();
+
+  /** The room's king, or null while nobody has a streak. */
+  kingOf(roomId: string): { id: string; username: string } | null {
+    const id = this.kings.get(roomId);
+    return id ? { id, username: this.kingNames.get(id) ?? '' } : null;
+  }
+  private readonly kingNames = new Map<string, string>();
+
+  private updateKing(roomId: string, server: Server): void {
+    const current = this.kings.get(roomId) ?? null;
+    let best: string | null = null;
+    let bestStreak = 0;
+    for (const [id, room] of this.roomOfPlayer) {
+      if (room !== roomId) continue;
+      const s = this.streaks.get(id) ?? 0;
+      if (s > bestStreak || (s === bestStreak && s > 0 && id === current)) {
+        best = id;
+        bestStreak = s;
+      }
+    }
+    if (best === current) return;
+    if (best) this.kings.set(roomId, best);
+    else this.kings.delete(roomId);
+    server.to(roomId).emit('kingChanged', best ? { id: best, username: this.kingNames.get(best) ?? '' } : { id: null });
+  }
+
+  isStunned(playerId: string): boolean {
+    return this.trapsService.isStunned(playerId);
+  }
+
   levelOf(playerId: string): StreakLevel {
     return levelForStreak(this.streaks.get(playerId) ?? 0);
   }
@@ -99,8 +137,15 @@ export class CombatService {
   // Cleared when the victim dies.
   private readonly recentHits = new Map<string, Map<string, number>>();
 
-  forgetPlayer(playerId: string): void {
+  forgetPlayer(playerId: string, server?: Server): void {
     this.streaks.delete(playerId);
+    this.kingNames.delete(playerId);
+    const room = this.roomOfPlayer.get(playerId);
+    this.roomOfPlayer.delete(playerId);
+    if (room) {
+      this.healing.get(room)?.delete(playerId);
+      if (server) this.updateKing(room, server);
+    }
     this.recentHits.delete(playerId);
     for (const hits of this.recentHits.values()) hits.delete(playerId);
   }
@@ -114,8 +159,11 @@ export class CombatService {
   private setStreak(roomId: string, playerId: string, streak: number, username: string, server: Server): void {
     const before = this.levelOf(playerId);
     this.streaks.set(playerId, streak);
+    this.roomOfPlayer.set(playerId, roomId);
+    this.kingNames.set(playerId, username);
     const level = this.levelOf(playerId);
     if (level !== before) server.to(roomId).emit('playerLevel', { id: playerId, level, username });
+    this.updateKing(roomId, server);
   }
 
   /** Kill bookkeeping: the killer's streak grows (bounty on a level 3), the victim's resets. */
@@ -133,7 +181,17 @@ export class CombatService {
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly potionsService: PotionsService,
-  ) {}
+    private readonly trapsService: TrapsService,
+    private readonly manaService: ManaService,
+  ) {
+    // A stun drops the victim's shield (they can't hold it while stunned).
+    this.trapsService.onStun = (roomId, id, server) => {
+      void this.setShield(roomId, id, false, server);
+    };
+  }
+
+  // Players regenerating right now, per room; drives everyone's heal glow.
+  private readonly healing = new Map<string, Set<string>>();
 
   private playerKey(roomId: string, socketId: string) {
     return `player:${roomId}:${socketId}`;
@@ -164,6 +222,9 @@ export class CombatService {
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
     const now = Date.now();
     const tick = ++this.regenTickCount;
+    let healing = this.healing.get(roomId);
+    if (!healing) this.healing.set(roomId, (healing = new Set()));
+    const healingNow = new Set<string>();
 
     for (const [playerId, player] of Object.entries(players)) {
       // Bots don't regen — only real players should visibly heal over time.
@@ -172,6 +233,7 @@ export class CombatService {
       const regen = LEVEL_REGEN[this.levelOf(playerId)];
       // Higher levels also start healing sooner after a hit.
       if (now - player.lastHitAt < REGEN_IDLE_MS / regen) continue;
+      healingNow.add(playerId);
       // 1.5x heals 2 and 1 on alternate ticks; 2x heals 2 every tick.
       const amount = Math.floor(REGEN_AMOUNT * regen + (tick % 2 === 0 ? 0.5 : 0));
 
@@ -185,7 +247,18 @@ export class CombatService {
       // Roomwide copy so everyone's health-bar overlay for this player
       // ticks up too, not just their own HUD.
       server.to(roomId).emit('playerHealthChanged', { id: playerId, health: newHealth });
+      if (newHealth >= MAX_HEALTH) healingNow.delete(playerId);
     }
+
+    // Tell everyone when a player starts or stops regenerating (glow on/off).
+    for (const id of healingNow) if (!healing.has(id)) server.to(roomId).emit('playerRegen', { id, on: true });
+    for (const id of healing) if (!healingNow.has(id)) server.to(roomId).emit('playerRegen', { id, on: false });
+    this.healing.set(roomId, healingNow);
+  }
+
+  /** Players regenerating right now, for someone joining mid-match. */
+  healingIn(roomId: string): string[] {
+    return [...(this.healing.get(roomId) ?? [])];
   }
 
   /**
@@ -201,7 +274,7 @@ export class CombatService {
   ): Promise<void> {
     const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
     if (!player) return;
-    if (up && player.isDead) return;
+    if (up && (player.isDead || this.trapsService.isStunned(playerId))) return;
     if (player.shieldUp === up) return;
 
     await this.redisService.hSet(this.playerKey(roomId, playerId), {
@@ -265,9 +338,12 @@ export class CombatService {
         if (this.physicsService.isPathOccluded(center, toTarget, distance)) continue;
       }
 
+      const damage = Math.round((explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0)) * damageScale);
+
       if (!params.ignoreShields && playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
         result.blocked.push(playerId);
         server.to(playerId).emit('hitBlocked', { rayOrigin: center });
+        this.absorbBlock(roomId, playerId, damage, server);
         continue;
       }
 
@@ -275,7 +351,6 @@ export class CombatService {
 
       if (playerId === caster.id) continue; // no self-damage
 
-      const damage = Math.round((explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0)) * damageScale);
       result.hits.push({ id: playerId, damage });
     }
 
@@ -291,6 +366,7 @@ export class CombatService {
       const newHealth = Math.max(0, await this.redisService.hIncrBy(key, 'health', -damage));
       // Any hit restarts the idle window before health regenerates.
       await this.redisService.hSet(key, { lastHitAt: String(Date.now()) });
+      this.manaService.noteHit(roomId, playerId);
       if (caster.id !== playerId) this.noteHit(playerId, caster.id);
 
       // Health is authoritative from here on: the client takes this number as is.
@@ -311,6 +387,11 @@ export class CombatService {
     }
 
     return result;
+  }
+
+  /** A raised shield blocked a blast that would have dealt `damage`: the blocker earns mana for it. */
+  private absorbBlock(roomId: string, playerId: string, damage: number, server: Server): void {
+    this.manaService.blockHit(roomId, playerId, shieldBlockGain(damage), server);
   }
 
   // Impulses queued for bots (which have no socket to receive 'knockback');
@@ -405,6 +486,7 @@ export class CombatService {
 
       server.to(playerId).emit('youDied', { message: 'You are dead!' });
       this.recentHits.delete(playerId);
+      this.trapsService.clearStun(playerId);
       const scoreOf = (id: string, gained: number) => (room[id]?.score ?? 0) + gained;
       server.to(roomId).emit('playerDead', {
         killerSocketId: shooter.id,
@@ -487,6 +569,7 @@ export class CombatService {
           lastHitAt: String(Date.now()),
         });
 
+        this.manaService.reset(roomId, playerId, server);
         server.to(playerId).emit('spawnPoint', newPos);
         server.to(roomId).emit('playerRespawned', {
           id: playerId,

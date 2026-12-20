@@ -6,7 +6,9 @@ import { Raycaster, Vector3, type Camera, type Object3D } from 'three';
 
 import { castShotRay } from '@/lib/shotRay';
 import { emitCastFireball } from '@/lib/arenaEmit';
+import { spendMana } from '@/lib/mana';
 import { newClientId, spawnLocalFireball, startCastCooldown } from '@/lib/fireballs';
+import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { FIREBALL_MAX_RANGE, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 
 /** How far the aim ray looks for something to hit before aiming at empty sky. */
@@ -21,7 +23,7 @@ const _toTarget = new Vector3();
 const _launch = { x: 0, y: 0, z: 0 };
 const _velocity = { x: 0, y: 0, z: 0 };
 
-/** Casts one fireball from `orb`. The caller has already checked the cooldown, shield and death. */
+/** Casts one fireball from `orb`. The caller has already checked the cooldown, mana, shield and death. */
 export function castFireball(
   camera: Camera,
   obstacles: readonly (Object3D | null)[],
@@ -57,5 +59,6 @@ export function castFireball(
   const clientId = newClientId();
   spawnLocalFireball(clientId, myId, orb, _velocity);
   startCastCooldown();
+  spendMana(FIREBALL_MANA_COST);
   emitCastFireball(orb, _launch, clientId);
 }

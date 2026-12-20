@@ -6,10 +6,12 @@ jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {}
 
 import { FireballService, FIREBALL_COOLDOWN_SLACK_MS, FIREBALL_MAX_ORIGIN_DISTANCE } from './fireball.service';
 import { CombatService } from './combat.service';
+import { ManaService } from './mana.service';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
+import { FIREBALL_MANA_COST, MANA_MAX } from '../../../../shared/mana';
 import { FIREBALL_COOLDOWN_MS, fireballLaunchDirection } from '../../../../shared/fireball';
 
 Logger.overrideLogger(false);
@@ -41,8 +43,9 @@ function harness(players: Record<string, Player>) {
   } as unknown as PlayersService;
   const physics = new PhysicsService(playersService, { getHeight: () => 0 } as unknown as TerrainService);
   const resolveExplosion = jest.fn(async () => ({ hits: [], knockbacks: [], blocked: [] }));
-  const combat = { resolveExplosion } as unknown as CombatService;
-  const fireballs = new FireballService(playersService, physics, combat);
+  const combat = { resolveExplosion, isStunned: () => false } as unknown as CombatService;
+  const mana = new ManaService();
+  const fireballs = new FireballService(playersService, physics, combat, mana);
 
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = {
@@ -50,7 +53,7 @@ function harness(players: Record<string, Player>) {
       emit: (event: string, payload: unknown) => emits.push({ to: target, event, payload }),
     }),
   } as any;
-  return { fireballs, server, emits, resolveExplosion };
+  return { fireballs, server, emits, resolveExplosion, mana };
 }
 
 const cast = (origin: [number, number, number], direction: [number, number, number], clientId = 'c1') => ({
@@ -65,6 +68,39 @@ const wizard = { id: 'wiz', username: 'wiz' };
 afterEach(() => jest.clearAllTimers());
 
 describe('FireballService casting', () => {
+  it('spends mana per cast and refuses a cast it cannot pay for', async () => {
+    const { fireballs, server, emits, mana } = harness({ wiz: player('wiz', [0, 10, 0]) });
+    const t0 = 1_000_000;
+
+    // Casting as fast as the cooldown allows outpaces regeneration, so it runs dry.
+    let casts = 0;
+    let now = t0;
+    while (casts < 200 && (await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], `c${casts}`), server, now)) !== null) {
+      casts++;
+      now += FIREBALL_COOLDOWN_MS;
+    }
+    expect(casts).toBeGreaterThanOrEqual(MANA_MAX / FIREBALL_MANA_COST);
+    expect(casts).toBeLessThan(200);
+    expect(mana.manaOf('wiz', now)).toBeLessThan(FIREBALL_MANA_COST);
+
+    // The refused cast spawned nothing, and the caster was told their real mana.
+    expect(emits.filter((e) => e.event === 'fireballSpawned')).toHaveLength(casts);
+    const told = emits.filter((e) => e.event === 'manaChanged' && e.to === 'wiz');
+    expect(told).toHaveLength(casts + 1);
+    expect(told[casts].payload.mana).toBeLessThan(FIREBALL_MANA_COST);
+
+    // Regeneration pays for the next one.
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1], 'later'), server, now + 10_000)).not.toBeNull();
+    fireballs.onModuleDestroy();
+  });
+
+  it('does not spend mana on a cast the cooldown or the shield refuses', async () => {
+    const { fireballs, server, mana } = harness({ wiz: player('wiz', [0, 10, 0], { shieldUp: true }) });
+    expect(await fireballs.castFireball(wizard, cast([0, 10, 0], [0, 0, -1]), server, 1_000_000)).toBeNull();
+    expect(mana.manaOf('wiz', 1_000_000)).toBe(MANA_MAX);
+    fireballs.onModuleDestroy();
+  });
+
   it('rejects a cast made before the cooldown is over, and accepts it afterwards', async () => {
     const { fireballs, server, emits } = harness({ wiz: player('wiz', [0, 10, 0]) });
     const t0 = 1_000_000;

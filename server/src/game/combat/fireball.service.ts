@@ -5,6 +5,7 @@ import { Server } from 'socket.io';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { CombatService } from './combat.service';
+import { ManaService } from './mana.service';
 import {
   type ShooterIdentity,
   type Player,
@@ -19,6 +20,7 @@ import {
   FIREBALL_SPEED,
   fireballPositionAt,
 } from '../../../../shared/fireball';
+import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 
 /** Simulation rate of in-flight fireballs. */
 export const FIREBALL_TICK_MS = 33;
@@ -78,7 +80,7 @@ const finite3 = (v: unknown): v is { x: number; y: number; z: number } =>
   Number.isFinite((v as any).z);
 
 /**
- * Server-authoritative fireballs: accepts casts (cooldown, shield and death
+ * Server-authoritative fireballs: accepts casts (cooldown, mana, shield and death
  * checks), flies each fireball on a fixed tick with swept collision tests,
  * and hands the detonation to CombatService.resolveExplosion.
  */
@@ -95,6 +97,7 @@ export class FireballService implements OnModuleDestroy {
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly combatService: CombatService,
+    private readonly manaService: ManaService,
   ) {}
 
   onModuleDestroy(): void {
@@ -115,7 +118,7 @@ export class FireballService implements OnModuleDestroy {
 
   /**
    * Accepts or rejects a cast. Returns the new fireball's id, or null if it
-   * was refused (cooldown, dead or shielded caster, malformed input).
+   * was refused (cooldown, not enough mana, dead or shielded caster, malformed input).
    */
   async castFireball(
     caster: ShooterIdentity,
@@ -126,9 +129,13 @@ export class FireballService implements OnModuleDestroy {
     if (!request || !finite3(request.origin) || !finite3(request.direction)) return null;
 
     if (this.cooldownRemainingMs(caster.id, now) > 0) return null;
+    if (!this.manaService.canSpend(caster.id, FIREBALL_MANA_COST, now)) {
+      this.manaService.resync(caster.id, server, now); // the client guessed wrong: catch it up
+      return null;
+    }
 
     const player = await this.playersService.getPlayerFromRoom(request.roomId, caster.id);
-    if (!player || player.isDead || player.shieldUp) return null;
+    if (!player || player.isDead || player.shieldUp || this.combatService.isStunned(caster.id)) return null;
 
     const direction = new Vector3(request.direction.x, request.direction.y, request.direction.z);
     if (direction.lengthSq() < 1e-8) return null;
@@ -141,6 +148,10 @@ export class FireballService implements OnModuleDestroy {
       origin.copy(player.position).addScaledVector(offset.normalize(), FIREBALL_MAX_ORIGIN_DISTANCE);
     }
 
+    // Re-checked here: another cast may have spent the mana while we awaited the player.
+    if (!this.manaService.spend(request.roomId, caster.id, FIREBALL_MANA_COST, server, { activity: true, isBot: caster.isBot }, now)) {
+      return null;
+    }
     this.lastCastAt.set(caster.id, now);
     this.server = server;
 

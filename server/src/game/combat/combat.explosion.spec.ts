@@ -7,11 +7,13 @@ jest.mock('../players/players.service', () => ({ PlayersService: class PlayersSe
 jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { CombatService } from './combat.service';
+import { ManaService } from './mana.service';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
 import { RedisService } from '../redis/redis.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
+import { MANA_MAX, shieldBlockGain } from '../../../../shared/mana';
 import { EXPLOSION_DIRECT_HIT_BONUS, explosionDamage, knockbackMagnitude } from './explosion';
 
 Logger.overrideLogger(false);
@@ -47,12 +49,15 @@ function harness(height: (x: number, z: number) => number = () => 0) {
     }),
     hSet: jest.fn(async () => undefined),
   } as unknown as RedisService;
-  const players = {} as unknown as PlayersService;
+  // getPlayerFromRoom serves setShield; tests put the players it should find in `live`.
+  const live: Record<string, Player> = {};
+  const players = { getPlayerFromRoom: async (_room: string, id: string) => live[id] ?? null } as unknown as PlayersService;
   const physics = new PhysicsService(
     { getAllPlayersFromRoom: async () => ({}) } as unknown as PlayersService,
     { getHeight: height } as unknown as TerrainService,
   );
-  const combat = new CombatService(redis, players, physics, { onDeath: () => false } as any);
+  const mana = new ManaService();
+  const combat = new CombatService(redis, players, physics, { onDeath: () => false } as any, { isStunned: () => false, clearStun: () => {} } as any, mana);
 
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = {
@@ -61,7 +66,7 @@ function harness(height: (x: number, z: number) => number = () => 0) {
     }),
   } as any;
   const eventsFor = (to: string, event: string) => emits.filter((e) => e.to === to && e.event === event);
-  return { combat, server, emits, eventsFor, redis };
+  return { combat, server, emits, eventsFor, redis, mana, live };
 }
 
 const caster = { id: 'caster', username: 'caster' };
@@ -126,6 +131,22 @@ describe('CombatService.resolveExplosion', () => {
     expect(landed.blocked).toEqual([]);
     expect(landed.hits).toEqual([{ id: 'shielded', damage: Math.round(explosionDamage(3)) }]);
     expect(back.eventsFor('shielded', 'knockback')).toHaveLength(1);
+  });
+
+  it('gives the shield owner mana for a blocked hit, by damage, and never drops the shield', async () => {
+    const { combat, server, eventsFor, mana, live } = harness();
+    const center = new Vector3(0, 5, 0);
+    const shielded = player('shielded', [0, 5, 3], { shieldUp: true, cameraDirection: new Vector3(0, 0, -1) });
+    live.shielded = shielded;
+    const players = { caster: player('caster', [-30, 5, 0]), shielded };
+    mana.spend(room, 'shielded', 50, server);
+    const gain = shieldBlockGain(Math.round(explosionDamage(3)));
+    await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
+    expect(mana.manaOf('shielded')).toBeCloseTo(MANA_MAX - 50 + gain, 1);
+    // A direct hit (centre damage + bonus) earns a full 15.
+    expect(shieldBlockGain(EXPLOSION_DIRECT_HIT_BONUS + explosionDamage(0))).toBeCloseTo(15, 5);
+    expect(eventsFor(room, 'shieldChanged')).toHaveLength(0);
+    expect(eventsFor(room, 'shieldBroken')).toHaveLength(0);
   });
 
   it('does nothing to a target that terrain stands between the blast and', async () => {

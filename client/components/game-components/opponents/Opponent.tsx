@@ -10,6 +10,9 @@ import { DeathExplosion } from "./DeathExplosion"
 import { ShieldArc } from "../shield/ShieldArc";
 import { RuneAura } from "../levels/RuneAura";
 import { PotionAura } from "../potions/PotionAura";
+import { HealGlow } from "../status/HealGlow";
+import { OpponentMarkers } from "./OpponentMarkers";
+import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
 
 
@@ -78,6 +81,7 @@ export const Opponent = ({
   const [visible, setVisible] = useState(true);
   const [dead, setDead] = useState(false);
   const [shieldUp, setShieldUp] = useState(false);
+  const healing = useStatusStore((s) => !!s.healing[userId]);
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
   // Defaults to full — matches spawn health, and a fresh mount is exactly
@@ -259,6 +263,7 @@ export const Opponent = ({
       <group position={[0, -1.5, 0]}>
         <RuneAura playerId={userId} hidden={dead} />
         <PotionAura playerId={userId} hidden={dead} />
+        {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
       </group>
       {dead && (
         <group position={[0, -1.5, 0]}>
@@ -283,6 +288,7 @@ export const Opponent = ({
           </mesh>
         </group>
       )}
+      {!dead && <OpponentMarkers userId={userId} />}
       {visible && !dead && (
         <Html
           center

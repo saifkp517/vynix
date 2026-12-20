@@ -7,6 +7,7 @@
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
 //                                      direction (already lifted for drop); clientId is echoed in 'fireballSpawned'
 //   setShield                TPP       { roomId, up }
+//   placeTrap                input.ts  { roomId }  -- the server enforces cooldown and the 2-trap limit
 //   sendMessage              GameInfo  { roomId, userId, message }
 //   ping-check               page.tsx  { t: startTime, rtt }
 
@@ -64,6 +65,12 @@ export function emitSetShield(up: boolean) {
   const roomId = currentRoomId('setShield');
   if (!roomId) return;
   send('setShield', { roomId, up });
+}
+
+export function emitPlaceTrap() {
+  const roomId = currentRoomId('placeTrap');
+  if (!roomId) return;
+  send('placeTrap', { roomId });
 }
 
 export function emitSendMessage(userId: string, message: string) {

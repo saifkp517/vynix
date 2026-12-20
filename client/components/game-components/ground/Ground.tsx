@@ -2,7 +2,7 @@
 // (written by useArenaSocket's 'updateForest' handler); no socket import.
 // The ground itself is the faceted low-poly chunk mesh in TerrainMesh.tsx,
 // built from the height function shared with the server (shared/terrain.ts).
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
@@ -11,7 +11,7 @@ import { useRoomStore } from "@/hooks/useRoomStore";
 import { Sky } from "@react-three/drei";
 import { Mountains } from "../elements/Mountains";
 import { RainEffect } from "../elements/Rain";
-import { getGraphicsLevel, getRainSettings, getDistanceScale } from "@/lib/graphicsSettings";
+import { getGraphicsLevel, getRainSettings, getDistanceScale, getFogDensityScale, getViewDistance } from "@/lib/graphicsSettings";
 import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
 import { terrainHeight } from "../../../../shared/terrain";
 import Loot from "../player/Loot";
@@ -76,6 +76,13 @@ class ComponentErrorBoundary extends React.Component<
     return this.props.children;
   }
 }
+
+/** Keeps its children centred on the camera (the sky box). */
+const FollowCamera: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ camera }) => ref.current?.position.copy(camera.position));
+  return <group ref={ref}>{children}</group>;
+};
 
 // Ground Height Context
 type GroundHeightContextType = {
@@ -317,7 +324,7 @@ const GroundBase: React.FC<GroundProps> = ({
 
     try {
       // Light haze: about half faded at ~85 units, nearly gone into fog by ~170.
-      scene.fog = new THREE.FogExp2(fogColor, 1 / (fogDistance * 4));
+      scene.fog = new THREE.FogExp2(fogColor, getFogDensityScale(getGraphicsLevel()) / (fogDistance * 4));
       scene.background = new THREE.Color(fogColor);
       logger.logStatus('Scene Fog', 'loaded');
     } catch (error) {
@@ -377,9 +384,11 @@ const GroundBase: React.FC<GroundProps> = ({
 
   return (
     <GroundHeightContext.Provider value={groundHeightContextValue}>
-      {/* Enhanced Sky */}
+      {/* Sky: a box that follows the camera, sized to fit inside the camera's
+          view distance (its corners are sqrt(3) x its half-size away). */}
+      <FollowCamera>
       <EnhancedSky
-        distance={1000}
+        distance={getViewDistance(getGraphicsLevel()) * 0.55}
         sunPosition={sunPosition}
         inclination={0.6}
         azimuth={0.25}
@@ -388,6 +397,7 @@ const GroundBase: React.FC<GroundProps> = ({
         mieCoefficient={0.005}
         mieDirectionalG={0.7}
       />
+      </FollowCamera>
 
       <EnhancedMountains addObstacleRef={addObstacleRef} />
 

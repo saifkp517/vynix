@@ -50,6 +50,25 @@ export function setRenderResolution(r: number): void {
 // where things appear sits deeper in the fog.
 const DISTANCE_SCALE = [0.7, 0.85, 1, 1.35, 1.7];
 
+// Fog thickness per quality level (Medium = 1, the old haze): thick on Very
+// Low to hide the short draw distance, thinning step by step up to Ultra,
+// where you see furthest. Ultra still has some fog, which hides where trees load in.
+const FOG_DENSITY_SCALE = [1.8, 1.35, 1, 0.75, 0.55];
+
+export function getFogDensityScale(level: number): number {
+  return FOG_DENSITY_SCALE[clampLevel(level) - MIN_GRAPHICS_LEVEL];
+}
+
+// Ground's fog is FogExp2 with density 1/(fogDistance * 4) at fogDistance 25,
+// times the level's scale. Past 2.3 / density an object shows through under 1%,
+// so the camera stops drawing there: thick fog then really is cheaper (far
+// terrain chunks, mountains and trees beyond it are culled, not just greyed).
+const BASE_FOG_DENSITY = 1 / 100;
+
+export function getViewDistance(level: number): number {
+  return 2.3 / (BASE_FOG_DENSITY * getFogDensityScale(level));
+}
+
 export function getDistanceScale(level: number): number {
   return DISTANCE_SCALE[clampLevel(level) - MIN_GRAPHICS_LEVEL];
 }

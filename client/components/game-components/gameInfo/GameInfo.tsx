@@ -2,7 +2,7 @@
 // here by useArenaSocket via useGameInfoStore; outbound emits go through
 // lib/arenaEmit.ts. This file no longer touches the socket directly.
 import React, { RefObject, useEffect, useState, useRef } from 'react';
-import { Heart, MessageCircle, Shield, Users, Settings, X } from 'lucide-react';
+import { Heart, MessageCircle, Shield, Users, Settings, X, Droplet } from 'lucide-react';
 import { Vector3 } from 'three';
 
 import { emitSendMessage } from '@/lib/arenaEmit';
@@ -15,7 +15,11 @@ import { Crosshair } from '../crosshair/CrossHair';
 import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 
 import { LevelBanner } from '../levels/LevelBanner';
+import { TrapHud } from '../traps/TrapHud';
+import { KingHud } from '../status/KingHud';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
+import { useManaStore } from '@/lib/mana';
+import { MANA_COLOR, MANA_MAX } from '../../../../shared/mana';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useIsTouch } from '@/hooks/useIsTouch';
@@ -69,6 +73,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const healthInfo = useGameInfoStore((s) => s.health);
     const killerName = useGameInfoStore((s) => s.killerName);
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
+    const mana = useManaStore((s) => s.mana);
     const chatMessages = useGameInfoStore((s) => s.chatMessages);
     const hitSeq = useGameInfoStore((s) => s.hitSeq);
 
@@ -326,6 +331,10 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         />
 
         <LevelBanner />
+        <TrapHud />
+        {playerDataRef && (
+          <KingHud playerCenterRef={playerCenterRef} cameraDirectionRef={cameraDirectionRef} playerDataRef={playerDataRef} />
+        )}
 
         {/* Match Timer - Top Center */}
         {matchTimeRemainingMs !== null && <MatchTimer remainingMs={matchTimeRemainingMs} />}
@@ -368,15 +377,31 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
 
         {/* Bottom Center Bar - Shield, Chat */}
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
-          <div className="flex items-center space-x-3 bg-black/50 rounded-full px-4 py-1.5">
-            <div className="flex items-center space-x-1.5 text-white/90">
-              <Heart size={14} className={getHealthColor(healthInfo)} />
-              <span className="text-sm font-bold tabular-nums w-7 text-right">{healthInfo}</span>
-              <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${getHealthBarColor(healthInfo)}`}
-                  style={{ width: `${Math.max(0, Math.min(100, healthInfo))}%` }}
-                />
+          <div className="flex items-center space-x-3 bg-black/50 rounded-3xl px-4 py-1.5">
+            <div className="flex flex-col gap-1 text-white/90">
+              <div className="flex items-center space-x-1.5">
+                <Heart size={14} className={getHealthColor(healthInfo)} />
+                <span className="text-sm font-bold tabular-nums w-7 text-right">{healthInfo}</span>
+                <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${getHealthBarColor(healthInfo)}`}
+                    style={{ width: `${Math.max(0, Math.min(100, healthInfo))}%` }}
+                  />
+                </div>
+              </div>
+              {/* Mana: fireballs and traps spend it, blocked hits drain the shield's share of it. */}
+              <div className="flex items-center space-x-1.5">
+                <Droplet size={14} style={{ color: MANA_COLOR }} />
+                <span className="text-sm font-bold tabular-nums w-7 text-right">{Math.floor(mana)}</span>
+                <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (mana / MANA_MAX) * 100))}%`,
+                      backgroundColor: MANA_COLOR,
+                    }}
+                  />
+                </div>
               </div>
             </div>
 

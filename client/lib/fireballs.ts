@@ -21,6 +21,8 @@ import {
 } from '../../shared/fireball';
 import { terrainRayDistance } from '../../shared/terrain';
 import { playSound } from '@/lib/sound';
+import { canAffordFireball, useManaStore } from '@/lib/mana';
+import { FIREBALL_MANA_COST } from '../../shared/mana';
 
 export const MAX_FIREBALLS = 32;
 /** A predicted fireball the server never confirmed is dropped after this long. */
@@ -104,17 +106,23 @@ export function volumeAt(x: number, y: number, z: number, max = 1): number {
 
 let castReadyAt = 0;
 
-/** True when the local player may cast now. */
-export const isCastReady = (now = performance.now()) => now >= castReadyAt;
+/** True when the local player may cast now: cooldown over and mana for a fireball. */
+export const isCastReady = (now = performance.now()) => now >= castReadyAt && canAffordFireball();
 
 /** Starts the local cooldown (the server enforces its own). */
 export function startCastCooldown(now = performance.now()) {
   castReadyAt = now + FIREBALL_COOLDOWN_MS;
 }
 
-/** 0 when ready, up to 1 right after a cast. Drives the HUD rings and the orb. */
+/**
+ * 0 when ready, up to 1 right after a cast. Drives the HUD rings and the orb:
+ * whichever is further from ready counts, the cooldown or the mana still
+ * missing for a fireball.
+ */
 export function castCooldownRemaining(now = performance.now()): number {
-  return Math.min(1, Math.max(0, (castReadyAt - now) / FIREBALL_COOLDOWN_MS));
+  const cooldown = Math.min(1, Math.max(0, (castReadyAt - now) / FIREBALL_COOLDOWN_MS));
+  const shortfall = Math.min(1, Math.max(0, (FIREBALL_MANA_COST - useManaStore.getState().mana) / FIREBALL_MANA_COST));
+  return Math.max(cooldown, shortfall);
 }
 
 // ── Spawning and removal ─────────────────────────────────────────────────────

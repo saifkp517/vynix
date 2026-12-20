@@ -43,3 +43,47 @@ export function getLoopingSound(name: SoundName): Howl {
 export function stopAllSounds() {
   cache.forEach((howl) => howl.stop());
 }
+
+// ── Synthesised cues (no sound file needed) ──────────────────────────────────
+
+let synthCtx: AudioContext | null = null;
+function synth(): AudioContext | null {
+  try {
+    if (!synthCtx) {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      synthCtx = new Ctx();
+    }
+    if (synthCtx.state === 'suspended') void synthCtx.resume();
+    return synthCtx;
+  } catch {
+    return null;
+  }
+}
+
+function sweep(from: number, to: number, duration: number, delay: number, type: OscillatorType, volume: number) {
+  const ctx = synth();
+  if (!ctx) return;
+  const t = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, t);
+  osc.frequency.exponentialRampToValueAtTime(to, t + duration);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + duration);
+}
+
+/** A trap went off. 'victim': a harsh falling zap for the stunned player; 'owner': a bright two-note ping. */
+export function playTrapSound(kind: 'victim' | 'owner') {
+  if (kind === 'victim') {
+    sweep(900, 90, 0.4, 0, 'sawtooth', 0.22);
+    sweep(140, 60, 0.3, 0.02, 'square', 0.15);
+  } else {
+    sweep(660, 660, 0.12, 0, 'triangle', 0.2);
+    sweep(990, 990, 0.2, 0.1, 'triangle', 0.2);
+  }
+}

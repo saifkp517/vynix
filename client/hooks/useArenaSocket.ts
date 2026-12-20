@@ -14,7 +14,12 @@
  * protocol.
  */
 
-import { playSound } from '@/lib/sound';
+import { playSound, playTrapSound } from '@/lib/sound';
+import { useManaStore } from '@/lib/mana';
+import { useTrapsStore } from '@/lib/traps';
+import { useStatusStore } from '@/lib/status';
+import { setStunnedUntil } from '@/lib/input';
+import type { TrapInfo } from '../../shared/traps';
 import { usePotionsStore, type EffectName } from '@/lib/potions';
 import type { PotionSpot, PotionType } from '../../shared/potions';
 import { useLevelsStore } from '@/lib/levels';
@@ -111,6 +116,14 @@ export interface UseArenaSocket {
    *  resetting to full) — drives each Opponent's floating health bar. */
   remoteHealthEvent: EventEmitter;
   setRemoteWalkAudioRef: (userId: string, audio: PositionalAudio) => void;
+}
+
+/** Traps, stun, mana and status belong to one match: clear them when it ends or the page unmounts. */
+function resetTrapState() {
+  useTrapsStore.getState().reset();
+  useManaStore.getState().reset();
+  useStatusStore.getState().reset();
+  setStunnedUntil(0);
 }
 
 const PING_CHECK_INTERVAL = 1000;
@@ -269,6 +282,12 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       if (killerSocketId === socket.id) {
         onKillCreditedRef.current?.(victimName);
       }
+      useTrapsStore.getState().clearAlert(victimSocketId);
+      if (victimSocketId === socket.id) {
+        // death ends a stun on the server too
+        useTrapsStore.getState().setStunned(0);
+        setStunnedUntil(0);
+      }
       remoteDeathEvent.emit('playDeathAnimation', { id: victimSocketId });
       deadPlayersRef.current.add(victimSocketId);
       setTimeout(() => {
@@ -292,6 +311,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // stand down once `gameOver` is set.
     const handleGameOver = () => {
       setGameOver(true);
+      resetTrapState();
       stopAllSounds();
       resetFireballs();
       socket.disconnect();
@@ -417,6 +437,29 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
 
+    // Traps: only the owner hears about their traps (placed / gone / rejected /
+    // sprung); the victim only learns they're stunned.
+    const handleTrapPlaced = ({ trap }: { trap: TrapInfo }) => useTrapsStore.getState().addTrap(trap);
+    const handleTrapRemoved = ({ id }: { id: string }) => useTrapsStore.getState().removeTrap(id);
+    // enemyTrap / enemyTrapRemoved — someone else's trap: just its centre, for a faint glow.
+    const handleEnemyTrap = (t: { id: string; x: number; y: number; z: number }) => useTrapsStore.getState().addEnemyTrap(t);
+    const handleEnemyTrapRemoved = ({ id }: { id: string }) => useTrapsStore.getState().removeEnemyTrap(id);
+    const handleTrapSprung = ({ victimId, victimName, durationMs }: { trapId: string; victimId: string; victimName: string; durationMs: number }) => {
+      useTrapsStore.getState().addAlert(victimId, victimName, durationMs);
+      playTrapSound('owner');
+    };
+    const handleYouStunned = ({ durationMs }: { durationMs: number }) => {
+      useTrapsStore.getState().setStunned(durationMs);
+      setStunnedUntil(Date.now() + durationMs);
+      playTrapSound('victim');
+    };
+    // manaChanged — our own mana, after a spend and while it regenerates
+    // (the server tells nobody else).
+    const handleManaChanged = ({ mana }: { mana: number }) => useManaStore.getState().set(mana);
+    // playerRegen / kingChanged — roomwide status: who is healing, who is king.
+    const handlePlayerRegen = ({ id, on }: { id: string; on: boolean }) => useStatusStore.getState().setHealing(id, on);
+    const handleKingChanged = ({ id }: { id: string | null }) => useStatusStore.getState().setKing(id ?? null);
+
     // knockback — a blast pushed us; TPP adds the impulse to its velocity.
     const handleKnockback = ({ impulse }: { impulse: { x: number; y: number; z: number } }) => {
       if (impulse) pushKnockback(impulse);
@@ -459,6 +502,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     const handlePlayerDisconnected = (id: string) => {
       removeRemotePlayer(id);
+      useTrapsStore.getState().clearAlert(id);
+      useStatusStore.getState().setHealing(id, false);
       useRoomStore.getState().removePlayer(id);
     };
 
@@ -509,6 +554,15 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('potionTaken', handlePotionTaken);
     socket.on('potionRespawned', handlePotionRespawned);
     socket.on('playerEffect', handlePlayerEffect);
+    socket.on('trapPlaced', handleTrapPlaced);
+    socket.on('trapRemoved', handleTrapRemoved);
+    socket.on('enemyTrap', handleEnemyTrap);
+    socket.on('enemyTrapRemoved', handleEnemyTrapRemoved);
+    socket.on('manaChanged', handleManaChanged);
+    socket.on('trapSprung', handleTrapSprung);
+    socket.on('youStunned', handleYouStunned);
+    socket.on('playerRegen', handlePlayerRegen);
+    socket.on('kingChanged', handleKingChanged);
     // Ask for the flasks now that we're listening (the room-start broadcast may have come before).
     socket.emit('requestPotions');
     socket.on('playerHitReaction', handlePlayerHitReaction);
@@ -543,6 +597,16 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('potionTaken', handlePotionTaken);
       socket.off('potionRespawned', handlePotionRespawned);
       socket.off('playerEffect', handlePlayerEffect);
+      socket.off('trapPlaced', handleTrapPlaced);
+      socket.off('trapRemoved', handleTrapRemoved);
+      socket.off('enemyTrap', handleEnemyTrap);
+      socket.off('enemyTrapRemoved', handleEnemyTrapRemoved);
+      socket.off('manaChanged', handleManaChanged);
+      socket.off('trapSprung', handleTrapSprung);
+      socket.off('youStunned', handleYouStunned);
+      socket.off('playerRegen', handlePlayerRegen);
+      socket.off('kingChanged', handleKingChanged);
+      resetTrapState();
       socket.off('knockback', handleKnockback);
       resetFireballs();
       socket.off('playerHitReaction', handlePlayerHitReaction);
@@ -573,7 +637,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 24 events, all owned by this hook (the old `playerShot` is gone with the
+ * 31 events, all owned by this hook (the old `playerShot` is gone with the
  * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
@@ -610,4 +674,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerStopped       | { id }                                          | useArenaSocket → walkAudioRefs
  * updateForest        | { id, position }                               | useArenaSocket → useRoomStore.forestTarget
  * youHit              | { targetId, damage, killed }                    | useArenaSocket → crosshairRef.triggerHit(damage, killed)
+ * trapPlaced / trapRemoved | owner only                              | useArenaSocket → lib/traps (own traps, arming)
+ * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast/trap gating)
+ * trapSprung          | { trapId, victimId, victimName, durationMs }    | useArenaSocket → lib/traps alerts (+ owner sound)
+ * youStunned          | { durationMs }                                  | useArenaSocket → lib/traps + lib/input (frozen)
+ * playerRegen         | { id, on }                                      | useArenaSocket → lib/status.healing
+ * kingChanged         | { id: string | null, username? }               | useArenaSocket → lib/status.kingId
  */

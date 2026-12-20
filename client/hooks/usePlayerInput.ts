@@ -4,6 +4,7 @@
 import { useEffect } from 'react';
 import {
   addLook,
+  placeTrap,
   pressJump,
   resetInput,
   setFire,
@@ -36,6 +37,7 @@ export function usePlayerInput() {
       setKey(e.code, true);
       if (e.repeat) return;
       if (e.code === 'Space') pressJump();
+      else if (e.code === 'KeyF') placeTrap();
     };
     const handleKeyUp = (e: KeyboardEvent) => setKey(e.code, false);
 

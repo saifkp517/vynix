@@ -7,15 +7,18 @@
 // Controls capture their pointer, so a drag that leaves the element keeps
 // reporting to it.
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Shield, ArrowUp, Maximize, Minimize } from 'lucide-react';
+import { Flame, Shield, ArrowUp, Maximize, Minimize, Zap } from 'lucide-react';
 
 import {
   addLook,
+  placeTrap,
   pressJump,
   setFire,
   setShield,
   setTouchMove,
 } from '@/lib/input';
+import { useCanFire, useManaStore } from '@/lib/mana';
+import { TRAP_MANA_COST } from '../../../../shared/mana';
 import { CastCooldownRing } from '../hud/CastCooldownRing';
 import { getTouchSensitivity } from '@/lib/controlSettings';
 import { fullscreenSupported, isFullscreen, requestGameFullscreen, toggleGameFullscreen } from '@/lib/fullscreen';
@@ -45,6 +48,7 @@ const TouchControls: React.FC = () => {
 
   const [firing, setFiring] = useState(false);
   const [shielding, setShielding] = useState(false);
+  const canFire = useCanFire();
   const firePointer = useRef<number | null>(null);
   const fireLast = useRef<Point>({ x: 0, y: 0 });
 
@@ -182,6 +186,8 @@ const TouchControls: React.FC = () => {
     },
   });
 
+  const trapReady = useManaStore((s) => s.mana >= TRAP_MANA_COST);
+
   const edge = 'calc(env(safe-area-inset-right) + 1rem)';
   const bottom = 'calc(env(safe-area-inset-bottom) + 1rem)';
 
@@ -252,12 +258,12 @@ const TouchControls: React.FC = () => {
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
         aria-label="Fire"
-        className={`${BTN} transition-opacity ${shielding ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
+        className={`${BTN} transition-opacity ${shielding || !canFire ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
         <Flame size={34} />
         {/* Can't cast while the shield is up: dim the button and strike it through */}
-        {shielding && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
+        {(shielding || !canFire) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
         {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}
         <CastCooldownRing size={96} stroke={4} style={{ position: 'absolute', left: -6, top: -6 }} />
       </div>
@@ -278,6 +284,14 @@ const TouchControls: React.FC = () => {
         style={{ width: 64, height: 64, right: edge, bottom: `calc(${bottom} + 96px)` }}
       >
         <ArrowUp size={28} />
+      </div>
+      <div
+        {...tap(placeTrap)}
+        aria-label="Place trap"
+        className={`${BTN} transition-opacity ${trapReady ? 'bg-purple-400/30 border-purple-300/60 active:bg-purple-400/60' : 'opacity-40 grayscale bg-white/10 border-white/30'}`}
+        style={{ width: 52, height: 52, right: `calc(${edge} + 100px)`, bottom: `calc(${bottom} + 80px)` }}
+      >
+        <Zap size={24} />
       </div>
     </div>
   );

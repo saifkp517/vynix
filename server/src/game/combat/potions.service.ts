@@ -11,12 +11,14 @@ import { Server } from 'socket.io';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { RedisService } from '../redis/redis.service';
+import { ManaService } from './mana.service';
 import { PLAYER_HITBOX_Y_OFFSET, type Player } from '../players/players.types';
 import { terrainHeight } from '../../../../shared/terrain';
 import {
   HASTE_DURATION_MS,
   HASTE_MULTIPLIER,
   HEAL_AMOUNT,
+  MANA_POTION_AMOUNT,
   POTION_FLOAT_HEIGHT,
   POTION_PICKUP_RADIUS,
   POTION_RESPAWN_MS,
@@ -50,6 +52,7 @@ export class PotionsService implements OnModuleDestroy {
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly redisService: RedisService,
+    private readonly manaService: ManaService,
   ) {}
 
   onModuleDestroy() {
@@ -198,6 +201,10 @@ export class PotionsService implements OnModuleDestroy {
       await this.redisService.hSet(`player:${roomId}:${id}`, { health: String(health) });
       if (!player.isBot) server.to(id).emit('healthRegen', { id, health });
       server.to(roomId).emit('playerHealthChanged', { id, health });
+      return;
+    }
+    if (type === 'mana') {
+      this.manaService.gain(roomId, id, MANA_POTION_AMOUNT, server);
       return;
     }
     const e = this.effects.get(id) ?? { hasteUntil: 0, volatileUntil: 0 };

@@ -4,20 +4,23 @@
 //
 // Self-contained (no imports), like shared/fireball.ts.
 
-export type PotionType = 'heal' | 'haste' | 'volatile';
+// Only heal and mana spawn; haste and volatile are kept for the effect code but never placed.
+export type PotionType = 'heal' | 'mana' | 'haste' | 'volatile';
 
 /** Spots per room, and how the types are dealt out among them (repeats in order). */
-export const POTION_SPOT_COUNT = 6;
-export const POTION_TYPES: PotionType[] = ['heal', 'haste', 'volatile'];
+export const POTION_SPOT_COUNT = 2;
+export const POTION_TYPES: PotionType[] = ['heal', 'mana'];
 /** A drunk spot refills this long after. */
 export const POTION_RESPAWN_MS = 30_000;
 /** Rolling within this distance of a flask drinks it. */
-export const POTION_PICKUP_RADIUS = 2.2;
+export const POTION_PICKUP_RADIUS = 3;
 /** Flasks float this high above the ground. */
-export const POTION_FLOAT_HEIGHT = 1.2;
+export const POTION_FLOAT_HEIGHT = 2.2;
 
 /** Healing draught: instant health. */
 export const HEAL_AMOUNT = 50;
+/** Mana flask: instant mana. */
+export const MANA_POTION_AMOUNT = 50;
 /** Haste elixir: speed multiplier and duration. */
 export const HASTE_MULTIPLIER = 1.4;
 export const HASTE_DURATION_MS = 8_000;
@@ -30,6 +33,7 @@ export const VOLATILE_DAMAGE_SCALE = 2;
 
 export const POTION_COLOR: Record<PotionType, string> = {
   heal: '#3dff7a',
+  mana: '#3b82f6',
   haste: '#3db8ff',
   volatile: '#ff3d2e',
 };
