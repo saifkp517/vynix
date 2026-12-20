@@ -38,8 +38,11 @@ export const Forest: React.FC<ForestProps> = ({
 
   const debounceTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
-  const getVegetationId = (veg: Vegetation, index: number): string => {
-    return veg.id || `${veg.type}-${veg.position[0]}-${veg.position[1]}-${veg.position[2]}-${index}`;
+  const getVegetationId = (veg: Vegetation): string => {
+    // Position + type only: the index is into the current visible list, which
+    // shifts on every bubble rebuild and would give every tree a new id
+    // (tearing down and re-adding the whole bubble, colliders included).
+    return veg.id || `${veg.type}-${veg.position[0]}-${veg.position[1]}-${veg.position[2]}`;
   };
 
   const handleUpdateForest = (position: THREE.Vector3) => {
@@ -65,8 +68,8 @@ export const Forest: React.FC<ForestProps> = ({
           // Create set of currently visible IDs
           const currentlyVisibleIds = new Set<string>();
 
-          visible.forEach((veg: Vegetation, index: number) => {
-            const vegId = getVegetationId(veg, index);
+          visible.forEach((veg: Vegetation) => {
+            const vegId = getVegetationId(veg);
             currentlyVisibleIds.add(vegId);
           });
 
@@ -81,8 +84,8 @@ export const Forest: React.FC<ForestProps> = ({
           }
 
           // Add new trees that weren't in the previous map
-          visible.forEach((veg: Vegetation, index: number) => {
-            const vegId = getVegetationId(veg, index);
+          visible.forEach((veg: Vegetation) => {
+            const vegId = getVegetationId(veg);
 
             if (!prevMap.has(vegId)) {
               updatedMap.set(vegId, {
