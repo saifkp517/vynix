@@ -34,6 +34,13 @@ const BTN = 'absolute rounded-full border flex items-center justify-center text-
 
 type Point = { x: number; y: number };
 
+/** Turns the camera by how far the finger moved since `last`. */
+function dragLook(e: React.PointerEvent, last: React.RefObject<Point>) {
+  const k = TOUCH_LOOK_SENSITIVITY * getTouchSensitivity();
+  addLook((e.clientX - last.current.x) * k, (e.clientY - last.current.y) * k, 'touch');
+  last.current = { x: e.clientX, y: e.clientY };
+}
+
 const TouchControls: React.FC = () => {
   // Floating joystick: base is where the thumb landed, knob follows it.
   const [stick, setStick] = useState<{ base: Point; knob: Point } | null>(null);
@@ -117,13 +124,7 @@ const TouchControls: React.FC = () => {
   };
   const lookMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== lookPointer.current) return;
-    const k = TOUCH_LOOK_SENSITIVITY * getTouchSensitivity();
-    addLook(
-      (e.clientX - lastLook.current.x) * k,
-      (e.clientY - lastLook.current.y) * k,
-      'touch',
-    );
-    lastLook.current = { x: e.clientX, y: e.clientY };
+    dragLook(e, lastLook);
   };
   const lookUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId === lookPointer.current) lookPointer.current = null;
@@ -144,13 +145,7 @@ const TouchControls: React.FC = () => {
   // Dragging the thumb while holding fire also aims.
   const fireMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== firePointer.current) return;
-    const k = TOUCH_LOOK_SENSITIVITY * getTouchSensitivity();
-    addLook(
-      (e.clientX - fireLast.current.x) * k,
-      (e.clientY - fireLast.current.y) * k,
-      'touch',
-    );
-    fireLast.current = { x: e.clientX, y: e.clientY };
+    dragLook(e, fireLast);
   };
   const fireUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== firePointer.current) return;
@@ -160,14 +155,20 @@ const TouchControls: React.FC = () => {
   };
 
   const shieldPointer = useRef<number | null>(null);
+  const shieldLast = useRef<Point>({ x: 0, y: 0 });
   const shieldDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     onFirstTouch();
     if (shieldPointer.current !== null) return;
     shieldPointer.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
+    shieldLast.current = { x: e.clientX, y: e.clientY };
     setShield(true);
     setShielding(true);
+  };
+  // Dragging the thumb while holding the shield turns it (and the camera) to face a threat.
+  const shieldMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId === shieldPointer.current) dragLook(e, shieldLast);
   };
   const shieldUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== shieldPointer.current) return;
@@ -266,6 +267,7 @@ const TouchControls: React.FC = () => {
       </div>
       <div
         onPointerDown={shieldDown}
+        onPointerMove={shieldMove}
         onPointerUp={shieldUp}
         onPointerCancel={shieldUp}
         aria-label="Shield"
