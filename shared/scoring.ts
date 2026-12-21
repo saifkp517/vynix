@@ -40,14 +40,20 @@ export function assistersFor(
   return out;
 }
 
-/** Whether the victim was the room's #1: highest score, at least one kill. Ties all count as #1. */
-export function isKing(
-  victimId: string,
+/**
+ * The room's king, who wears the crown: top of the scoreboard with at least one
+ * kill. A tie keeps the current king.
+ */
+export function pickKing(
   players: ReadonlyArray<{ id: string; score: number; kills: number }>,
-): boolean {
-  const victim = players.find((p) => p.id === victimId);
-  if (!victim || victim.kills < 1) return false;
-  return players.every((p) => p.score <= victim.score);
+  currentId: string | null,
+): string | null {
+  let best: { id: string; score: number } | null = null;
+  for (const p of players) {
+    if (p.kills < 1) continue;
+    if (!best || p.score > best.score || (p.score === best.score && p.id === currentId)) best = p;
+  }
+  return best?.id ?? null;
 }
 
 /** Bonuses earned by a kill. */

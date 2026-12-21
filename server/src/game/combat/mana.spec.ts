@@ -79,7 +79,7 @@ describe('ManaService', () => {
     expect(mana.manaOf('a', T0 + 3000 + MANA_IDLE_AFTER_MS + 1000)).toBeCloseTo(quiet + MANA_REGEN_IDLE_PER_S, 5);
   });
 
-  it('a trap-style spend does not restart the idle window', () => {
+  it('a plain spend does not restart the idle window', () => {
     const { mana, server } = harness();
     mana.spend(room, 'a', 90, server, { activity: true }, T0);
     mana.spend(room, 'a', 5, server, {}, T0 + MANA_IDLE_AFTER_MS);

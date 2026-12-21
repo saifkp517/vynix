@@ -1,5 +1,4 @@
 import { PotionsService } from '../combat/potions.service';
-import { TrapsService } from '../combat/traps.service';
 import type { PotionType } from '../../../../shared/potions';
 
 // Bots go for a flask within this distance while roaming, and for a healing
@@ -26,7 +25,7 @@ const BOT_SHIELD_CHANCE_RECOVERING = 0.5;
 // Out of mana = can't afford this many fireballs.
 const BOT_SHIELD_LOW_MANA_SHOTS = 2;
 // Held for a random time in this range (longer when out of mana), never
-// dropped before the minimum except by a stun, and not re-raised for a cooldown.
+// dropped before the minimum, and not re-raised for a cooldown.
 const BOT_SHIELD_HOLD_MIN_MS = 500;
 const BOT_SHIELD_HOLD_MAX_MS = 2000;
 const BOT_SHIELD_HOLD_LOW_MANA_MIN_MS = 1500;
@@ -35,19 +34,6 @@ const BOT_SHIELD_COOLDOWN_MIN_MS = 1500;
 const BOT_SHIELD_COOLDOWN_MAX_MS = 4000;
 const BOT_SHIELD_COOLDOWN_LOW_MANA_MS = 500;
 
-// ── Stun traps ──
-// At most one drop per bot every MIN..MAX ms (a player only keeps one trap at
-// a time, so more would just replace it). Dropped while fleeing from a chaser
-// within BOT_TRAP_CHASER_RADIUS, or occasionally on patrol close to a flask.
-const BOT_TRAP_INTERVAL_MIN_MS = 15_000;
-const BOT_TRAP_INTERVAL_MAX_MS = 25_000;
-const BOT_TRAP_FIRST_MIN_MS = 8_000;
-const BOT_TRAP_FIRST_MAX_MS = 20_000;
-const BOT_TRAP_CHASER_RADIUS = 45;
-const BOT_TRAP_PATROL_FLASK_RADIUS = 14;
-const BOT_TRAP_PATROL_CHANCE = 0.1;
-// Patrol traps keep enough mana back for a few fireballs.
-const BOT_TRAP_PATROL_MANA_RESERVE = 25;
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
@@ -61,7 +47,7 @@ import { FireballService } from '../combat/fireball.service';
 import { ManaService } from '../combat/mana.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
-import { FIREBALL_MANA_COST, TRAP_MANA_COST } from '../../../../shared/mana';
+import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { climbStep } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
@@ -145,8 +131,6 @@ interface BotState {
   shieldUntil: number;
   shieldMinUntil: number;
   nextShieldAt: number;
-  // Earliest the bot may drop its next stun trap.
-  nextTrapAt: number;
 }
 
 /**
@@ -175,7 +159,6 @@ export class BotsService implements OnModuleDestroy {
     private readonly potionsService: PotionsService,
     private readonly roomsService: RoomsService,
     private readonly manaService: ManaService,
-    private readonly trapsService: TrapsService,
   ) {}
 
   /**
@@ -297,7 +280,6 @@ export class BotsService implements OnModuleDestroy {
       shieldUntil: 0,
       shieldMinUntil: 0,
       nextShieldAt: 0,
-      nextTrapAt: Date.now() + randomBetween(BOT_TRAP_FIRST_MIN_MS, BOT_TRAP_FIRST_MAX_MS),
     });
 
     server.to(roomId).emit('playerJoined', {
@@ -389,13 +371,6 @@ export class BotsService implements OnModuleDestroy {
 
     // A fireball blast pushes a bot before it decides anything else this tick.
     bot = await this.applyKnockback(roomId, botId, bot, state, server);
-    // Stunned by a trap: frozen, no casting. The server already dropped the
-    // shield (and refuses to raise it while stunned); just forget the hold.
-    if (this.combatService.isStunned(botId)) {
-      state.shieldUntil = 0;
-      return;
-    }
-
     // Health check runs every tick, independent of think cadence, so a bot
     // never keeps fighting a tick past its threshold just because it wasn't
     // its turn to "think" — the instant it's low, it breaks off.
@@ -594,11 +569,7 @@ export class BotsService implements OnModuleDestroy {
       });
     }
 
-    if (!nearestTarget) {
-      // Idle on patrol: now and then leave a trap near a flask others will come for.
-      await this.maybeDropTrap(roomId, botId, newPosition, state, entities, now, 'patrol', server);
-      return;
-    }
+    if (!nearestTarget) return;
 
     // Shielded bots can't cast (FireballService refuses): hold fire.
     if (shieldFacing) return;
@@ -717,9 +688,6 @@ export class BotsService implements OnModuleDestroy {
         });
       }
 
-      // Leave a trap behind for whoever is chasing.
-      await this.maybeDropTrap(roomId, botId, newPosition, state, entities, now, 'flee', server);
-
       const nearestDistance = entities.reduce((min, [id, entity]) => {
         if (id === botId || entity.isDead) return min;
         return Math.min(min, newPosition.distanceTo(entity.position));
@@ -733,7 +701,7 @@ export class BotsService implements OnModuleDestroy {
 
     // HEALING — hold position and climb back to full health before
     // resuming the hunt. No socket to target (bots don't get healthRegen
-    // emits), so this just writes the new health straight to Redis. Health
+    // emits), so this writes the new health straight to Redis and tells the room. Health
     // only starts climbing once the bot hasn't been shot for
     // BOT_HEAL_START_DELAY_MS — stands in for the invincibility bots no
     // longer get, so staying on a fleeing bot's tail still denies its heal.
@@ -765,13 +733,19 @@ export class BotsService implements OnModuleDestroy {
     }
 
     if (Date.now() - bot.lastHitAt < BOT_HEAL_START_DELAY_MS) {
+      this.combatService.setBotHealing(roomId, botId, false, server);
       return;
     }
 
+    let healing = false;
     if (bot.health < 100) {
       const newHealth = Math.min(100, bot.health + BOT_HEAL_AMOUNT_PER_TICK);
       await this.playersService.updatePlayerInRoom(roomId, botId, { health: newHealth });
+      // Stream it, as for players: everyone's health bar climbs and the glow shows.
+      server.to(roomId).emit('playerHealthChanged', { id: botId, health: newHealth });
+      healing = newHealth < 100;
     }
+    this.combatService.setBotHealing(roomId, botId, healing, server);
 
     if (bot.health >= 100) {
       state.fsmState = 'ROAMING';
@@ -860,46 +834,7 @@ export class BotsService implements OnModuleDestroy {
     state.shieldUntil = now + hold;
     state.shieldMinUntil = now + Math.min(hold, BOT_SHIELD_HOLD_MIN_MS);
     await this.combatService.setShield(roomId, botId, true, server);
-    // Refused (stunned or died meanwhile): nothing to face.
-    return this.combatService.isStunned(botId) ? null : facingThreat();
-  }
-
-  // ── Stun traps ───────────────────────────────────────────────────────────────
-
-  /**
-   * Drops a stun trap at the bot's feet, same rules as a player (TrapsService
-   * charges the mana and keeps just one trap per owner). At most one per
-   * BOT_TRAP_INTERVAL. 'flee': a chaser is on the bot's heels, so the trap goes
-   * down behind it. 'patrol': a small chance while idle near a flask, where
-   * other players are bound to pass; keeps some mana back for fireballs.
-   */
-  private async maybeDropTrap(
-    roomId: string,
-    botId: string,
-    position: Vector3,
-    state: BotState,
-    entities: [string, Player][],
-    now: number,
-    kind: 'flee' | 'patrol',
-    server: Server,
-  ): Promise<void> {
-    if (now < state.nextTrapAt) return;
-    const reserve = kind === 'patrol' ? BOT_TRAP_PATROL_MANA_RESERVE : 0;
-    if (!this.manaService.canSpend(botId, TRAP_MANA_COST + reserve, now)) return;
-
-    if (kind === 'flee') {
-      const chased = entities.some(
-        ([id, e]) => id !== botId && !e.isDead && position.distanceTo(e.position) <= BOT_TRAP_CHASER_RADIUS,
-      );
-      if (!chased) return;
-    } else {
-      if (Math.random() >= BOT_TRAP_PATROL_CHANCE) return;
-      const flask = this.potionsService.nearestSpot(roomId, position.x, position.z, ['heal', 'mana'], BOT_TRAP_PATROL_FLASK_RADIUS);
-      if (!flask) return;
-    }
-
-    state.nextTrapAt = now + randomBetween(BOT_TRAP_INTERVAL_MIN_MS, BOT_TRAP_INTERVAL_MAX_MS);
-    await this.trapsService.place(roomId, botId, server);
+    return facingThreat();
   }
 
   // ── Fireball knockback ───────────────────────────────────────────────────────

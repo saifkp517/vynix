@@ -1,11 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { VOLATILE_BLAST_SCALE, VOLATILE_DAMAGE_SCALE } from '../../../../shared/potions';
 import { PotionsService } from './potions.service';
-import { TrapsService } from './traps.service';
 import { ManaService } from './mana.service';
 import { shieldBlockGain } from '../../../../shared/mana';
 import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
-import { POINTS, assistersFor, isKing, killBonuses, pointsFor, type ScoreReason } from '../../../../shared/scoring';
+import { POINTS, assistersFor, killBonuses, pickKing, pointsFor, type ScoreReason } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
 // Shot diagnostics (disabled) — see the block below.
@@ -90,38 +89,29 @@ export class CombatService {
   private readonly streaks = new Map<string, number>();
   private regenTickCount = 0;
 
-  // Which room each player with a streak entry is in, and each room's king
-  // (highest current streak, at least 1). Ties keep the current king.
-  private readonly roomOfPlayer = new Map<string, string>();
+  // Each room's king (top of the scoreboard, see pickKing).
   private readonly kings = new Map<string, string>();
 
-  /** The room's king, or null while nobody has a streak. */
-  kingOf(roomId: string): { id: string; username: string } | null {
+  /** The room's king, or null while nobody has a kill. */
+  kingOf(roomId: string): { id: string } | null {
     const id = this.kings.get(roomId);
-    return id ? { id, username: this.kingNames.get(id) ?? '' } : null;
+    return id ? { id } : null;
   }
-  private readonly kingNames = new Map<string, string>();
 
-  private updateKing(roomId: string, server: Server): void {
+  /** Re-reads the scoreboard and announces a new king. `leftId` is a player on their way out. */
+  private async updateKing(roomId: string, server: Server, leftId?: string): Promise<void> {
+    const room = await this.playersService.getAllPlayersFromRoom(roomId);
     const current = this.kings.get(roomId) ?? null;
-    let best: string | null = null;
-    let bestStreak = 0;
-    for (const [id, room] of this.roomOfPlayer) {
-      if (room !== roomId) continue;
-      const s = this.streaks.get(id) ?? 0;
-      if (s > bestStreak || (s === bestStreak && s > 0 && id === current)) {
-        best = id;
-        bestStreak = s;
-      }
-    }
+    const best = pickKing(
+      Object.entries(room)
+        .filter(([id]) => id !== leftId)
+        .map(([id, p]) => ({ id, score: p.score ?? 0, kills: p.kills })),
+      current,
+    );
     if (best === current) return;
     if (best) this.kings.set(roomId, best);
     else this.kings.delete(roomId);
-    server.to(roomId).emit('kingChanged', best ? { id: best, username: this.kingNames.get(best) ?? '' } : { id: null });
-  }
-
-  isStunned(playerId: string): boolean {
-    return this.trapsService.isStunned(playerId);
+    server.to(roomId).emit('kingChanged', { id: best });
   }
 
   levelOf(playerId: string): StreakLevel {
@@ -139,12 +129,11 @@ export class CombatService {
 
   forgetPlayer(playerId: string, server?: Server): void {
     this.streaks.delete(playerId);
-    this.kingNames.delete(playerId);
-    const room = this.roomOfPlayer.get(playerId);
-    this.roomOfPlayer.delete(playerId);
-    if (room) {
-      this.healing.get(room)?.delete(playerId);
-      if (server) this.updateKing(room, server);
+    for (const healing of [...this.healing.values(), ...this.botHealing.values()]) healing.delete(playerId);
+    if (server) {
+      for (const [roomId, kingId] of this.kings) {
+        if (kingId === playerId) void this.updateKing(roomId, server, playerId);
+      }
     }
     this.recentHits.delete(playerId);
     for (const hits of this.recentHits.values()) hits.delete(playerId);
@@ -159,11 +148,8 @@ export class CombatService {
   private setStreak(roomId: string, playerId: string, streak: number, username: string, server: Server): void {
     const before = this.levelOf(playerId);
     this.streaks.set(playerId, streak);
-    this.roomOfPlayer.set(playerId, roomId);
-    this.kingNames.set(playerId, username);
     const level = this.levelOf(playerId);
     if (level !== before) server.to(roomId).emit('playerLevel', { id: playerId, level, username });
-    this.updateKing(roomId, server);
   }
 
   /** Kill bookkeeping: the killer's streak grows (bounty on a level 3), the victim's resets. */
@@ -181,17 +167,25 @@ export class CombatService {
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly potionsService: PotionsService,
-    private readonly trapsService: TrapsService,
     private readonly manaService: ManaService,
-  ) {
-    // A stun drops the victim's shield (they can't hold it while stunned).
-    this.trapsService.onStun = (roomId, id, server) => {
-      void this.setShield(roomId, id, false, server);
-    };
-  }
+  ) {}
 
   // Players regenerating right now, per room; drives everyone's heal glow.
   private readonly healing = new Map<string, Set<string>>();
+
+  // Bots heal on their own tick (BotsService), so they're tracked apart from
+  // the players the regen tick watches.
+  private readonly botHealing = new Map<string, Set<string>>();
+
+  /** Turns a bot's heal glow on or off for the room; only changes are sent. */
+  setBotHealing(roomId: string, botId: string, on: boolean, server: Server): void {
+    let healing = this.botHealing.get(roomId);
+    if (!healing) this.botHealing.set(roomId, (healing = new Set()));
+    if (healing.has(botId) === on) return;
+    if (on) healing.add(botId);
+    else healing.delete(botId);
+    server.to(roomId).emit('playerRegen', { id: botId, on });
+  }
 
   private playerKey(roomId: string, socketId: string) {
     return `player:${roomId}:${socketId}`;
@@ -258,7 +252,7 @@ export class CombatService {
 
   /** Players regenerating right now, for someone joining mid-match. */
   healingIn(roomId: string): string[] {
-    return [...(this.healing.get(roomId) ?? [])];
+    return [...(this.healing.get(roomId) ?? []), ...(this.botHealing.get(roomId) ?? [])];
   }
 
   /**
@@ -274,7 +268,7 @@ export class CombatService {
   ): Promise<void> {
     const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
     if (!player) return;
-    if (up && (player.isDead || this.trapsService.isStunned(playerId))) return;
+    if (up && player.isDead) return;
     if (player.shieldUp === up) return;
 
     await this.redisService.hSet(this.playerKey(roomId, playerId), {
@@ -444,7 +438,7 @@ export class CombatService {
       // and level 3, the long shot, and who gets an assist.
       const room = await this.playersService.getAllPlayersFromRoom(roomId);
       const bonuses = killBonuses({
-        king: isKing(playerId, Object.entries(room).map(([id, p]) => ({ id, score: p.score ?? 0, kills: p.kills }))),
+        king: this.kings.get(roomId) === playerId,
         victimLevel: this.levelOf(playerId),
         directShotDistance,
       });
@@ -486,7 +480,6 @@ export class CombatService {
 
       server.to(playerId).emit('youDied', { message: 'You are dead!' });
       this.recentHits.delete(playerId);
-      this.trapsService.clearStun(playerId);
       const scoreOf = (id: string, gained: number) => (room[id]?.score ?? 0) + gained;
       server.to(roomId).emit('playerDead', {
         killerSocketId: shooter.id,
@@ -511,6 +504,7 @@ export class CombatService {
       }
 
       this.recordKill(roomId, shooter, playerId, player.username, server);
+      await this.updateKing(roomId, server);
 
       // Volatile flask: the dead player blows up where they fell, hurting
       // (and pushing) everyone around them, their killer included.

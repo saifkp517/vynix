@@ -3,9 +3,6 @@
 // write here; TPP reads it once per frame. Plain module state, not
 // React state — it's polled in useFrame, so nothing should re-render.
 //
-// While stunned (by a trap) movement, firing, shielding and jumping read as
-// neutral; looking around still works. A broken shield (no mana) reads as not held.
-//
 // Everything the readers get back is neutral (zero / false) while input is
 // disabled (chat or scoreboard open, game over, player dead).
 
@@ -18,8 +15,6 @@ interface InputState {
   jump: boolean;
   uiBlocked: boolean;
   dead: boolean;
-  /** Local-clock ms when a trap stun ends. */
-  stunnedUntil: number;
   lookSource: LookSource;
 }
 
@@ -35,13 +30,8 @@ const state: InputState = {
   jump: false,
   uiBlocked: false,
   dead: false,
-  stunnedUntil: 0,
   lookSource: 'none',
 };
-
-import { emitPlaceTrap } from '@/lib/arenaEmit';
-import { canAffordTrap, spendMana } from '@/lib/mana';
-import { TRAP_MANA_COST } from '../../shared/mana';
 
 /** Source of the most recent look / move input. */
 export const getLookSource = (): LookSource => state.lookSource;
@@ -64,20 +54,6 @@ export function setInputDead(dead: boolean) {
   if (dead) clearTransient();
 }
 
-/** A trap stunned us for this long (0 clears it). */
-export function setStunnedUntil(until: number) {
-  state.stunnedUntil = until;
-  if (until > Date.now()) state.jump = false;
-}
-export const isStunnedLocal = () => state.stunnedUntil > Date.now();
-
-/** Drops a stun trap at our feet. The server enforces the mana cost and limits; this just skips pointless emits. */
-export function placeTrap() {
-  if (!enabled() || isStunnedLocal() || !canAffordTrap()) return;
-  emitPlaceTrap();
-  spendMana(TRAP_MANA_COST);
-}
-
 function clearTransient() {
   state.look.dx = 0;
   state.look.dy = 0;
@@ -86,7 +62,7 @@ function clearTransient() {
 
 /** Analog move in [-1, 1]; x = right, y = forward. Length is capped at 1. */
 export function getMove(out: { x: number; y: number }) {
-  if (!enabled() || isStunnedLocal()) {
+  if (!enabled()) {
     out.x = 0;
     out.y = 0;
     return out;
@@ -134,22 +110,21 @@ export function consumeLook(out: { dx: number; dy: number }) {
 export function setFire(held: boolean) {
   state.fire = held;
 }
-export const isFiring = () => enabled() && !isStunnedLocal() && state.fire;
+export const isFiring = () => enabled() && state.fire;
 
 export function setShield(held: boolean) {
   state.shield = held;
 }
-// A broken shield stays down until mana recovers, even with the button held.
-export const isShielding = () => enabled() && !isStunnedLocal() && state.shield;
+export const isShielding = () => enabled() && state.shield;
 
 export function pressJump() {
-  if (enabled() && !isStunnedLocal()) state.jump = true;
+  if (enabled()) state.jump = true;
 }
 
 export function consumeJump() {
   const was = state.jump;
   state.jump = false;
-  return was && enabled() && !isStunnedLocal();
+  return was && enabled();
 }
 
 /** Drops every held input — used on blur and when the game view unmounts. */
@@ -160,7 +135,6 @@ export function resetInput() {
   state.shield = false;
   state.uiBlocked = false;
   state.dead = false;
-  state.stunnedUntil = 0;
   clearTransient();
 }
 

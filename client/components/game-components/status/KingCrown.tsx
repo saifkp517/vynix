@@ -1,18 +1,16 @@
-// A gold crown on the local player's own ball while they are king (replaces the
-// old "YOU ARE KING" HUD badge). Mount at the ball's centre.
+// A gold crown on the king's ball (top of the scoreboard), ours or an
+// opponent's. The only sign of who is king. Mount at the ball's centre.
 import React, { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Group } from 'three';
 
 import { useStatusStore } from '@/lib/status';
-import { usePlayerStore } from '@/hooks/usePlayerStore';
 
 const GOLD = '#fbbf24';
 const SPIKES = 6;
 
-export const LocalCrown: React.FC = () => {
-  const me = usePlayerStore((s) => s.socketId);
-  const isKing = useStatusStore((s) => !!me && s.kingId === me);
+export const KingCrown: React.FC<{ playerId: string }> = ({ playerId }) => {
+  const isKing = useStatusStore((s) => !!playerId && s.kingId === playerId);
   const ref = useRef<Group>(null);
   useFrame(({ clock }) => {
     if (!ref.current) return;

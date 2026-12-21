@@ -11,7 +11,7 @@ import { ShieldArc } from "../shield/ShieldArc";
 import { RuneAura } from "../levels/RuneAura";
 import { PotionAura } from "../potions/PotionAura";
 import { HealGlow } from "../status/HealGlow";
-import { OpponentMarkers } from "./OpponentMarkers";
+import { KingCrown } from "../status/KingCrown";
 import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
 
@@ -264,6 +264,7 @@ export const Opponent = ({
         <RuneAura playerId={userId} hidden={dead} />
         <PotionAura playerId={userId} hidden={dead} />
         {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
+        {!dead && <KingCrown playerId={userId} />}
       </group>
       {dead && (
         <group position={[0, -1.5, 0]}>
@@ -288,7 +289,6 @@ export const Opponent = ({
           </mesh>
         </group>
       )}
-      {!dead && <OpponentMarkers userId={userId} />}
       {visible && !dead && (
         <Html
           center

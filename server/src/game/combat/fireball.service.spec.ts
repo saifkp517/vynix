@@ -43,7 +43,7 @@ function harness(players: Record<string, Player>) {
   } as unknown as PlayersService;
   const physics = new PhysicsService(playersService, { getHeight: () => 0 } as unknown as TerrainService);
   const resolveExplosion = jest.fn(async () => ({ hits: [], knockbacks: [], blocked: [] }));
-  const combat = { resolveExplosion, isStunned: () => false } as unknown as CombatService;
+  const combat = { resolveExplosion } as unknown as CombatService;
   const mana = new ManaService();
   const fireballs = new FireballService(playersService, physics, combat, mana);
 

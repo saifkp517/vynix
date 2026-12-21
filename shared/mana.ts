@@ -1,8 +1,8 @@
 // Mana, shared by the server (rules) and the client (HUD, local gating).
-// One bar per player. Fireballs and stun traps spend it; a raised shield is
+// One bar per player. Fireballs spend it; a raised shield is
 // free to hold but each blast it blocks drains it, and at 0 the shield breaks.
 //
-// Self-contained (no imports), like shared/traps.ts.
+// Self-contained (no imports), like shared/levels.ts.
 
 export const MANA_MAX = 100;
 /** Regeneration per second in the middle of a fight... */
@@ -13,8 +13,6 @@ export const MANA_IDLE_AFTER_MS = 4_000;
 
 /** One fireball. */
 export const FIREBALL_MANA_COST = 5;
-/** One stun trap. */
-export const TRAP_MANA_COST = 5;
 
 /** Mana a shield earns for blocking a normal direct hit... */
 export const SHIELD_HIT_MANA_GAIN = 15;

@@ -1,5 +1,4 @@
 import { PotionsService } from '../combat/potions.service';
-import { TrapsService } from '../combat/traps.service';
 import { ManaService } from '../combat/mana.service';
 import { corsOrigins } from '../../cors-origins';
 import {
@@ -66,7 +65,6 @@ export class GameGateway
         private readonly combatService: CombatService,
         private readonly fireballService: FireballService,
         private readonly potionsService: PotionsService,
-        private readonly trapsService: TrapsService,
         private readonly manaService: ManaService,
         private readonly physicsService: PhysicsService,
         private readonly botsService: BotsService,
@@ -127,7 +125,6 @@ export class GameGateway
         this.fireballService.forgetCaster(socket.id);
         this.combatService.forgetPlayer(socket.id, this.server);
         this.potionsService.forgetPlayer(socket.id);
-        this.trapsService.forgetPlayer(socket.id, this.server);
         this.manaService.forgetPlayer(socket.id);
         void this.matchmakingService.removeFromWaitPool(socket.id);
 
@@ -206,7 +203,6 @@ export class GameGateway
         const roomId = socket.data?.roomId as string | undefined;
         if (!roomId) return;
         this.potionsService.startRoom(roomId, this.server); // no-op once running
-        this.trapsService.startRoom(roomId, this.server);
         this.manaService.startRoom(roomId, this.server);
         const roomPlayers = await this.playersService.getAllPlayersFromRoom(roomId);
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
@@ -258,7 +254,6 @@ export class GameGateway
         await this.botsService.fillRoom(roomId, BOT_FILL_TARGET, this.server);
         this.combatService.startRegen(roomId, this.server);
         this.potionsService.startRoom(roomId, this.server);
-        this.trapsService.startRoom(roomId, this.server);
         this.manaService.startRoom(roomId, this.server);
 
         const gameDurationMs = 10 * 60_000;
@@ -270,7 +265,6 @@ export class GameGateway
             this.botsService.stopRoom(expiredRoomId);
             this.combatService.stopRegen(expiredRoomId);
             this.potionsService.stopRoom(expiredRoomId);
-            this.trapsService.stopRoom(expiredRoomId);
             this.manaService.stopRoom(expiredRoomId);
             this.server.to(expiredRoomId).emit('gameOver');
         }, gameDurationMs);
@@ -294,9 +288,6 @@ export class GameGateway
         @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() payload: MovementPayload,
     ) {
-        // A stunned player can't move: their position stays where the trap caught them.
-        if (this.combatService.isStunned(socket.id)) return;
-
         const { position, velocity, cameraDirection, roomId } = payload;
 
         if (!position || !velocity || !cameraDirection || !roomId) {
@@ -336,13 +327,6 @@ export class GameGateway
     // check all live in FireballService: a modified client gains nothing by
     // skipping its own cooldown.
     // The room comes from the socket's membership, never the payload.
-    @SubscribeMessage('placeTrap')
-    async handlePlaceTrap(@ConnectedSocket() socket: PlayerSocket) {
-        const roomId = socket.data?.roomId as string | undefined;
-        if (!roomId) return;
-        await this.trapsService.place(roomId, socket.id, this.server);
-    }
-
     @SubscribeMessage('castFireball')
     async handleCastFireball(
         @ConnectedSocket() socket: PlayerSocket,
@@ -432,7 +416,6 @@ export class GameGateway
         socket.emit('roomSnapshot', { roomPlayers });
         // Potion flasks and active potion effects in the room.
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
-        for (const t of this.trapsService.enemyTrapsFor(roomId, socket.id)) socket.emit('enemyTrap', t);
         // Streak levels of players already in the room (rune rings, fireball colours).
         for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
             socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });

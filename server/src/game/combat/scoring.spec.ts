@@ -3,7 +3,7 @@ import {
   LONG_SHOT_DISTANCE,
   POINTS,
   assistersFor,
-  isKing,
+  pickKing,
   killBonuses,
   pointsFor,
 } from '../../../../shared/scoring';
@@ -25,26 +25,28 @@ describe('scoring', () => {
     });
   });
 
-  describe('isKing', () => {
+  describe('pickKing', () => {
     it('is the top scorer', () => {
       const ps = [
-        { id: 'v', score: 300, kills: 3 },
         { id: 'x', score: 200, kills: 2 },
+        { id: 'v', score: 300, kills: 3 },
       ];
-      expect(isKing('v', ps)).toBe(true);
-      expect(isKing('x', ps)).toBe(false);
+      expect(pickKing(ps, null)).toBe('v');
+      expect(pickKing(ps, 'x')).toBe('v');
     });
-    it('counts ties for first', () => {
-      expect(isKing('v', [
+    it('keeps the current king on a tie', () => {
+      const ps = [
         { id: 'v', score: 200, kills: 2 },
         { id: 'x', score: 200, kills: 2 },
-      ])).toBe(true);
+      ];
+      expect(pickKing(ps, 'x')).toBe('x');
+      expect(pickKing(ps, 'v')).toBe('v');
     });
-    it('needs at least one kill (no king at match start)', () => {
-      expect(isKing('v', [
-        { id: 'v', score: 0, kills: 0 },
+    it('needs at least one kill (no king at match start, assists alone do not count)', () => {
+      expect(pickKing([
+        { id: 'v', score: 50, kills: 0 },
         { id: 'x', score: 0, kills: 0 },
-      ])).toBe(false);
+      ], null)).toBeNull();
     });
   });
 

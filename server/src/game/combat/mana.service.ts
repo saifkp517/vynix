@@ -1,4 +1,4 @@
-// Mana (rules in shared/mana.ts), in memory like potions and traps: a restart
+// Mana (rules in shared/mana.ts), in memory like potions: a restart
 // refills everyone. Regeneration is computed lazily from timestamps whenever a
 // player's mana is read or changed, so the only periodic work is the room tick
 // that tells each real player their own mana (never the whole room).

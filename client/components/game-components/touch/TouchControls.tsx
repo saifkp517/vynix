@@ -7,18 +7,16 @@
 // Controls capture their pointer, so a drag that leaves the element keeps
 // reporting to it.
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Shield, ArrowUp, Maximize, Minimize, Zap } from 'lucide-react';
+import { Flame, Shield, ArrowUp, Maximize, Minimize } from 'lucide-react';
 
 import {
   addLook,
-  placeTrap,
   pressJump,
   setFire,
   setShield,
   setTouchMove,
 } from '@/lib/input';
-import { useCanFire, useManaStore } from '@/lib/mana';
-import { TRAP_MANA_COST } from '../../../../shared/mana';
+import { useCanFire } from '@/lib/mana';
 import { CastCooldownRing } from '../hud/CastCooldownRing';
 import { getTouchSensitivity } from '@/lib/controlSettings';
 import { fullscreenSupported, isFullscreen, requestGameFullscreen, toggleGameFullscreen } from '@/lib/fullscreen';
@@ -186,7 +184,6 @@ const TouchControls: React.FC = () => {
     },
   });
 
-  const trapReady = useManaStore((s) => s.mana >= TRAP_MANA_COST);
 
   const edge = 'calc(env(safe-area-inset-right) + 1rem)';
   const bottom = 'calc(env(safe-area-inset-bottom) + 1rem)';
@@ -284,14 +281,6 @@ const TouchControls: React.FC = () => {
         style={{ width: 64, height: 64, right: edge, bottom: `calc(${bottom} + 96px)` }}
       >
         <ArrowUp size={28} />
-      </div>
-      <div
-        {...tap(placeTrap)}
-        aria-label="Place trap"
-        className={`${BTN} transition-opacity ${trapReady ? 'bg-purple-400/30 border-purple-300/60 active:bg-purple-400/60' : 'opacity-40 grayscale bg-white/10 border-white/30'}`}
-        style={{ width: 52, height: 52, right: `calc(${edge} + 100px)`, bottom: `calc(${bottom} + 80px)` }}
-      >
-        <Zap size={24} />
       </div>
     </div>
   );

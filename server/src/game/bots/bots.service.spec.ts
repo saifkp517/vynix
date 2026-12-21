@@ -9,7 +9,6 @@ jest.mock('../physics/physics.service', () => stub('PhysicsService'));
 jest.mock('../combat/combat.service', () => stub('CombatService'));
 jest.mock('../combat/fireball.service', () => stub('FireballService'));
 jest.mock('../combat/potions.service', () => stub('PotionsService'));
-jest.mock('../combat/traps.service', () => stub('TrapsService'));
 jest.mock('../combat/mana.service', () => stub('ManaService'));
 jest.mock('uuid', () => ({ v4: () => 'test-id' }));
 jest.mock('../terrain/terrain.service', () => stub('TerrainService'));
@@ -39,8 +38,7 @@ function player(id: string, x: number, z: number, look: Vector3, extra: Partial<
 }
 
 function harness(mana: number) {
-  const combat = { setShield: jest.fn(async () => {}), isStunned: jest.fn(() => false) };
-  const traps = { place: jest.fn(async () => {}) };
+  const combat = { setShield: jest.fn(async () => {}) };
   const manaService = { canSpend: jest.fn((_id: string, amount: number) => mana >= amount) };
   const potions = { nearestSpot: jest.fn(() => ({ x: 0, z: 0 })) };
   const physics = { isPathOccluded: jest.fn(() => false) };
@@ -54,15 +52,13 @@ function harness(mana: number) {
     potions as never,
     {} as never,
     manaService as never,
-    traps as never,
   );
   const state = {
     shieldUntil: 0,
     shieldMinUntil: 0,
     nextShieldAt: 0,
-    nextTrapAt: 0,
   };
-  return { svc: svc as any, combat, traps, state, physics };
+  return { svc: svc as any, combat, state, physics };
 }
 
 const server = {} as never;
@@ -112,26 +108,26 @@ describe('bot shield', () => {
   });
 });
 
-describe('bot traps', () => {
-  const bot = player('bot', 0, 0, new Vector3(0, 0, 1));
-  const chaser = player('enemy', 0, 20, new Vector3(0, 0, -1));
-  const entities: [string, Player][] = [['bot', bot], ['enemy', chaser]];
+describe('bot healing', () => {
+  it('streams its health and glow to the room, and turns the glow off when full', async () => {
+    const combat = { setShield: jest.fn(async () => {}), setBotHealing: jest.fn() };
+    const players = { updatePlayerInRoom: jest.fn(async () => {}) };
+    const emit = jest.fn();
+    const io = { to: jest.fn(() => ({ emit })) };
+    const svc = new BotsService(
+      players as never, {} as never, {} as never, combat as never, {} as never,
+      {} as never, {} as never, {} as never, { canSpend: () => true } as never,
+    ) as any;
+    const state = { fsmState: 'HEALING', shieldUntil: 0, shieldMinUntil: 0, nextShieldAt: 0 };
+    const hurt = player('bot', 0, 0, new Vector3(0, 0, 1), { health: 60 });
 
-  it('drops one behind it when fleeing a chaser, then respects the rate limit', async () => {
-    const { svc, traps, state } = harness(100);
-    await svc.maybeDropTrap(room, 'bot', bot.position, state, entities, 1000, 'flee', server);
-    expect(traps.place).toHaveBeenCalledTimes(1);
-    expect(state.nextTrapAt).toBeGreaterThanOrEqual(1000 + 15_000);
-    await svc.maybeDropTrap(room, 'bot', bot.position, state, entities, 2000, 'flee', server);
-    expect(traps.place).toHaveBeenCalledTimes(1);
-  });
+    await svc.tickRecovery(room, 'bot', hurt, state, new Vector3(), [['bot', hurt]], io);
+    expect(io.to).toHaveBeenCalledWith(room);
+    expect(emit).toHaveBeenCalledWith('playerHealthChanged', { id: 'bot', health: 62 });
+    expect(combat.setBotHealing).toHaveBeenLastCalledWith(room, 'bot', true, io);
 
-  it('does not drop one when nobody is chasing or it cannot pay', async () => {
-    const lone = harness(100);
-    await lone.svc.maybeDropTrap(room, 'bot', bot.position, lone.state, [['bot', bot]], 1000, 'flee', server);
-    expect(lone.traps.place).not.toHaveBeenCalled();
-    const broke = harness(2);
-    await broke.svc.maybeDropTrap(room, 'bot', bot.position, broke.state, entities, 1000, 'flee', server);
-    expect(broke.traps.place).not.toHaveBeenCalled();
+    const nearly = { ...hurt, health: 99 } as Player;
+    await svc.tickRecovery(room, 'bot', nearly, state, new Vector3(), [['bot', nearly]], io);
+    expect(combat.setBotHealing).toHaveBeenLastCalledWith(room, 'bot', false, io);
   });
 });

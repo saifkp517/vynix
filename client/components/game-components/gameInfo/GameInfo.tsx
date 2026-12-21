@@ -15,8 +15,6 @@ import { Crosshair } from '../crosshair/CrossHair';
 import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 
 import { LevelBanner } from '../levels/LevelBanner';
-import { TrapHud } from '../traps/TrapHud';
-import { KingHud } from '../status/KingHud';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { useManaStore } from '@/lib/mana';
 import { MANA_COLOR, MANA_MAX } from '../../../../shared/mana';
@@ -331,10 +329,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         />
 
         <LevelBanner />
-        <TrapHud />
-        {playerDataRef && (
-          <KingHud playerCenterRef={playerCenterRef} cameraDirectionRef={cameraDirectionRef} playerDataRef={playerDataRef} />
-        )}
 
         {/* Match Timer - Top Center */}
         {matchTimeRemainingMs !== null && <MatchTimer remainingMs={matchTimeRemainingMs} />}
@@ -389,7 +383,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                   />
                 </div>
               </div>
-              {/* Mana: fireballs and traps spend it, blocked hits drain the shield's share of it. */}
+              {/* Mana: fireballs spend it, blocked hits drain the shield's share of it. */}
               <div className="flex items-center space-x-1.5">
                 <Droplet size={14} style={{ color: MANA_COLOR }} />
                 <span className="text-sm font-bold tabular-nums w-7 text-right">{Math.floor(mana)}</span>

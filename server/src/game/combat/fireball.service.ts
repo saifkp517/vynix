@@ -135,7 +135,7 @@ export class FireballService implements OnModuleDestroy {
     }
 
     const player = await this.playersService.getPlayerFromRoom(request.roomId, caster.id);
-    if (!player || player.isDead || player.shieldUp || this.combatService.isStunned(caster.id)) return null;
+    if (!player || player.isDead || player.shieldUp) return null;
 
     const direction = new Vector3(request.direction.x, request.direction.y, request.direction.z);
     if (direction.lengthSq() < 1e-8) return null;
