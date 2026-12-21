@@ -34,6 +34,7 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { stopAllSounds } from '@/lib/sound';
+import { queueStomp, type StompedPayload } from '@/lib/stomps';
 import {
   onFireballExploded,
   onFireballSpawned,
@@ -102,7 +103,6 @@ export interface UseArenaSocket {
   /** Ids of currently-rendered remote opponents (server broadcasts are the
    *  source of truth; membership starts on their first 'playerMoved'). */
   remotePlayerIds: string[];
-  remotePlayerUsernamesRef: RefObject<Record<string, string>>;
   remoteSnapshotRef: RefObject<Record<string, RemotePlayerSnapshot>>;
   /** One-shot event fan-out per opponent — EventEmitter, not a store, because
    *  Opponent needs "this exact shot/death/hit/ability happened," not "did a
@@ -157,7 +157,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   // reads imperatively.
   const [remotePlayerIds, setRemotePlayerIds] = useState<string[]>([]);
   const remotePlayerIdsRef = useRef<string[]>([]);
-  const remotePlayerUsernamesRef = useRef<Record<string, string>>({});
   const remoteSnapshotRef = useRef<Record<string, RemotePlayerSnapshot>>({});
   const deadPlayersRef = useRef<Set<string>>(new Set());
   const remoteDeathEvent = useRef(new EventEmitter()).current;
@@ -166,20 +165,16 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   const remoteHealthEvent = useRef(new EventEmitter()).current;
   const walkAudioRefs = useRef<Record<string, PositionalAudio>>({});
 
-  const addRemotePlayer = useCallback((id: string, username?: string) => {
+  const addRemotePlayer = useCallback((id: string) => {
     if (!remotePlayerIdsRef.current.includes(id)) {
       remotePlayerIdsRef.current.push(id);
-      if (username) remotePlayerUsernamesRef.current[id] = username;
       setRemotePlayerIds([...remotePlayerIdsRef.current]);
-    } else if (username) {
-      remotePlayerUsernamesRef.current[id] = username;
     }
   }, []);
 
   const removeRemotePlayer = useCallback((id: string) => {
     if (!remotePlayerIdsRef.current.includes(id)) return;
     remotePlayerIdsRef.current = remotePlayerIdsRef.current.filter((pid) => pid !== id);
-    delete remotePlayerUsernamesRef.current[id];
 
     const walkAudio = walkAudioRefs.current[id];
     if (walkAudio) {
@@ -295,8 +290,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     // --- playerJoined: append the new player to the room store; Scoreboard
     // reads from there.
-    const handlePlayerJoined = (player: Player) => {
-      useRoomStore.getState().addPlayers([player]);
+    const handlePlayerJoined = (player: Player & { id: string }) => {
+      // The server calls it `id`; the store looks players up by socketId (their role, score).
+      useRoomStore.getState().addPlayers([{ ...player, socketId: player.id }]);
     };
 
     // roomNotice — a real player joined or left; RoomNotices shows it.
@@ -401,6 +397,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       onFireballExploded(payload);
     };
 
+    // stomped — someone slammed the ground. Our own was drawn when it landed.
+    const handleStomped = (payload: StompedPayload) => {
+      if (payload.id !== socket.id) queueStomp(payload);
+    };
+
     // playerLevel — someone's streak level changed (1-3). Drives fireball
     // colours and rune rings; level-ups get a short announcement.
     const handlePlayerLevel = ({ id, level, username }: { id: string; level: StreakLevel; username: string }) => {
@@ -412,7 +413,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       if (level === 3) {
         levels.announce({ text: me ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
       } else if (me) {
-        levels.announce({ text: 'Level 2: fireballs empowered', level, at: Date.now() });
+        levels.announce({ text: `Level 2: ${usePlayerStore.getState().role === 'stomper' ? 'stomps' : 'fireballs'} empowered`, level, at: Date.now() });
       }
     };
 
@@ -455,7 +456,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       velocity: { x: number; y: number; z: number };
       cameraDirection: { x: number; y: number; z: number };
     }) => {
-      const { id, username, position, velocity, cameraDirection } = payload;
+      const { id, position, velocity, cameraDirection } = payload;
 
       if (deadPlayersRef.current.has(id)) {
         // marked dead but moving again => respawned
@@ -478,7 +479,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
         time: performance.now(),
       };
 
-      addRemotePlayer(id, username);
+      addRemotePlayer(id);
     };
 
     // playerOutOfRange — they went too far away for the server to send us their
@@ -539,6 +540,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('playerDisconnected', handlePlayerDisconnected);
     socket.on('fireballSpawned', handleFireballSpawned);
     socket.on('fireballExploded', handleFireballExploded);
+    socket.on('stomped', handleStomped);
     socket.on('knockback', handleKnockback);
     socket.on('playerLevel', handlePlayerLevel);
     socket.on('potionsState', handlePotionsState);
@@ -581,6 +583,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerDisconnected', handlePlayerDisconnected);
       socket.off('fireballSpawned', handleFireballSpawned);
       socket.off('fireballExploded', handleFireballExploded);
+      socket.off('stomped', handleStomped);
       socket.off('playerLevel', handlePlayerLevel);
       socket.off('potionsState', handlePotionsState);
       socket.off('potionsSnapshot', handlePotionsSnapshot);
@@ -610,7 +613,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     killerIdRef,
     gameOver,
     remotePlayerIds,
-    remotePlayerUsernamesRef,
     remoteSnapshotRef,
     remoteDeathEvent,
     remoteHitEvent,
@@ -622,7 +624,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 32 events, all owned by this hook (the old `playerShot` is gone with the
+ * 33 events, all owned by this hook (the old `playerShot` is gone with the
  * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
@@ -652,8 +654,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * fireballSpawned     | { id, clientId, casterId, origin, velocity,     | useArenaSocket → lib/fireballs (pooled fireballs,
  *                     |   age, t }  (age = seconds already flown)       |   drawn by FireballRenderer); our own cast is
  *                     |                                                 |   matched to its predicted copy by clientId
- * fireballExploded    | { id, point, hits: [{id, damage}], fizzled?,    | useArenaSocket → lib/fireballs explosion queue
+ * fireballExploded    | { id, point, hits: [{id, damage}], reach, fizzled?, | useArenaSocket → lib/fireballs explosion queue
  *                     |   blocked? }  (blocked = drawn blue)            |   (flash, sparks, scorch, shake, sound)
+ * stomped             | { id, point, radius, power }                    | useArenaSocket → lib/stomps → StompRenderer
  * knockback           | { impulse: {x, y, z} }                          | useArenaSocket → lib/fireballs → TPP velocity
  * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash)
  * shieldHit           | { id, by }                                      | useArenaSocket → Opponent shield flash, blocked marker

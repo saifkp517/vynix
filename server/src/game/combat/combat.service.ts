@@ -4,7 +4,7 @@ import { PotionsService } from './potions.service';
 import { ManaService } from './mana.service';
 import { shieldBlockGain } from '../../../../shared/mana';
 import { LEVEL_2_STREAK, LEVEL_BLAST_RADIUS, LEVEL_DAMAGE, LEVEL_REGEN, levelForStreak, type StreakLevel } from '../../../../shared/levels';
-import { POINTS, assistersFor, killBonuses, pickKing, pointsFor, type ScoreReason } from '../../../../shared/scoring';
+import { POINTS, assistersFor, killBonuses, pickKing, pointsFor, type KillStyle, type ScoreReason } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
 // Shot diagnostics (disabled) — see the block below.
@@ -281,8 +281,9 @@ export class CombatService {
   }
 
   /**
-   * Applies a fireball detonating at `center`: damage and knockback to every
-   * player inside EXPLOSION_RADIUS, and the events that go with them.
+   * Applies a blast at `center` (a fireball detonating, a volatile flask, a stomp):
+   * damage and knockback to every player inside its radius (EXPLOSION_RADIUS, scaled),
+   * and the events that go with them.
    *
    * - The caster takes no damage but is pushed like anyone else (rocket jumps).
    * - A blast whose line to a target's centre is blocked by terrain or a trunk
@@ -302,22 +303,33 @@ export class CombatService {
     players?: Record<string, Player>;
     /** Overrides the caster's level blast size (volatile flask: 3x). */
     radiusScale?: number;
+    /** Multiplies the blast size on top of that (a fireball that flew far). */
+    reach?: number;
+    /** Multiplies the damage on top of the level's (less for a fireball that flew far). */
+    power?: number;
     /** Overrides the caster's level damage multiplier (volatile flask: 2x). */
     damageScale?: number;
+    /** Damage by distance, 0 (centre) to 1 (edge of the blast), before levels; absent for the fireball's own. */
+    baseDamage?: (fraction: number) => number;
+    /** Terrain and trunks don't stop it (a stomp travels through the ground). */
+    throughCover?: boolean;
+    /** The caster isn't pushed (a stomper stays planted). */
+    sparesCaster?: boolean;
     /** Shields don't help (volatile flask). */
     ignoreShields?: boolean;
-    /** Where the fireball was cast from (long-shot scoring); absent for volatile blasts. */
-    shotOrigin?: Vector3;
+    /** How a kill by this blast scores; absent for volatile blasts. */
+    killStyle?: KillStyle;
   }): Promise<ExplosionResult> {
     const { roomId, caster, center, directTargetId, server } = params;
     const players = params.players ?? (await this.playersService.getAllPlayersFromRoom(roomId));
     const result: ExplosionResult = { hits: [], knockbacks: [], blocked: [] };
     const casterLevel = this.levelOf(caster.id);
-    const radiusScale = params.radiusScale ?? LEVEL_BLAST_RADIUS[casterLevel];
-    const damageScale = params.damageScale ?? LEVEL_DAMAGE[casterLevel];
+    const radiusScale = (params.radiusScale ?? LEVEL_BLAST_RADIUS[casterLevel]) * (params.reach ?? 1);
+    const damageScale = (params.damageScale ?? LEVEL_DAMAGE[casterLevel]) * (params.power ?? 1);
 
     for (const [playerId, player] of Object.entries(players)) {
       if (player.isDead) continue;
+      if (params.sparesCaster && playerId === caster.id) continue;
 
       const targetCenter = new Vector3(
         player.position.x,
@@ -330,12 +342,15 @@ export class CombatService {
       const scaledDistance = distance / radiusScale;
 
       const isDirect = playerId === directTargetId;
-      if (!isDirect && distance > 1e-4) {
+      if (!isDirect && !params.throughCover && distance > 1e-4) {
         const toTarget = targetCenter.clone().sub(center).divideScalar(distance);
         if (this.physicsService.isPathOccluded(center, toTarget, distance)) continue;
       }
 
-      const damage = Math.round((explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0)) * damageScale);
+      const base = params.baseDamage
+        ? params.baseDamage(scaledDistance / EXPLOSION_RADIUS)
+        : explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0);
+      const damage = Math.round(base * damageScale);
 
       if (!params.ignoreShields && playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
         result.blocked.push(playerId);
@@ -377,8 +392,7 @@ export class CombatService {
         newHealth <= 0 &&
         (await this.tryKill({
           key, roomId, playerId, player, shooter: caster, server,
-          directShotDistance:
-            playerId === directTargetId && params.shotOrigin ? params.shotOrigin.distanceTo(center) : null,
+          style: params.killStyle ?? null,
         }));
       // Confirms the hit to the caster: drives the crosshair hit marker (a
       // distinct one when the hit killed).
@@ -417,14 +431,14 @@ export class CombatService {
     player,
     shooter,
     server,
-    directShotDistance,
+    style,
   }: {
     key: string;
     roomId: string;
     playerId: string;
     player: { username: string };
     shooter: ShooterIdentity;
-    directShotDistance: number | null;
+    style: KillStyle | null;
     server: Server;
   }): Promise<boolean> {
     const MAX_RETRIES = 3;
@@ -440,12 +454,12 @@ export class CombatService {
       }
 
       // Scoring, decided before anything changes: whether the victim was #1
-      // and level 3, the long shot, and who gets an assist.
+      // and level 3, the kill's style, and who gets an assist.
       const room = await this.playersService.getAllPlayersFromRoom(roomId);
       const bonuses = killBonuses({
         king: this.kings.get(roomId) === playerId,
         victimLevel: this.levelOf(playerId),
-        directShotDistance,
+        style,
       });
       const killPoints = pointsFor(bonuses);
       const assisters = assistersFor(this.recentHits.get(playerId) ?? new Map(), shooter.id, playerId, Date.now())

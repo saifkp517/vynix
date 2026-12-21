@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { Vector3 } from "three";
 import type { KillBonus } from "../../shared/scoring";
+import type { Role } from "../../shared/roles";
 
 export interface Player {
     socketId: string;
@@ -12,6 +13,7 @@ export interface Player {
     velocity: Vector3;
     cameraDirection: Vector3;
     username: string;
+    role?: Role;
     isDead: boolean;
     kills: number;
     deaths: number;

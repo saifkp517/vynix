@@ -49,6 +49,8 @@ export interface StatsSummary {
     avgTotalBytes: number | null;
   }[];
   recent: {
+    matchId: string;
+    hasReplay: boolean;
     endedAt: number;
     kind: "quick" | "custom";
     durationMs: number;
@@ -63,7 +65,7 @@ export interface StatsSummary {
 export type StatsErrorKind = "bad_key" | "rate_limited" | "not_configured" | "no_database" | "unreachable" | "server";
 
 export class StatsError extends Error {
-  constructor(readonly kind: StatsErrorKind) {
+  constructor(readonly kind: StatsErrorKind, readonly status?: number) {
     super(kind);
   }
   /** Retrying can't help until the operator changes something. */
@@ -73,9 +75,15 @@ export class StatsError extends Error {
 }
 
 export async function fetchStats(key: string, period: Period, signal: AbortSignal): Promise<StatsSummary> {
+  const res = await fetchOperator(`/stats?period=${period}`, key, signal);
+  return (await res.json()) as StatsSummary;
+}
+
+/** GETs an operator-only path; throws a StatsError unless it worked. */
+export async function fetchOperator(path: string, key: string, signal: AbortSignal): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(new URL(`/stats?period=${period}`, API_URL), {
+    res = await fetch(new URL(path, API_URL), {
       headers: { Authorization: `Bearer ${key}` },
       cache: "no-store",
       signal,
@@ -83,14 +91,14 @@ export async function fetchStats(key: string, period: Period, signal: AbortSigna
   } catch {
     throw new StatsError("unreachable");
   }
-  if (res.ok) return (await res.json()) as StatsSummary;
+  if (res.ok) return res;
 
   const body = await res.json().catch(() => null);
   const code = body?.code as StatsErrorKind | undefined;
   if (res.status === 401) throw new StatsError("bad_key");
   if (res.status === 429) throw new StatsError("rate_limited");
   if (res.status === 503 && (code === "not_configured" || code === "no_database")) throw new StatsError(code);
-  throw new StatsError("server");
+  throw new StatsError("server", res.status);
 }
 
 export function loadKey(): string | null {

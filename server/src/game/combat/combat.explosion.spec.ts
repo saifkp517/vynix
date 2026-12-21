@@ -97,6 +97,25 @@ describe('CombatService.resolveExplosion', () => {
     expect(result.knockbacks.map((k) => k.id).sort()).toEqual(['atCenter', 'edge', 'mid']);
   });
 
+  it('hits farther out, and harder at the same spot, with reach; the centre is unchanged', async () => {
+    const { combat, server } = harness();
+    const players = {
+      caster: player('caster', [-90, 5, 0]),
+      atCenter: player('atCenter', [0, 5, 0]),
+      edge: player('edge', [12 * BLAST, 5, 0]),
+      outside: player('outside', [12 * BLAST + 0.5, 5, 0]),
+    };
+    const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: null, server, players, reach: 2 });
+    expect(result.hits).toEqual([{ id: 'atCenter', damage: 35 }, { id: 'edge', damage: 10 }]);
+  });
+
+  it('scales damage, direct-hit bonus included, by power', async () => {
+    const { combat, server } = harness();
+    const players = { caster: player('caster', [-90, 5, 0]), struck: player('struck', [0, 5, 0]) };
+    const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: 'struck', server, players, power: 0.5 });
+    expect(result.hits).toEqual([{ id: 'struck', damage: Math.round((35 + EXPLOSION_DIRECT_HIT_BONUS) / 2) }]);
+  });
+
   it('adds the direct-hit bonus to the player the fireball struck', async () => {
     const { combat, server } = harness();
     const center = new Vector3(0, 5, 0);

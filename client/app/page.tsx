@@ -12,6 +12,7 @@ import { FriendsDialog } from "@/components/lobby/FriendsDialog";
 import { CreateRoomDialog } from "@/components/lobby/CreateRoomDialog";
 import { PublicRoomsDialog } from "@/components/lobby/PublicRoomsDialog";
 import { WaitingRoom } from "@/components/lobby/WaitingRoom";
+import { RolePicker } from "@/components/lobby/RolePicker";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { SensitivitySlider } from "@/components/settings/SensitivitySlider";
 import { useIsTouch } from "@/hooks/useIsTouch";
@@ -34,12 +35,15 @@ const LOBBY_TIPS = [
   "Sometimes hits may not be detected on the system, due to network lag.",
   "Hold right mouse (or the shield button on touch) to raise your shield. It blocks hits from the front, but you can't shoot and you move slower.",
   "Enemy shield up? Attack from the sides, it only blocks the front.",
+  "Wizard: up close your fireball hits hardest. From afar it explodes much wider, but does less damage.",
+  "Playing a Stomper? Get in close: your slam hits everyone around you, and the nearest take the most.",
+  "Stomper: the farther you drop, the harder you hit. Leap off a treetop, hold fire to hang in the air, let go to slam.",
 ];
 
 // The forest key art + darkening scrim behind the menu and the desktop-only gate.
 function ArenaBackdrop() {
   return (
-    <div className="absolute inset-0">
+    <div className="fixed inset-0 overflow-hidden">
       <div
         className="absolute inset-0 bg-cover bg-center scale-105"
         style={{ backgroundImage: "url('/images/background.png')" }}
@@ -86,7 +90,8 @@ function GameLoadoutMenuInner() {
     leaveRoom,
   } = useMatchmaking();
 
-  const { username, setUsername, setDerivedUsername } = usePlayerStore();
+  const { username, setUsername, setDerivedUsername, restoreRole } = usePlayerStore();
+  useEffect(() => { restoreRole(); }, [restoreRole]);
 
   const { account, restore, logout } = useAccountStore();
   const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null);
@@ -149,7 +154,7 @@ function GameLoadoutMenuInner() {
   };
 
   return (
-    <div className="h-[100svh] relative flex items-center justify-center px-6 py-8 overflow-hidden">
+    <div className="h-[100svh] relative flex justify-center px-6 py-8 overflow-x-hidden overflow-y-auto">
       <ArenaBackdrop />
 
       {/* Settings modal — kept as a modal because the graphics panel needs
@@ -218,7 +223,7 @@ function GameLoadoutMenuInner() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-md"
+            className="relative z-10 m-auto w-full max-w-md" // m-auto: centred, and scrollable from the top on short screens
           >
             {/* Header */}
             <div className="text-center mb-6">
@@ -260,6 +265,8 @@ function GameLoadoutMenuInner() {
                   </p>
                 )}
               </div>
+
+              <RolePicker disabled={isMatchMaking} />
 
               {/* Matchmaking Button */}
               <button
@@ -584,7 +591,7 @@ function LobbyPanel({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-      className="relative z-10 w-full max-w-lg"
+      className="relative z-10 m-auto w-full max-w-lg"
     >
       <div className="rounded-3xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-2xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] p-5 sm:p-6">
         <div className="text-center mb-5">

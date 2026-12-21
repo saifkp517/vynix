@@ -10,12 +10,13 @@ jest.mock('../combat/combat.service', () => stub('CombatService'));
 jest.mock('../combat/fireball.service', () => stub('FireballService'));
 jest.mock('../combat/potions.service', () => stub('PotionsService'));
 jest.mock('../combat/mana.service', () => stub('ManaService'));
+jest.mock('../combat/stomp.service', () => stub('StompService'));
 jest.mock('uuid', () => ({ v4: () => 'test-id' }));
 jest.mock('../terrain/terrain.service', () => stub('TerrainService'));
 jest.mock('../rooms/rooms.service', () => stub('RoomsService'));
 
 import { BotsService } from './bots.service';
-import { type Player } from '../players/players.types';
+import { type Player, PLAYER_HEIGHT } from '../players/players.types';
 
 const room = 'room1';
 
@@ -52,6 +53,7 @@ function harness(mana: number) {
     potions as never,
     {} as never,
     manaService as never,
+    {} as never,
   );
   const state = {
     shieldUntil: 0,
@@ -136,10 +138,11 @@ function world(entities: Player[]) {
   };
   const potions = { nearestSpot: () => null, speedMultiplier: () => 1 };
   const mana = { canSpend: () => true };
+  const stomps = { startSlam: jest.fn(), stomp: jest.fn(async () => true) };
   const terrain = { getHeight: () => 0 };
   const svc = new BotsService(
     {} as never, movement as never, physics as never, combat as never, fireballs as never,
-    terrain as never, potions as never, {} as never, mana as never,
+    terrain as never, potions as never, {} as never, mana as never, stomps as never,
   ) as any;
   // Flat, open ground: every step is walkable.
   svc.walkOnTerrain = (from: Vector3, delta: Vector3) => ({
@@ -158,6 +161,7 @@ function world(entities: Player[]) {
     roamOffset: new Vector3(),
     nextThinkAt: 0,
     lastFiredAt: 0,
+    slam: null,
     targetAcquiredAt: 0,
     velocity: new Vector3(),
     knockback: new Vector3(),
@@ -179,7 +183,7 @@ function world(entities: Player[]) {
     await svc.tickBot(room, id, all.get(id)!, entries, new Vector3(), server);
   };
   const dist = (a: string, b: string) => all.get(a)!.position.distanceTo(all.get(b)!.position);
-  return { svc, all, states, baseState, tick, dist, combat, fireballs, movement };
+  return { svc, all, states, baseState, tick, dist, combat, fireballs, movement, stomps };
 }
 
 const at = (id: string, x: number, z: number, extra: Partial<Player> = {}, look = new Vector3(0, 0, 1)) =>
@@ -353,5 +357,52 @@ describe('bot recovery', () => {
     w.all.get('enemy')!.position.set(0, 2, 200);
     await w.tick('bot');
     expect(w.all.get('bot')!.shieldUp).toBe(false);
+  });
+});
+
+describe('stomper bots', () => {
+  const setup = (enemyZ: number, health = 100) => {
+    const w = world([at('bot', 0, 0, { role: 'stomper', health }), at('e', 0, enemyZ)]);
+    w.states.set('bot', w.baseState({ holdDistance: 5 }));
+    return w;
+  };
+
+  it('runs in, leaps, lands and only then stomps; never casts', async () => {
+    const w = setup(40);
+    let ticks = 0;
+    while (w.stomps.startSlam.mock.calls.length === 0 && ticks++ < 20) await w.tick('bot');
+    expect(w.dist('bot', 'e')).toBeLessThan(18);
+    expect(w.all.get('bot')!.position.y).toBe(PLAYER_HEIGHT + 9);
+    expect(w.stomps.stomp).not.toHaveBeenCalled();
+
+    await w.tick('bot');
+    expect(w.all.get('bot')!.position.y).toBe(PLAYER_HEIGHT);
+    expect(w.stomps.stomp).not.toHaveBeenCalled();
+
+    await w.tick('bot');
+    expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
+    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+  });
+
+  it('does not leap at someone out of reach', async () => {
+    const w = setup(40);
+    await w.tick('bot');
+    expect(w.stomps.startSlam).not.toHaveBeenCalled();
+    expect(w.dist('bot', 'e')).toBeLessThan(40);
+  });
+
+  it('finishes a slam even when hurt, but forgets one it died in', async () => {
+    const w = setup(10);
+    await w.tick('bot');
+    w.all.get('bot')!.health = 20;
+    await w.tick('bot');
+    await w.tick('bot');
+    expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
+
+    const s = w.states.get('bot');
+    s.slam = { phase: 'down', startedAt: Date.now() - 5000 };
+    await w.tick('bot');
+    expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
+    expect(s.slam).toBeNull();
   });
 });

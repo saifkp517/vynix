@@ -23,13 +23,16 @@ import { PlayersService } from '../players/players.service';
 import { MovementService } from '../movement/movement.service';
 import { CombatService } from '../combat/combat.service';
 import { FireballService } from '../combat/fireball.service';
+import { StompService } from '../combat/stomp.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
 import { type Player, type PlayerSocket } from '../players/players.types';
 import { PresenceService } from '../social/presence.service';
 import { StatsService } from '../../stats/stats.service';
+import { ReplaysService } from '../../stats/replays.service';
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
+import { DEFAULT_ROLE, isRole } from '../../../../shared/roles';
 
 const QUICK_MATCH_MS = 10 * 60_000;
 const RADAR_MS = 1000;
@@ -85,6 +88,7 @@ export class GameGateway
         private readonly movementService: MovementService,
         private readonly combatService: CombatService,
         private readonly fireballService: FireballService,
+        private readonly stompService: StompService,
         private readonly potionsService: PotionsService,
         private readonly manaService: ManaService,
         private readonly physicsService: PhysicsService,
@@ -92,6 +96,7 @@ export class GameGateway
         private readonly accountsService: AccountsService,
         private readonly presence: PresenceService,
         private readonly stats: StatsService,
+        private readonly replays: ReplaysService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
@@ -99,6 +104,7 @@ export class GameGateway
 
     afterInit() {
         this.stats.watch(this.server);
+        this.replays.watch(this.server);
         setInterval(() => this.sendRadars(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
@@ -187,6 +193,7 @@ export class GameGateway
     private forgetInMatch(socketId: string): void {
         this.physicsService.removeFromGrid(socketId);
         this.fireballService.forgetCaster(socketId);
+        this.stompService.forgetPlayer(socketId);
         this.combatService.forgetPlayer(socketId, this.server);
         this.potionsService.forgetPlayer(socketId);
         this.manaService.forgetPlayer(socketId);
@@ -245,6 +252,13 @@ export class GameGateway
     }
 
     // ─────────────────────── MATCHMAKING ───────────────────────
+
+    // Sent just before any request that joins a room. It takes effect on joining,
+    // so nobody changes role in the middle of a match.
+    @SubscribeMessage('setRole')
+    handleSetRole(@ConnectedSocket() socket: PlayerSocket, @MessageBody() role: unknown) {
+        if (isRole(role)) socket.role = role;
+    }
 
     @SubscribeMessage('requestMatchmaking')
     async handleRequestMatchmaking(
@@ -365,6 +379,23 @@ export class GameGateway
         );
     }
 
+    // A stomper's slam begins: how far it drops from here multiplies its damage.
+    @SubscribeMessage('slam')
+    handleSlam(@ConnectedSocket() socket: PlayerSocket, @MessageBody() payload: { roomId: string }) {
+        if (this.matchOf(socket, payload?.roomId)) this.stompService.startSlam(socket.id);
+    }
+
+    // A stomper's slam landed. Role, cooldown, mana and position are StompService's to check.
+    @SubscribeMessage('stomp')
+    async handleStomp(
+        @ConnectedSocket() socket: PlayerSocket,
+        @MessageBody() payload: { roomId: string },
+    ) {
+        const roomId = this.matchOf(socket, payload?.roomId);
+        if (!roomId) return;
+        await this.stompService.stomp(roomId, { id: socket.id, username: socket.username }, this.server);
+    }
+
     @SubscribeMessage('setShield')
     async handleSetShield(
         @ConnectedSocket() socket: PlayerSocket,
@@ -441,6 +472,16 @@ export class GameGateway
     async startMatch(roomId: string, durationMs: number): Promise<void> {
         const startTime = Date.now();
         await this.roomsService.setRoomStart(roomId, startTime, durationMs);
+        // Before anything below sends its first event.
+        await this.replays.matchStarted(roomId, startTime, durationMs, async () => {
+            const meta = await this.roomsService.getMeta(roomId);
+            const players = await this.playersService.getAllPlayersFromRoom(roomId);
+            return meta && {
+                matchId: meta.matchId,
+                kind: meta.kind,
+                players: Object.entries(players).map(([id, p]) => ({ ...p, id })),
+            };
+        });
         this.started.add(roomId);
         this.combatService.startRegen(roomId, this.server);
         this.potionsService.startRoom(roomId, this.server);
@@ -474,6 +515,7 @@ export class GameGateway
     private clearRoom(roomId: string): void {
         this.started.delete(roomId);
         this.stats.matchEnded(roomId);
+        this.replays.matchEnded(roomId);
         this.botsService.stopRoom(roomId);
         this.combatService.stopRoom(roomId);
         this.fireballService.stopRoom(roomId);
@@ -598,6 +640,7 @@ export class GameGateway
             socket.username,
             roomId,
             socket.accountId,
+            socket.role,
         );
 
         socket.join(roomId);
@@ -631,6 +674,7 @@ export class GameGateway
         socket.to(roomId).emit('playerJoined', {
             id: socket.id,
             username: socket.username,
+            role: socket.role ?? DEFAULT_ROLE,
             position: spawnPoint,
             velocity: new Vector3(0, 0, 0),
             health: 100,

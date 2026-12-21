@@ -5,6 +5,7 @@ import { RedisService } from '../redis/redis.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { Player } from '../players/players.types';
+import { DEFAULT_ROLE, type Role } from '../../../../shared/roles';
 
 const WAITING_POOL_KEY = 'waitPool';
 
@@ -52,6 +53,7 @@ export class MatchmakingService {
     username: string,
     roomId: string,
     accountId?: number,
+    role: Role = DEFAULT_ROLE,
   ): Promise<{ player: Player; spawnPoint: Vector3 }> {
     const spawnPoint = await this.physicsService.getSpawnPosition(roomId);
 
@@ -63,6 +65,7 @@ export class MatchmakingService {
       cameraDirection: new Vector3(0, 0, 0),
       username,
       accountId,
+      role,
       isDead: false,
       kills: 0,
       deaths: 0,

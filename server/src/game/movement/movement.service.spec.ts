@@ -36,7 +36,7 @@ describe('MovementService', () => {
       getAllPlayersFromRoom: async () => saved,
     } as unknown as PlayersService;
     physics = new PhysicsService(players, { getHeight: () => 0 } as unknown as TerrainService);
-    movement = new MovementService(players, physics);
+    movement = new MovementService(players, physics, { moved: () => {} } as never);
   });
 
   it('tells both players once when they get too far apart', async () => {

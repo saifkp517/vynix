@@ -60,6 +60,8 @@ FSM as real players) is a supporting differentiator.
   directly, but it bounds how many "live players online" style numbers can ever be real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
+- **Roles**, picked in the menu: Wizard (fireballs, the default; the blast widens and weakens with distance flown) and Stomper (slams the ground; hits everyone in a
+  wide circle, the closest hardest). Bots are either.
 - **Friends** (logged-in players): requests by username, online status, joining a room a friend hosts.
 - **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
   are listed for everyone, along with running quick matches (bots counted separately); private ones admit only the host's friends. No bots, so 2 players are needed to

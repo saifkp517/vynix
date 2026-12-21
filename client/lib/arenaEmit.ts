@@ -6,6 +6,8 @@
 //   playerStopped            TPP       { userId }
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
 //                                      direction (fireballs fly straight); clientId is echoed in 'fireballSpawned'
+//   slam                     TPP       { roomId }  -- a stomper's slam starts; the drop from here multiplies its damage
+//   stomp                    TPP       { roomId }  -- a stomper's slam landed; the server uses the position it has
 //   setShield                TPP       { roomId, up }
 //   ping-check               page.tsx  { t: startTime, rtt }
 
@@ -57,6 +59,18 @@ export function emitCastFireball(
     direction: { x: direction.x, y: direction.y, z: direction.z },
     clientId,
   });
+}
+
+export function emitSlam() {
+  const roomId = currentRoomId('slam');
+  if (!roomId) return;
+  send('slam', { roomId });
+}
+
+export function emitStomp() {
+  const roomId = currentRoomId('stomp');
+  if (!roomId) return;
+  send('stomp', { roomId });
 }
 
 export function emitSetShield(up: boolean) {

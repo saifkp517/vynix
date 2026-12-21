@@ -54,6 +54,21 @@ export const BOT_REACTION_DELAY_MAX_MS = 600;
 // shorter), so a room of bots does not all cast on the same beat.
 export const BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS = 300;
 
+// ── Stomper bots ──
+// Chance of a new bot being a stomper instead of a wizard. Fixed until the match ends.
+export const BOT_STOMPER_CHANCE = 0.4;
+
+// A stomper runs in to this distance (instead of BOT_HOLD_DISTANCE_*)...
+export const BOT_STOMPER_HOLD_DISTANCE_MIN = 3;
+export const BOT_STOMPER_HOLD_DISTANCE_MAX = 7;
+// ...and leaps as soon as its target is this close. A stomp reaches 24 (STOMP_RADIUS),
+// but the edge barely hurts.
+export const BOT_STOMP_RANGE = 14;
+
+// How high it leaps: a player's jump, so its slam hits about 1.3x (distancePower).
+// Leap, fall and stomp take one BOT_TICK_MS each, so there is half a second to get away.
+export const BOT_LEAP_HEIGHT = 9;
+
 // How much of its horizontal knockback speed a bot keeps from one tick
 // (BOT_TICK_MS) to the next; 0.5 plays a 25 u/s blast out over ~1 second.
 export const BOT_KNOCKBACK_DECAY = 0.5;
@@ -150,5 +165,6 @@ export const BOT_RETREAT_SHIELD_MIN_MS = 500;
 // crowded. Hardcoded for now; the intent is to eventually set this per-room
 // from the average XP of the real players in it (harder bots vs. strong
 // players) once player XP/profiles exist. >1 = more aggressive/vengeful,
-// <1 = more cautious.
+// <1 = more cautious. 6 is about the top: every bot then casts as often as the
+// cooldown and BOT_TICK_MS allow (each 750 ms), so more only tightens the aim.
 export const BOT_VENGEANCE_RATE = botNodeEnv === 'dev' ? 0 : 2;

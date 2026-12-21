@@ -33,7 +33,8 @@ import {
   volumeAt,
 } from '@/lib/fireballs';
 import { playSound } from '@/lib/sound';
-import { EXPLOSION_RADIUS, FIREBALL_RADIUS } from '../../../../shared/fireball';
+import { EXPLOSION_RADIUS, FIREBALL_RADIUS, FIREBALL_SPEED } from '../../../../shared/fireball';
+import { distancePower } from '../../../../shared/distancePower';
 import { LEVEL_BLAST_RADIUS, LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
 import { levelOf } from '@/lib/levels';
 
@@ -178,7 +179,8 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
   if (volume > 0.02) playSound('explosion', { volume, rate: 0.9 + Math.random() * 0.2 });
 }
 
-export const FireballRenderer: React.FC = () => {
+/** `rate` is how fast time runs (replays pause and speed up); the live game leaves it out. */
+export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) => {
   const scene = useThree((s) => s.scene);
 
   const meshes = useMemo(() => {
@@ -240,7 +242,7 @@ export const FireballRenderer: React.FC = () => {
   }, [scene, meshes]);
 
   useFrame((state, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.1);
+    const dt = Math.min(rawDelta, 0.1) * (rate ? rate() : 1);
     const cam = state.camera.position;
 
     updateFireballs(dt);
@@ -251,7 +253,7 @@ export const FireballRenderer: React.FC = () => {
       if (e) {
         // Volatile flask blasts are red and use their own (3x) size.
         const level = e.radiusScale ? 3 : levelOf(e.casterId);
-        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, e.radiusScale || LEVEL_BLAST_RADIUS[level]);
+        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, (e.radiusScale || LEVEL_BLAST_RADIUS[level]) * e.reach);
       }
     }
 
@@ -267,8 +269,9 @@ export const FireballRenderer: React.FC = () => {
         continue;
       }
       const level = levelOf(f.casterId);
-      // Level 3 fireballs are bigger as well as red.
-      const pulse = (1 + 0.12 * Math.sin(time * 40 + i)) * (level === 3 ? 1.3 : 1);
+      // Level 3 fireballs are bigger as well as red, and all grow with their blast (by
+      // its square root: only the blast gets wider, the ball itself hits the same).
+      const pulse = (1 + 0.12 * Math.sin(time * 40 + i)) * (level === 3 ? 1.3 : 1) * Math.sqrt(distancePower(f.age * FIREBALL_SPEED));
       _pos.set(f.x, f.y, f.z);
       _scale.setScalar(FIREBALL_RADIUS * 0.8 * pulse);
       cores.setMatrixAt(i, _m.compose(_pos, _qId, _scale));

@@ -47,7 +47,7 @@ export function WaitingRoom({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -12 }}
       transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-      className="relative z-10 flex max-h-full w-full max-w-md flex-col rounded-3xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] backdrop-blur-2xl sm:p-6"
+      className="relative z-10 m-auto flex max-h-full w-full max-w-md flex-col rounded-3xl border border-white/[0.08] bg-white/[0.03] p-5 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.7)] backdrop-blur-2xl sm:p-6"
     >
       <div className="mb-4 text-center">
         <h2 className="font-display text-3xl font-medium tabular-nums text-white">Room {room.roomId}</h2>

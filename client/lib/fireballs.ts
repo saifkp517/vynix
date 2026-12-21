@@ -21,8 +21,7 @@ import {
 } from '../../shared/fireball';
 import { terrainRayDistance } from '../../shared/terrain';
 import { playSound } from '@/lib/sound';
-import { canAffordFireball, useManaStore } from '@/lib/mana';
-import { FIREBALL_MANA_COST } from '../../shared/mana';
+import { attackCost, canAffordAttack, useManaStore } from '@/lib/mana';
 
 export const MAX_FIREBALLS = 32;
 /** A predicted fireball the server never confirmed is dropped after this long. */
@@ -102,28 +101,30 @@ export function volumeAt(x: number, y: number, z: number, max = 1): number {
   return max * (1 - (d - 15) / 105);
 }
 
-// ── Cooldown ─────────────────────────────────────────────────────────────────
+// ── Cooldown (of whichever attack our role has) ─────────────────────────────────────────────────────────────────
 
 let castReadyAt = 0;
+let castCooldownMs = FIREBALL_COOLDOWN_MS;
 
-/** True when the local player may cast now: cooldown over and mana for a fireball. */
 /** The cooldown alone, whatever the mana. */
 export const isCooldownOver = (now = performance.now()) => now >= castReadyAt;
-export const isCastReady = (now = performance.now()) => isCooldownOver(now) && canAffordFireball();
+/** True when the local player may attack now: cooldown over and mana for it. */
+export const isCastReady = (now = performance.now()) => isCooldownOver(now) && canAffordAttack();
 
 /** Starts the local cooldown (the server enforces its own). */
-export function startCastCooldown(now = performance.now()) {
-  castReadyAt = now + FIREBALL_COOLDOWN_MS;
+export function startCastCooldown(ms = FIREBALL_COOLDOWN_MS, now = performance.now()) {
+  castCooldownMs = ms;
+  castReadyAt = now + ms;
 }
 
 /**
  * 0 when ready, up to 1 right after a cast. Drives the HUD rings and the orb:
  * whichever is further from ready counts, the cooldown or the mana still
- * missing for a fireball.
+ * missing for the next attack.
  */
 export function castCooldownRemaining(now = performance.now()): number {
-  const cooldown = Math.min(1, Math.max(0, (castReadyAt - now) / FIREBALL_COOLDOWN_MS));
-  const shortfall = Math.min(1, Math.max(0, (FIREBALL_MANA_COST - useManaStore.getState().mana) / FIREBALL_MANA_COST));
+  const cooldown = Math.min(1, Math.max(0, (castReadyAt - now) / castCooldownMs));
+  const shortfall = Math.min(1, Math.max(0, 1 - useManaStore.getState().mana / attackCost()));
   return Math.max(cooldown, shortfall);
 }
 
@@ -198,11 +199,13 @@ export interface PendingExplosion {
   casterId: string;
   /** Blast size override (volatile flask), else 0 to use the caster's level. */
   radiusScale: number;
+  /** Blast size multiplier for how far the fireball flew. */
+  reach: number;
 }
 
 const MAX_PENDING_EXPLOSIONS = 16;
 export const pendingExplosions: PendingExplosion[] = Array.from({ length: MAX_PENDING_EXPLOSIONS }, () => ({
-  x: 0, y: 0, z: 0, fizzled: false, blocked: false, casterId: '', radiusScale: 0,
+  x: 0, y: 0, z: 0, fizzled: false, blocked: false, casterId: '', radiusScale: 0, reach: 1,
 }));
 let pendingCount = 0;
 
@@ -218,6 +221,7 @@ export interface FireballExplodedPayload {
   fizzled?: boolean;
   blocked?: boolean;
   radiusScale?: number;
+  reach?: number;
 }
 
 /** 'fireballExploded': drop the fireball and queue its explosion for drawing. */
@@ -237,6 +241,7 @@ export function onFireballExploded(p: FireballExplodedPayload) {
     e.blocked = p.blocked === true;
     e.casterId = casterId;
     e.radiusScale = p.radiusScale ?? 0;
+    e.reach = p.reach ?? 1;
   }
 }
 

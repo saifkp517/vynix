@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import {
   describeChange,
   formatAgo,
@@ -141,7 +142,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
           <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="text-xs text-neutral-300">
               <tr>
-                {["Ended", "Type", "Length", "Stays", "Sent", "Received", "Note"].map((h) => (
+                {["Ended", "Type", "Length", "Stays", "Sent", "Received", "Replay", "Note"].map((h) => (
                   <th key={h} scope="col" className="py-1.5 pr-4 font-normal">{h}</th>
                 ))}
               </tr>
@@ -152,7 +153,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
                 const heavy =
                   total !== null && current.matches >= FEW_MATCHES && current.medianTotalBytes !== null && total > 2 * current.medianTotalBytes;
                 return (
-                  <tr key={m.endedAt + m.kind + m.durationMs} className="border-t border-white/[0.06] align-top">
+                  <tr key={m.matchId} className="border-t border-white/[0.06] align-top">
                     <td className="py-2 pr-4 whitespace-nowrap">
                       {new Date(m.endedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                       <span className="ml-1.5 text-xs text-neutral-400">{formatAgo(now - m.endedAt)}</span>
@@ -162,6 +163,18 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
                     <td className="py-2 pr-4 tabular-nums">{m.stays}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatBytes(m.sent)}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatBytes(m.received)}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap">
+                      {m.hasReplay ? (
+                        <Link
+                          href={`/stats/replay/${m.matchId}`}
+                          className="rounded text-emerald-300 underline underline-offset-2 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+                        >
+                          Watch
+                        </Link>
+                      ) : (
+                        <span className="text-neutral-400">None</span>
+                      )}
+                    </td>
                     <td className="py-2 text-neutral-200">
                       {[!m.fullTime && "Ended early", heavy && "More data than usual"].filter(Boolean).join(" · ")}
                     </td>

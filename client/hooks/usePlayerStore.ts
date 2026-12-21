@@ -1,5 +1,9 @@
 import { create } from "zustand";
 
+import { DEFAULT_ROLE, isRole, type Role } from "../../shared/roles";
+
+const ROLE_KEY = "zentra.role";
+
 interface PlayerStore {
   /**
    * The local player's chosen callsign for this session's matches — the value
@@ -13,6 +17,12 @@ interface PlayerStore {
   setDerivedUsername: (username: string) => void;
   /** Set an explicit player-typed value and latch `edited`. */
   setUsername: (username: string) => void;
+
+  /** Picked in the menu and remembered in this browser; sent when joining a match, fixed until the next one. */
+  role: Role;
+  setRole: (role: Role) => void;
+  /** Reads the remembered role. Call in an effect: the server render can't know it. */
+  restoreRole: () => void;
 
   /**
    * The socket connection id — the local player's identity inside a match
@@ -29,6 +39,18 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
   edited: false,
   setDerivedUsername: (username) => set((s) => (s.edited ? s : { username })),
   setUsername: (username) => set({ username, edited: true }),
+
+  role: DEFAULT_ROLE,
+  setRole: (role) => {
+    set({ role });
+    try { localStorage.setItem(ROLE_KEY, role); } catch { /* storage blocked: just not remembered */ }
+  },
+  restoreRole: () => {
+    try {
+      const saved = localStorage.getItem(ROLE_KEY);
+      if (isRole(saved)) set({ role: saved });
+    } catch { /* storage blocked */ }
+  },
 
   socketId: "",
   setSocketId: (socketId) => set({ socketId }),

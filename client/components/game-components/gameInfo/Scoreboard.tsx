@@ -3,6 +3,7 @@
 import React, { RefObject, useEffect } from 'react';
 import { Users, X, Skull, Crosshair } from 'lucide-react';
 import { LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
+import { styleTier } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
@@ -116,7 +117,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                   {kill.victimName}
                 </span>
                 {kill.bonuses?.includes('kingslayer') && <span title="Kingslayer">👑</span>}
-                {kill.bonuses?.includes('longshot') && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="Long shot" />}
+                {kill.bonuses?.some((b) => styleTier(b) >= 3) && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="From far away" />}
                 {kill.bonuses?.includes('level3') && (
                   <span className="text-[10px] font-bold" style={{ color: LEVEL_FIREBALL_COLOR[3] }} title="Level 3 kill">L3</span>
                 )}

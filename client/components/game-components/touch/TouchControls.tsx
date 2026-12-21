@@ -7,7 +7,7 @@
 // Controls capture their pointer, so a drag that leaves the element keeps
 // reporting to it.
 import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Shield, ArrowUp, Maximize, Minimize } from 'lucide-react';
+import { Flame, Footprints, Shield, ArrowUp, Maximize, Minimize } from 'lucide-react';
 
 import {
   addLook,
@@ -17,6 +17,7 @@ import {
   setTouchMove,
 } from '@/lib/input';
 import { useCanFire } from '@/lib/mana';
+import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { CastCooldownRing } from '../hud/CastCooldownRing';
 import { getTouchSensitivity } from '@/lib/controlSettings';
 import { fullscreenSupported, isFullscreen, requestGameFullscreen, toggleGameFullscreen } from '@/lib/fullscreen';
@@ -54,6 +55,7 @@ const TouchControls: React.FC = () => {
   const [firing, setFiring] = useState(false);
   const [shielding, setShielding] = useState(false);
   const canFire = useCanFire();
+  const stomper = usePlayerStore((s) => s.role === 'stomper');
   const firePointer = useRef<number | null>(null);
   const fireLast = useRef<Point>({ x: 0, y: 0 });
 
@@ -255,11 +257,11 @@ const TouchControls: React.FC = () => {
         onPointerMove={fireMove}
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
-        aria-label="Fire"
+        aria-label={stomper ? 'Stomp' : 'Fire'}
         className={`${BTN} transition-opacity ${shielding || !canFire ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
-        <Flame size={34} />
+        {stomper ? <Footprints size={34} /> : <Flame size={34} />}
         {/* Can't cast while the shield is up: dim the button and strike it through */}
         {(shielding || !canFire) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
         {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}

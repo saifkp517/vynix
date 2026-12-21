@@ -160,6 +160,26 @@ describe('FireballService flight', () => {
     fireballs.onModuleDestroy();
   });
 
+  it.each([
+    [15, 1.5, 1.33],
+    [45, 2.5, 1],
+    [60, 3, 0.83],
+    [120, 4, 0.5],
+  ])('widens and weakens the blast with the distance flown: %i units, about x%f wide, x%f strong', async (z, expected, strong) => {
+    const { fireballs, server, emits, resolveExplosion } = harness({
+      wiz: player('wiz', [0, 100, 0]), // above the treetops
+      target: player('target', [0, 100 + PLAYER_HITBOX_Y_OFFSET, -z]),
+    });
+    const t0 = 6_000_000;
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 100, 0], [0, 0, -1]), server, t0);
+    await fireballs.tick(t0 + 4000);
+    const { reach, power } = (resolveExplosion.mock.calls[0] as any[])[0];
+    expect(Math.abs(power - strong)).toBeLessThan(0.05);
+    expect(Math.abs(reach - expected)).toBeLessThan(0.1); // it goes off at the target's near side
+    expect(emits.find((e) => e.event === 'fireballExploded')!.payload.reach).toBe(reach);
+    fireballs.onModuleDestroy();
+  });
+
   it('detonates on the ground', async () => {
     const { fireballs, server, resolveExplosion } = harness({ wiz: player('wiz', [0, 3, 0]) });
     const t0 = 3_000_000;

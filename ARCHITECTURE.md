@@ -285,6 +285,27 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 'spawnPoint', 'playerRespawned'  ◄────── (after 5s)
 ```
 
+### 5c-2. Roles
+
+`shared/roles.ts` holds the roles and the stomp's numbers. The menu (`RolePicker`) keeps the choice in
+`usePlayerStore` and `localStorage`; the client sends `setRole` right before any request to join a match, and
+the role is stored with the Redis player on joining, so it can't change mid-match. A bot is a
+stomper with chance `BOT_STOMPER_CHANCE`; it runs in, leaps, lands a tick later and stomps through `StompService` like a player.
+
+- **wizard:** fireballs (§5c). **stomper:** no fireballs; `StompService` refuses wizards, `FireballService` refuses stompers.
+- **Distance bonus:** one multiplier for both roles, `distancePower` (`shared/distancePower.ts`): ×1 plus ×1 per 30 units
+  covered, ×4 at most. It multiplies a stomp's damage by the drop, and a fireball's blast radius (on top of the caster's
+  level) by the flight. A fireball's damage goes the other way (`fireballDamagePower`): ×1.5 point-blank to ×0.5 at 90
+  units. The server sends the fireball's as `reach` in `fireballExploded`.
+- **Kill styles:** each multiplier level (×1, ×2, ×3, ×4) has its own name and bonus points per role (`KILL_STYLES` in
+  `shared/scoring.ts`), sent with the kill in `scored` and `playerDead` and shown by `ScorePopups`.
+- **Stomp:** fire makes the client send `slam { roomId }` and hop (airborne: hang while fire is held, 1.2 s at most),
+  then drop straight down. On landing it draws its own shockwave and sends `stomp { roomId }`. The server checks
+  role, cooldown, mana, death and shield, multiplies the damage by the drop between the positions it had at the two
+  messages (`distancePower`), sends the room `stomped { id, point, radius, power }` and applies the damage with
+  `CombatService.resolveExplosion`: straight-line falloff from the stomper to the edge, larger with streak level,
+  through terrain and trunks, blocked by a shield that faces the stomper.
+
 ### 5d. Game over
 
 ```
@@ -319,7 +340,7 @@ caught inside the service; without a database it does nothing.
 | `stat_matches` | match that started | kind (`quick`/`custom`), start, end, actual and planned length, `full_time`, stays, bytes sent/received (all real players) |
 | `stat_stays` | stay of a real player in a running match | guest/account flag, start, end, bytes sent/received |
 
-No names, addresses or socket ids are stored. Definitions:
+No names, addresses or socket ids are stored in these tables (replays, §5f, do hold names and socket ids). Definitions:
 
 - **Player stay:** from match start (or a later join) until the player leaves or the match ends. Guests count;
   bots and waiting-room time never do. Leaving and rejoining is two stays.
@@ -336,6 +357,21 @@ Matches and their stays belong to the period their match ended in; the endpoint 
 period of the same length, medians, a guest/account split, a quick/player-made split, trend bars and the latest matches.
 `live` is the number of matches running now, their players and the longest time so far, read from memory and never
 part of the averages.
+
+---
+
+### 5f. Match replays
+
+`ReplaysService` (`server/src/stats/replays.service.ts`) wraps the socket.io adapter's `broadcast`, so it sees every
+event a room is sent and keeps those in `REPLAY_EVENTS`. `MovementService.move` reports positions, sampled every
+100 ms. Lines (format: `shared/replay.ts`) go through gzip to `replays/<matchId>.gz.part` every 2 s, renamed when the room
+is removed. Recording trouble drops the replay, never the match. **A new roomwide event that changes what players see
+must be added to `REPLAY_EVENTS` and handled in `client/lib/replay.ts`.** Raise `REPLAY_VERSION` if old files would
+play wrongly (e.g. a new terrain or tree layout: the viewer draws today's map).
+
+`GET /stats/replays/:matchId` (same key as `/stats`) sends the file as is. `client/components/replay/` plays it at
+`/stats/replay/<matchId>`: `ReplayEngine` owns the clock and feeds the stores and fireball code the live game uses;
+seeking rebuilds the state from the start.
 
 ---
 

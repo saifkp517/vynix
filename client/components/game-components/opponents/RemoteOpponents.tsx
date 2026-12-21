@@ -15,7 +15,6 @@ interface Props {
   playerCenterRef: RefObject<Vector3>;
 
   playerIds: string[];
-  playerUsernamesRef: RefObject<Record<string, string>>;
   snapshotRef: RefObject<Record<string, RemotePlayerSnapshot>>;
   deathEvent: EventEmitter;
   hitEvent: EventEmitter;
@@ -30,7 +29,6 @@ const RemoteOpponents: React.FC<Props> = ({
   listenerRef,
   playerCenterRef,
   playerIds,
-  playerUsernamesRef,
   snapshotRef,
   deathEvent,
   hitEvent,
@@ -55,7 +53,6 @@ const RemoteOpponents: React.FC<Props> = ({
             abilityEvent={abilityEvent}
             healthEvent={healthEvent}
             userId={id}
-            username={playerUsernamesRef.current?.[id] ?? ''}
             smoothnessRef={smoothnessRef}
             listener={listenerRef?.current}
             setAudioRef={setAudioRef}

@@ -1,10 +1,10 @@
 import {
   ASSIST_WINDOW_MS,
-  LONG_SHOT_DISTANCE,
   POINTS,
   assistersFor,
   pickKing,
   killBonuses,
+  killStyle,
   pointsFor,
 } from '../../../../shared/scoring';
 
@@ -50,15 +50,21 @@ describe('scoring', () => {
     });
   });
 
+  it('names a kill by the distance covered, one style per multiplier level', () => {
+    const at = (role: 'wizard' | 'stomper') => [0, 29.9, 30, 60, 90, 270].map((d) => killStyle(role, d));
+    expect(at('wizard')).toEqual(['closeCombatant', 'closeCombatant', 'marksman', 'sharpshooter', 'sniper', 'sniper']);
+    expect(at('stomper')).toEqual(['groundPounder', 'groundPounder', 'skyDrop', 'meteor', 'earthshatter', 'earthshatter']);
+    expect(killStyle('stomper', -5)).toBe('groundPounder'); // landed higher than it started
+  });
+
   describe('killBonuses / pointsFor', () => {
     it('stacks everything', () => {
-      const b = killBonuses({ king: true, victimLevel: 3, directShotDistance: LONG_SHOT_DISTANCE });
-      expect(b).toEqual(['kingslayer', 'level3', 'longshot']);
-      expect(pointsFor(b)).toBe(POINTS.kill + POINTS.kingslayer + POINTS.level3 + POINTS.longshot);
+      const b = killBonuses({ king: true, victimLevel: 3, style: 'sniper' });
+      expect(b).toEqual(['kingslayer', 'level3', 'sniper']);
+      expect(pointsFor(b)).toBe(POINTS.kill + POINTS.kingslayer + POINTS.level3 + POINTS.sniper);
     });
     it('no long shot for short or splash kills', () => {
-      expect(killBonuses({ king: false, victimLevel: 1, directShotDistance: LONG_SHOT_DISTANCE - 1 })).toEqual([]);
-      expect(killBonuses({ king: false, victimLevel: 2, directShotDistance: null })).toEqual([]);
+      expect(killBonuses({ king: false, victimLevel: 2, style: null })).toEqual([]);
       expect(pointsFor([])).toBe(POINTS.kill);
     });
   });

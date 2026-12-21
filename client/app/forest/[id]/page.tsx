@@ -24,6 +24,7 @@ import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import RemoteOpponents from '@/components/game-components/opponents/RemoteOpponents';
 import HitImpact from '@/components/game-components/player/HitImpact';
 import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
+import StompRenderer from '@/components/game-components/stomper/StompRenderer';
 import { PotionFlasks } from '@/components/game-components/potions/PotionFlasks';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
@@ -105,7 +106,6 @@ const Game: React.FC = () => {
     killerIdRef,
     gameOver,
     remotePlayerIds,
-    remotePlayerUsernamesRef,
     remoteSnapshotRef,
     remoteDeathEvent,
     remoteHitEvent,
@@ -373,7 +373,6 @@ const Game: React.FC = () => {
                     listenerRef={listenerRef}
                     playerCenterRef={playerCenterRef}
                     playerIds={remotePlayerIds}
-                    playerUsernamesRef={remotePlayerUsernamesRef}
                     snapshotRef={remoteSnapshotRef}
                     deathEvent={remoteDeathEvent}
                     hitEvent={remoteHitEvent}
@@ -389,6 +388,7 @@ const Game: React.FC = () => {
                   />
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
                   <FireballRenderer />
+                  <StompRenderer />
                   <PotionFlasks />
                 </Ground>
               </Canvas>

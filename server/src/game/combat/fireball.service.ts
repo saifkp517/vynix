@@ -20,6 +20,8 @@ import {
   FIREBALL_SPEED,
   fireballPositionAt,
 } from '../../../../shared/fireball';
+import { distancePower, fireballDamagePower } from '../../../../shared/distancePower';
+import { killStyle } from '../../../../shared/scoring';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 
 /** Simulation rate of in-flight fireballs. */
@@ -123,7 +125,7 @@ export class FireballService implements OnModuleDestroy {
 
   /**
    * Accepts or rejects a cast. Returns the new fireball's id, or null if it
-   * was refused (cooldown, not enough mana, dead or shielded caster, malformed input).
+   * was refused (cooldown, not enough mana, wrong role, dead or shielded caster, malformed input).
    */
   async castFireball(
     caster: ShooterIdentity,
@@ -140,7 +142,7 @@ export class FireballService implements OnModuleDestroy {
     }
 
     const player = await this.playersService.getPlayerFromRoom(request.roomId, caster.id);
-    if (!player || player.isDead || player.shieldUp) return null;
+    if (!player || player.role === 'stomper' || player.isDead || player.shieldUp) return null;
 
     const direction = new Vector3(request.direction.x, request.direction.y, request.direction.z);
     if (direction.lengthSq() < 1e-8) return null;
@@ -308,6 +310,8 @@ export class FireballService implements OnModuleDestroy {
     players: Record<string, Player>,
     server: Server,
   ): Promise<void> {
+    const flown = fireball.origin.distanceTo(center);
+    const reach = distancePower(flown);
     const result = await this.combatService.resolveExplosion({
       roomId: fireball.roomId,
       caster: fireball.caster,
@@ -315,12 +319,15 @@ export class FireballService implements OnModuleDestroy {
       directTargetId,
       server,
       players,
-      shotOrigin: fireball.origin,
+      killStyle: killStyle('wizard', flown),
+      reach,
+      power: fireballDamagePower(flown),
     });
     server.to(fireball.roomId).emit('fireballExploded', {
       id: fireball.id,
       point: { x: center.x, y: center.y, z: center.z },
       hits: result.hits,
+      reach,
       // Stopped by a shield and hurt nobody: drawn in the shield's blue.
       blocked: result.blocked.length > 0 && result.hits.length === 0,
     });

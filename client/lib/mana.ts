@@ -5,6 +5,8 @@
 // Frame loops read with getState(); HUD pieces use hooks.
 import { create } from 'zustand';
 
+import { usePlayerStore } from '@/hooks/usePlayerStore';
+import { STOMP_MANA_COST } from '../../shared/roles';
 import { FIREBALL_MANA_COST, MANA_MAX, orbLevelOf, type OrbLevel } from '../../shared/mana';
 
 interface ManaState {
@@ -24,8 +26,10 @@ export const useManaStore = create<ManaState>((set) => ({
   reset: () => set({ mana: MANA_MAX }),
 }));
 
-export const hasMana = (cost: number): boolean => useManaStore.getState().mana >= cost;
-export const canAffordFireball = () => hasMana(FIREBALL_MANA_COST);
+/** What one use of our role's attack takes: a fireball, or a stomp. */
+export const attackCost = (): number =>
+  usePlayerStore.getState().role === 'stomper' ? STOMP_MANA_COST : FIREBALL_MANA_COST;
+export const canAffordAttack = (): boolean => useManaStore.getState().mana >= attackCost();
 export const spendMana = (amount: number) => useManaStore.getState().spend(amount);
 
 // Other wizards' orb levels, from the server's 'orbLevel'. Only frame loops read them.
@@ -42,7 +46,7 @@ export function signalNoMana() {
   navigator.vibrate?.(40);
 }
 
-/** For HUD pieces: false while we can't cast (out of mana). Re-renders when that flips. */
+/** For HUD pieces: false while we can't attack (out of mana). Re-renders when that flips. */
 export function useCanFire(): boolean {
-  return useManaStore((s) => s.mana >= FIREBALL_MANA_COST);
+  return useManaStore((s) => s.mana >= attackCost());
 }

@@ -2,26 +2,33 @@
 
 import React, { useRef, useState, useEffect, RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber'
-import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield } from '@/lib/arenaEmit';
+import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield, emitSlam, emitStomp } from '@/lib/arenaEmit';
 import { getLoopingSound, playSound } from '@/lib/sound';
 import { aimShield, ShieldArc } from '../shield/ShieldArc';
 import { RuneAura } from '../levels/RuneAura';
 import { KingCrown } from '../status/KingCrown';
 import { PotionAura } from '../potions/PotionAura';
 import { potionSpeedMultiplier } from '@/lib/potions';
-import { Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
+import { Vector3, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
 import { collectContacts, ellipsoidTopHeightAt, findBoxSupport } from './checkCollision';
 import { castShotRay } from '@/lib/shotRay';
 import { castFireball } from './castFireball';
-import { canAffordFireball, myOrbLevel, signalNoMana } from '@/lib/mana';
+import { canAffordAttack, myOrbLevel, signalNoMana, spendMana } from '@/lib/mana';
+import { levelOf } from '@/lib/levels';
+import { queueStomp } from '@/lib/stomps';
+import { StomperBand } from '../stomper/StomperBand';
+import { PlayerBall, rollBall } from './PlayerBall';
 import { WizardOrb } from './WizardOrb';
 import {
     castCooldownRemaining,
     isCastReady, isCooldownOver,
     sampleCameraShake,
     setLocalPlayerPosition,
+    startCastCooldown,
     takeKnockback,
 } from '@/lib/fireballs';
+import { STOMP_COOLDOWN_MS, STOMP_LEVEL_RADIUS, STOMP_MANA_COST, STOMP_RADIUS } from '../../../../shared/roles';
+import { distancePower } from '../../../../shared/distancePower';
 import { climbStep, isGentleGround, isInsideMap } from '../../../../shared/terrain';
 
 //hooks
@@ -69,6 +76,15 @@ const KNOCKBACK_CONTROL = 0.25;
 const ORB_SIDE_OFFSET = 1.9;
 const ORB_DROP = 0.5;
 
+// The stomper's slam. From the ground: a short hop, then down. In the air: hang on
+// the spot while fire is held (SLAM_HANG_MAX_S at most), then straight down. The
+// stomp happens on landing, and the drop multiplies its damage.
+const SLAM_HOP_SPEED = 18;
+const SLAM_HOP_S = 0.18;
+const SLAM_HANG_MIN_S = 0.2; // so a quick tap still hangs for a beat
+const SLAM_HANG_MAX_S = 1.2;
+const SLAM_FALL_SPEED = 65;
+
 
 interface PlayerProps {
     obstacles: any;
@@ -94,6 +110,9 @@ const Player: React.FC<PlayerProps> = ({
 }) => {
 
     const userId = usePlayerStore((s) => s.socketId);
+    const stomper = usePlayerStore((s) => s.role === 'stomper');
+    // Mid-slam: what it's doing, for how long (s), and the height it started from. Null otherwise.
+    const slam = useRef<{ phase: 'hop' | 'hang' | 'fall'; time: number; fromY: number } | null>(null);
 
     const { camera } = useThree();
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
@@ -123,9 +142,6 @@ const Player: React.FC<PlayerProps> = ({
     const shakeOffset = useRef({ x: 0, y: 0, z: 0 });
     const frameStartPos = useRef(new Vector3());
     const lastCameraPivot = useRef<Vector3 | null>(null);
-    const rollAxis = useRef(new Vector3());
-    const rollQuat = useRef(new Quaternion());
-    const Y_AXIS = useRef(new Vector3(0, 1, 0));
     // True while the player is resting on top of an obstacle (a tree canopy, a
     // box) as opposed to terrain. Set during collision resolution, consumed by
     // the next frame's `onGround` test so gravity/jump treat an obstacle top as
@@ -309,6 +325,8 @@ const Player: React.FC<PlayerProps> = ({
         }
 
         if (orbRef.current) orbRef.current.visible = !playerDeadRef.current;
+        // Dying or raising the shield calls off a slam.
+        if (playerDeadRef.current || wantShield) slam.current = null;
         if (playerDeadRef.current) {
             knockVelocity.current.set(0, 0, 0);
             takeKnockback(knockImpulse.current); // a blast that lands on a corpse is dropped
@@ -357,6 +375,7 @@ const Player: React.FC<PlayerProps> = ({
         const steps = Math.min(MAX_SUBSTEPS, Math.max(1, Math.ceil(frameDelta / MAX_STEP)));
         const stepDelta = Math.min(frameDelta / steps, MAX_STEP);
         let onGround = false;
+        let slamPower: number | null = null; // set when a slam lands this frame
         let horizontalMove = new Vector3();
         for (let step = 0; step < steps; step++) {
             const delta = stepDelta;
@@ -420,6 +439,7 @@ const Player: React.FC<PlayerProps> = ({
                 (isTouchMoving() ? JOYSTICK_SPEED_MULTIPLIER : KEYBOARD_SPEED_MULTIPLIER) *
                 inputMagnitude *
                 (useGameInfoStore.getState().shieldUp ? SHIELD_MOVE_SPEED_MULTIPLIER : 1) *
+                (slam.current?.phase === 'hang' ? 0 : 1) *
                 potionSpeedMultiplier(userId ?? '');
 
             const desiredVelocity = new Vector3();
@@ -512,12 +532,23 @@ const Player: React.FC<PlayerProps> = ({
             // Handle gravity and jumping
             if (!onGround) {
                 playerVelocity.current.y += gravity * delta;
-            } else if (jumpRequested.current) {
+            } else if (jumpRequested.current && slam.current === null) {
                 playerVelocity.current.y = groundedOnCanopyRef.current
                     ? jumpStrength * CANOPY_JUMP_MULTIPLIER
                     : jumpStrength;
                 isJumpingRef.current = true;
                 jumpRequested.current = false;
+            }
+
+            if (slam.current !== null) {
+                const s = slam.current;
+                s.time += delta;
+                if (
+                    (s.phase === 'hop' && s.time >= SLAM_HOP_S) ||
+                    (s.phase === 'hang' && (s.time >= SLAM_HANG_MAX_S || (s.time >= SLAM_HANG_MIN_S && !isFiring())))
+                ) s.phase = 'fall';
+                if (s.phase === 'hang') playerVelocity.current.y = 0;
+                else if (s.phase === 'fall') playerVelocity.current.y = -SLAM_FALL_SPEED;
             }
 
             // Apply vertical movement
@@ -645,6 +676,12 @@ const Player: React.FC<PlayerProps> = ({
                     playerVelocity.current.y = 0;
                     supportedByObstacle = true;
                 }
+            }
+
+            // Whatever stopped the fall (terrain, a canopy, a box) is what gets stomped.
+            if (slam.current?.phase === 'fall' && playerVelocity.current.y >= 0) {
+                slamPower = distancePower(slam.current.fromY - playerPosition.current.y);
+                slam.current = null;
             }
 
             groundedOnObstacleRef.current = supportedByObstacle;
@@ -781,13 +818,7 @@ const Player: React.FC<PlayerProps> = ({
         if (ballRef.current && playerRef.current) {
             const rx = playerPosition.current.x - frameStartPos.current.x;
             const rz = playerPosition.current.z - frameStartPos.current.z;
-            const travelled = Math.hypot(rx, rz);
-            if (travelled > 1e-4) {
-                rollAxis.current.set(rz, 0, -rx).divideScalar(travelled);
-                rollAxis.current.applyAxisAngle(Y_AXIS.current, -playerRef.current.rotation.y);
-                rollQuat.current.setFromAxisAngle(rollAxis.current, travelled / PLAYER_RADIUS);
-                ballRef.current.quaternion.premultiply(rollQuat.current);
-            }
+            rollBall(ballRef.current, rx, rz, playerRef.current.rotation.y);
         }
 
         // The orb hovers at the player's right shoulder (right of the camera
@@ -813,11 +844,19 @@ const Player: React.FC<PlayerProps> = ({
         // Cast with the fire input: off cooldown, shield down. Runs after the
         // camera has settled this frame, so the aim ray is the one on screen.
         const firePressed = consumeFirePress();
+        let slamStarted = false;
         if (!useGameInfoStore.getState().shieldUp) {
-            if (isFiring() && isCastReady()) {
-                castFireball(camera, obstacles, orbWorld.current, userId);
+            // A stomp also counts a tap shorter than one frame.
+            if ((isFiring() || (stomper && firePressed)) && isCastReady() && slam.current === null && slamPower === null) {
+                if (stomper) {
+                    slam.current = { phase: onGround ? 'hop' : 'hang', time: 0, fromY: playerPosition.current.y };
+                    slamStarted = true;
+                    if (onGround) playerVelocity.current.y = SLAM_HOP_SPEED;
+                } else {
+                    castFireball(camera, obstacles, orbWorld.current, userId);
+                }
                 castThisHold.current = true;
-            } else if (!canAffordFireball() && (firePressed || (isFiring() && castThisHold.current && isCooldownOver()))) {
+            } else if (!canAffordAttack() && (firePressed || (isFiring() && castThisHold.current && isCooldownOver()))) {
                 // Out of mana: once per click, and once when it runs out while holding.
                 signalNoMana();
                 castThisHold.current = false;
@@ -845,6 +884,21 @@ const Player: React.FC<PlayerProps> = ({
             handlePlayerCenterUpdate(playerPosition.current.clone(), cameraDirection.clone());
 
             lastUpdateTime.current = networkUpdateTime;
+        }
+
+        // After the position above: the server measures the drop and the landing from it.
+        if (slamStarted) emitSlam();
+        if (slamPower !== null) {
+            const { x, y, z } = playerPosition.current;
+            queueStomp({
+                id: userId,
+                point: { x, y: y - playerHeight, z },
+                radius: STOMP_RADIUS * STOMP_LEVEL_RADIUS[levelOf(userId)],
+                power: slamPower,
+            });
+            startCastCooldown(STOMP_COOLDOWN_MS);
+            spendMana(STOMP_MANA_COST);
+            emitStomp();
         }
 
         //walk sound logic
@@ -884,30 +938,21 @@ const Player: React.FC<PlayerProps> = ({
     return (
         <>
             <group ref={playerRef} position={playerPosition.current}>
-                {/* Player body: a ball. The two dark bands are what make its roll visible. */}
-                <mesh ref={ballRef} position={[0, -1.5, 0]}>
-                    <sphereGeometry args={[PLAYER_RADIUS]} />
-                    <meshStandardMaterial color="skyblue" />
-                    <mesh>
-                        <torusGeometry args={[PLAYER_RADIUS * 1.005, 0.07, 6, 28]} />
-                        <meshBasicMaterial color="#1e5a8a" />
-                    </mesh>
-                    <mesh rotation={[0, Math.PI / 2, 0]}>
-                        <torusGeometry args={[PLAYER_RADIUS * 1.005, 0.07, 6, 28]} />
-                        <meshBasicMaterial color="#1e5a8a" />
-                    </mesh>
-                </mesh>
+                <PlayerBall ref={ballRef} y={-1.5} />
                 {/* Streak level runes; outside the ball so they don't roll with it. */}
                 <group position={[0, -1.5, 0]}>
                     <RuneAura playerId={userId ?? ''} />
                     <PotionAura playerId={userId ?? ''} />
                     <KingCrown playerId={userId ?? ''} />
+                    {stomper && <StomperBand />}
                 </group>
             </group>
-            {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here. */}
-            <group ref={orbRef}>
-                <WizardOrb getLevel={myOrbLevel} />
-            </group>
+            {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here; stompers have none. */}
+            {!stomper && (
+                <group ref={orbRef}>
+                    <WizardOrb getLevel={myOrbLevel} />
+                </group>
+            )}
             <group ref={shieldGroupRef}>
                 <ShieldArc up={shieldUp} blockSeq={blockSeq} />
             </group>

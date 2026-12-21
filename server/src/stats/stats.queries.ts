@@ -13,9 +13,10 @@ export type Period = keyof typeof PERIODS;
 export const isPeriod = (value: unknown): value is Period =>
   typeof value === 'string' && Object.hasOwn(PERIODS, value);
 
-const RECENT_LIMIT = 12;
+const RECENT_LIMIT = 50;
 
 interface RecentRow {
+  matchId: string;
   endedAt: number;
   kind: string;
   durationMs: number;
@@ -132,7 +133,7 @@ export function summarize(db: DatabaseSync, period: Period, now: number) {
   });
 
   const recent = (db.prepare(
-    `SELECT ended_at AS endedAt, kind, duration_ms AS durationMs, planned_ms AS plannedMs,
+    `SELECT match_id AS matchId, ended_at AS endedAt, kind, duration_ms AS durationMs, planned_ms AS plannedMs,
             full_time AS fullTime, stays, bytes_sent AS sent, bytes_received AS received
      FROM stat_matches WHERE ended_at >= ? AND ended_at < ? ORDER BY ended_at DESC LIMIT ${RECENT_LIMIT}`,
   ).all(...current) as unknown as RecentRow[]).map((r) => ({ ...r, fullTime: r.fullTime === 1 }));

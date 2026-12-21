@@ -17,7 +17,7 @@ function audio(): AudioContext | null {
   }
 }
 
-function beep(frequency: number, duration: number, delay = 0, type: OscillatorType = "square") {
+export function beep(frequency: number, duration: number, delay = 0, type: OscillatorType = "square") {
   const ctx = audio();
   if (!ctx) return;
   const t = ctx.currentTime + delay;
