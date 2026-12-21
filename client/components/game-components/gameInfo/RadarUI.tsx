@@ -93,6 +93,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
     return { x, y };
   };
 
+  const kingId = useStatusStore((s) => s.kingId);
   const [radarPlayers, setRadarPlayers] = useState<dot[]>([]);
 
   // The enemy dot must rotate around the radar the instant the player's
@@ -256,13 +257,17 @@ export const RadarUI: React.FC<RadarUIProps> = ({
         {radarPlayers.map(({ playerId, x, y, distance, alpha }) => {
           // Big and bright up close, a faint speck far away.
           const near = closeness(distance);
+          const king = playerId === kingId;
           const size = isTouch ? 2 + 4 * near : 3 + 7 * near;
           const glow = isTouch ? 2 + 5 * near : 3 + 12 * near;
           return (
             <div
               key={playerId}
-              className="absolute bg-red-500 rounded-full border border-red-300
-             before:absolute before:inset-0 before:rounded-full before:bg-red-500 before:animate-ping"
+              className={`absolute rounded-full border before:absolute before:inset-0 before:rounded-full before:animate-ping ${
+                king
+                  ? 'z-10 bg-amber-400 border-amber-200 before:bg-amber-400'
+                  : 'bg-red-500 border-red-300 before:bg-red-500'
+              }`}
               style={{
                 width: size,
                 height: size,
@@ -270,7 +275,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
                 left: radius - 2 + x - size / 2,
                 top: radius - 2 + y - size / 2,
                 opacity: alpha * (0.6 + 0.4 * near),
-                boxShadow: `0 0 ${glow}px ${glow / 3}px rgba(255,0,0,0.8)`,
+                boxShadow: `0 0 ${glow}px ${glow / 3}px ${king ? 'rgba(251,191,36,0.9)' : 'rgba(255,0,0,0.8)'}`,
               }}
             />
           );
