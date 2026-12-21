@@ -6,7 +6,7 @@ const FIGHT_RANGE = 100;
 const MIN_SHOWN = 5;
 /** Someone already shown counts as this much closer, so two similar distances don't flicker. */
 const KEEP_BONUS = 0.9;
-/** Smaller = dots shrink sooner. At 70, everyone past ~200 units is a speck. */
+/** Smaller = dots shrink sooner. At 70, everyone past ~200 units is about as small as it gets. */
 const SHRINK_DISTANCE = 70;
 
 /** Everyone in fighting range, topped up to MIN_SHOWN with the closest others, plus the king. */

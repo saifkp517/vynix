@@ -80,7 +80,8 @@ export const RadarUI: React.FC<RadarUIProps> = ({
   const angleDistanceToRadarCoords = (angleDegrees: number, distance: number) => {
     // Clamp distance to radar bounds
     const clampedDistance = Math.min(distance, maxWorldDistance);
-    const scale = radius / maxWorldDistance;
+    // Dots at the far end stop short of the rim, which would cut them off.
+    const scale = (radius - (isTouch ? 8 : 11)) / maxWorldDistance;
     const radarDistance = clampedDistance * scale;
 
     // Convert angle to radians and adjust for screen coordinates
@@ -154,7 +155,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
 
     frameId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frameId);
-  }, [myPlayerId, myPositionRef, playerDataRef, cameraDirectionRef]);
+  }, [myPlayerId, myPositionRef, playerDataRef, cameraDirectionRef, isTouch]);
 
 
 
@@ -255,11 +256,11 @@ export const RadarUI: React.FC<RadarUIProps> = ({
 
         {/* Other players */}
         {radarPlayers.map(({ playerId, x, y, distance, alpha }) => {
-          // Big and bright up close, a faint speck far away.
+          // Big and bright up close, small but still easy to see far away.
           const near = closeness(distance);
           const king = playerId === kingId;
-          const size = isTouch ? 2 + 4 * near : 3 + 7 * near;
-          const glow = isTouch ? 2 + 5 * near : 3 + 12 * near;
+          const size = isTouch ? 3.5 + 3 * near : 5 + 6 * near;
+          const glow = isTouch ? 4 + 4 * near : 7 + 9 * near;
           return (
             <div
               key={playerId}
@@ -274,7 +275,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
                 // Centred on the spot. The ring's border is inside the radar's own box.
                 left: radius - 2 + x - size / 2,
                 top: radius - 2 + y - size / 2,
-                opacity: alpha * (0.6 + 0.4 * near),
+                opacity: alpha * (0.85 + 0.15 * near),
                 boxShadow: `0 0 ${glow}px ${glow / 3}px ${king ? 'rgba(251,191,36,0.9)' : 'rgba(255,0,0,0.8)'}`,
               }}
             />
