@@ -14,8 +14,8 @@ export const LEVEL_3_STREAK = 4;
 export const LEVEL_DAMAGE = [1, 1, 1.2, 1.4];
 /** Health regen speed multiplier per level. */
 export const LEVEL_REGEN = [1, 1, 1.5, 2];
-/** Blast radius multiplier per level: each level up gets a bigger blast. */
-export const LEVEL_BLAST_RADIUS = [1, 1, 1.2, 1.5];
+/** Blast radius multiplier per level (of EXPLOSION_RADIUS, 6): 9, 10.8 and 13.5 units. */
+export const LEVEL_BLAST_RADIUS = [1.5, 1.5, 1.8, 2.25];
 
 /** Fireball colour per level: yellow, orange, red. */
 export const LEVEL_FIREBALL_COLOR = ['#ffd23f', '#ffd23f', '#ff8c1a', '#ff2a1a'];

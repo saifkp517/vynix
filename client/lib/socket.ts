@@ -1,11 +1,9 @@
 // socket.ts
 import { io } from "socket.io-client";
 import { getSessionToken } from "@/lib/accounts";
+import { SERVER_URL } from "@/lib/serverUrl";
 
-const SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL;
-console.log("socketurl: ", SOCKET_URL)
-
-const socket = io(SOCKET_URL, {
+const socket = io(SERVER_URL, {
  withCredentials: true,
  // Read on every connect, so the server knows which account (if any) this is.
  auth: (cb) => cb({ token: getSessionToken() }),

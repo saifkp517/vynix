@@ -321,6 +321,8 @@ export class FireballService implements OnModuleDestroy {
       id: fireball.id,
       point: { x: center.x, y: center.y, z: center.z },
       hits: result.hits,
+      // Stopped by a shield and hurt nobody: drawn in the shield's blue.
+      blocked: result.blocked.length > 0 && result.hits.length === 0,
     });
   }
 }

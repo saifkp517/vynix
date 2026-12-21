@@ -1,7 +1,7 @@
 // Calls to the game server's operator-only /stats endpoint, plus the saved key.
 // The key is typed in by the operator and kept in this browser only: it is never
 // in the code, the URL or a cookie.
-const API_URL = process.env.NEXT_PUBLIC_SOCKET_URL ?? "";
+import { SERVER_URL as API_URL } from "@/lib/serverUrl";
 const KEY_STORAGE = "statsKey";
 
 export type Period = "24h" | "7d" | "30d";

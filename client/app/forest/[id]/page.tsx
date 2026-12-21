@@ -54,7 +54,7 @@ const Game: React.FC = () => {
   const playerCenterRef = useRef<Vector3>(new Vector3());
   const cameraDirectionRef = useRef<Vector3>(new Vector3(0, 0, 1));
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const crosshairRef = useRef<{ triggerHit: (damage?: number, killed?: boolean) => void } | null>(null);
+  const crosshairRef = useRef<{ triggerHit: (damage?: number, killed?: boolean) => void; triggerBlock: () => void } | null>(null);
   const controlsRef = useRef<any>(null);
   const isTouch = useIsTouch();
   const listenerRef = useRef<AudioListener>(new AudioListener());

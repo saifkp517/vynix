@@ -6,6 +6,7 @@
 //   - nothing is allocated in the frame loop (module scratch objects only).
 // State lives in lib/fireballs.ts; this component only reads it.
 import React, { useEffect, useMemo } from 'react';
+import { SHIELD_COLOR } from '../shield/ShieldArc';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
   AdditiveBlending,
@@ -38,7 +39,9 @@ import { levelOf } from '@/lib/levels';
 
 // Fireball colour by the caster's streak level: yellow, orange, red. Trail
 // puffs mix the level colour with a darker shade of it.
-const LEVEL_COLORS = LEVEL_FIREBALL_COLOR.map((c) => new Color(c));
+// One extra look after the levels: a blast stopped by a shield.
+const BLOCKED_LOOK = LEVEL_FIREBALL_COLOR.length;
+const LEVEL_COLORS = [...LEVEL_FIREBALL_COLOR, SHIELD_COLOR].map((c) => new Color(c));
 const LEVEL_DARK = LEVEL_COLORS.map((c) => c.clone().multiplyScalar(0.6));
 const LEVEL_CORE = LEVEL_COLORS.map((c) => c.clone().lerp(new Color(1, 1, 0.9), 0.6));
 import { terrainGradient, terrainHeight } from '../../../../shared/terrain';
@@ -248,7 +251,7 @@ export const FireballRenderer: React.FC = () => {
       if (e) {
         // Volatile flask blasts are red and use their own (3x) size.
         const level = e.radiusScale ? 3 : levelOf(e.casterId);
-        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, level, e.radiusScale || LEVEL_BLAST_RADIUS[level]);
+        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, e.radiusScale || LEVEL_BLAST_RADIUS[level]);
       }
     }
 

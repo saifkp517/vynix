@@ -64,7 +64,7 @@ describe('orb levels', () => {
       expect(orbs(emits)).toEqual([]);
       mana.spend(room, id, 30, server, { isBot }, T0); // 60
       mana.spend(room, id, 10, server, { isBot }, T0); // 50: same level
-      mana.spend(room, id, 45, server, { isBot }, T0); // 5: gone
+      mana.spend(room, id, 47, server, { isBot }, T0); // 3: gone
       mana.reset(room, id, server, T0);
       expect(orbs(emits)).toEqual([[room, id, 2], [room, id, 0], [room, id, 3]]);
     }
@@ -76,10 +76,10 @@ describe('orb levels', () => {
     try {
       const { mana, server, emits } = harness();
       mana.startRoom(room, server);
-      mana.spend(room, 'bot', 95, server, { isBot: true }, T0);
-      mana.spend('other', 'x', 95, server, {}, T0);
+      mana.spend(room, 'bot', 97, server, { isBot: true }, T0);
+      mana.spend('other', 'x', 97, server, {}, T0);
       expect(mana.orbsIn(room)).toEqual([{ id: 'bot', level: 0 }]);
-      jest.advanceTimersByTime(((FIREBALL_MANA_COST - 5) / MANA_REGEN_PER_S) * 1000 + 500);
+      jest.advanceTimersByTime(((FIREBALL_MANA_COST - 3) / MANA_REGEN_PER_S) * 1000 + 500);
       expect(mana.orbsIn(room)).toEqual([{ id: 'bot', level: 1 }]);
       expect(orbs(emits).filter(([, id]) => id === 'bot').map(([, , level]) => level)).toEqual([0, 1]);
       mana.stopRoom(room);

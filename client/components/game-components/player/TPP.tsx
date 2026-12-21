@@ -122,6 +122,7 @@ const Player: React.FC<PlayerProps> = ({
     const lastShake = useRef(new Vector3());
     const shakeOffset = useRef({ x: 0, y: 0, z: 0 });
     const frameStartPos = useRef(new Vector3());
+    const lastCameraPivot = useRef<Vector3 | null>(null);
     const rollAxis = useRef(new Vector3());
     const rollQuat = useRef(new Quaternion());
     const Y_AXIS = useRef(new Vector3(0, 1, 0));
@@ -728,6 +729,13 @@ const Player: React.FC<PlayerProps> = ({
 
         // Take last frame's shake back out before following, so it never accumulates.
         camera.position.sub(lastShake.current);
+        // Carry the camera along with the player first, so only turning (and easing
+        // back out after a wall) is smoothed. Smoothing the travel too left the
+        // camera far behind when running forward and close when running backward,
+        // which made the ball look like it rolled faster backward.
+        if (lastCameraPivot.current) camera.position.add(pivot).sub(lastCameraPivot.current);
+        else lastCameraPivot.current = new Vector3();
+        lastCameraPivot.current.copy(pivot);
         camera.position.lerp(idealCameraPosition, smoothingFactor);
 
         // Pull in if the boom would put the camera inside geometry. Cast

@@ -84,6 +84,7 @@ export const Opponent = ({
   const [visible, setVisible] = useState(true);
   const [dead, setDead] = useState(false);
   const [shieldUp, setShieldUp] = useState(false);
+  const [blockSeq, setBlockSeq] = useState(0); // bumped to flash their shield
   const healing = useStatusStore((s) => !!s.healing[userId]);
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
@@ -99,8 +100,14 @@ export const Opponent = ({
       setShieldUp(payload.up);
     };
 
+    const handleShieldHit = (payload: { id: string }) => {
+      if (payload.id === userId) setBlockSeq((n) => n + 1);
+    };
+
     abilityEvent.on('shieldChanged', handleShieldChanged);
+    abilityEvent.on('shieldHit', handleShieldHit);
     return () => {
+      abilityEvent.off('shieldHit', handleShieldHit);
       abilityEvent.off('shieldChanged', handleShieldChanged);
     };
   }, [abilityEvent, userId]);
@@ -284,7 +291,7 @@ export const Opponent = ({
       {/* Own group so the shield follows the aim (up and down too), not the body's
           move-facing rotation (the server blocks by camera direction). */}
       <group ref={shieldGroupRef} position={[0, -1.5, 0]}>
-        <ShieldArc up={shieldUp && !dead} />
+        <ShieldArc up={shieldUp && !dead} blockSeq={blockSeq} />
       </group>
       {/* Their orb, hovering at the right shoulder of where they aim. */}
       {!dead && (

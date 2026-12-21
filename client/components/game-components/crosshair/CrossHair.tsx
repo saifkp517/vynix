@@ -1,6 +1,7 @@
 import { CastCooldownRing } from "../hud/CastCooldownRing";
 import { useNoManaPulse } from "@/hooks/useNoManaPulse";
-import { Droplet } from "lucide-react";
+import { Droplet, Shield } from "lucide-react";
+import { SHIELD_COLOR } from "../shield/ShieldArc";
 import { MANA_COLOR } from "../../../../shared/mana";
 import React, {
   useImperativeHandle,
@@ -13,10 +14,21 @@ import React, {
 interface CrosshairRef {
   /** `killed` swaps the green hit marker for the bigger red kill marker. */
   triggerHit: (damage?: number, killed?: boolean) => void;
+  /** Our blast was stopped by a shield: a blue shield pops up, no damage number. */
+  triggerBlock: () => void;
 }
 
-// Feedback at the aim point: recharge ring, hit and kill markers, damage numbers
-// and the no-mana drop. There is deliberately no crosshair drawn here.
+// Four short ticks around an empty centre, so the target itself is never covered:
+// [left, top, width, height] in px from the aim point.
+const TICKS = [
+  [-9, -1, 4, 2],
+  [5, -1, 4, 2],
+  [-1, -9, 2, 4],
+  [-1, 5, 2, 4],
+] as const;
+
+// Feedback at the aim point: a tiny crosshair, recharge ring, hit and kill
+// markers, damage numbers and the no-mana drop.
 export const Crosshair = React.memo(
   forwardRef<CrosshairRef>((_props, ref) => {
     const animationRef = useRef<HTMLDivElement>(null);
@@ -65,8 +77,22 @@ export const Crosshair = React.memo(
       spawnDamageText(damage, killed);
     }, []);
 
+    const blockRef = useRef<HTMLDivElement>(null);
+    const triggerBlock = useCallback(() => {
+      blockRef.current?.animate(
+        [
+          { opacity: 1, transform: "scale(0.6)" },
+          { opacity: 1, transform: "scale(1.25)", offset: 0.2 },
+          { opacity: 1, transform: "scale(1)", offset: 0.6 },
+          { opacity: 0, transform: "scale(1)" },
+        ],
+        { duration: 600, easing: "ease-out" },
+      );
+    }, []);
+
     useImperativeHandle(ref, () => ({
       triggerHit,
+      triggerBlock,
     }));
 
     return (
@@ -162,6 +188,15 @@ export const Crosshair = React.memo(
           className="crosshair-container"
           ref={animationRef}
         >
+          {/* Crosshair */}
+          {TICKS.map(([left, top, width, height]) => (
+            <div
+              key={`${left},${top}`}
+              aria-hidden
+              style={{ position: "absolute", left, top, width, height, background: "#fff", boxShadow: "0 0 2px rgba(0,0,0,0.9)" }}
+            />
+          ))}
+
           {/* Fireball recharge: a ring around the aim point, visible only while recharging */}
           <CastCooldownRing
             size={46}
@@ -174,6 +209,11 @@ export const Crosshair = React.memo(
             <div ref={dropRef} style={{ opacity: 0, filter: "drop-shadow(0 0 3px rgba(0,0,0,0.9))" }}>
               <Droplet size={22} strokeWidth={2.5} color={MANA_COLOR} />
             </div>
+          </div>
+
+          {/* Our blast was blocked by a shield */}
+          <div ref={blockRef} aria-hidden style={{ position: "absolute", left: -15, top: -15, opacity: 0, filter: "drop-shadow(0 0 4px rgba(0,0,0,0.9))" }}>
+            <Shield size={30} strokeWidth={2.5} color={SHIELD_COLOR} fill={`${SHIELD_COLOR}55`} />
           </div>
 
           {/* Floating numbers */}

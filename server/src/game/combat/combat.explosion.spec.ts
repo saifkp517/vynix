@@ -14,7 +14,11 @@ import { RedisService } from '../redis/redis.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { MANA_MAX, shieldBlockGain } from '../../../../shared/mana';
+import { LEVEL_BLAST_RADIUS } from '../../../../shared/levels';
 import { EXPLOSION_DIRECT_HIT_BONUS, explosionDamage, knockbackMagnitude } from './explosion';
+
+/** How much a level 1 blast is stretched; damage and push fall off over the stretched distance. */
+const BLAST = LEVEL_BLAST_RADIUS[1];
 
 Logger.overrideLogger(false);
 
@@ -79,15 +83,15 @@ describe('CombatService.resolveExplosion', () => {
       caster: player('caster', [-20, 5, 0]),
       atCenter: player('atCenter', [0, 5, 0]),
       mid: player('mid', [3, 5, 0]),
-      edge: player('edge', [6, 5, 0]),
-      outside: player('outside', [6.5, 5, 0]),
+      edge: player('edge', [6 * BLAST, 5, 0]),
+      outside: player('outside', [6 * BLAST + 0.5, 5, 0]),
     };
 
     const result = await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
 
     const damage = Object.fromEntries(result.hits.map((h) => [h.id, h.damage]));
     expect(damage.atCenter).toBe(35);
-    expect(damage.mid).toBe(Math.round(explosionDamage(3))); // 22.5 -> 23
+    expect(damage.mid).toBe(Math.round(explosionDamage(3 / BLAST)));
     expect(damage.edge).toBe(10);
     expect(damage.outside).toBeUndefined();
     expect(result.knockbacks.map((k) => k.id).sort()).toEqual(['atCenter', 'edge', 'mid']);
@@ -101,8 +105,8 @@ describe('CombatService.resolveExplosion', () => {
     const result = await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: 'struck', server, players });
 
     const damage = Object.fromEntries(result.hits.map((h) => [h.id, h.damage]));
-    expect(damage.struck).toBe(Math.round(explosionDamage(1.5) + EXPLOSION_DIRECT_HIT_BONUS));
-    expect(damage.near).toBe(Math.round(explosionDamage(1.5)));
+    expect(damage.struck).toBe(Math.round(explosionDamage(1.5 / BLAST) + EXPLOSION_DIRECT_HIT_BONUS));
+    expect(damage.near).toBe(Math.round(explosionDamage(1.5 / BLAST)));
   });
 
   it('blocks a blast inside a raised shield arc, but not one from behind', async () => {
@@ -118,6 +122,8 @@ describe('CombatService.resolveExplosion', () => {
     expect(blockedResult.knockbacks).toEqual([]);
     expect(blockedResult.blocked).toEqual(['shielded']);
     expect(front.eventsFor('shielded', 'hitBlocked')).toHaveLength(1);
+    expect(front.eventsFor(room, 'shieldHit').map((e) => e.payload)).toEqual([{ id: 'shielded', by: 'caster' }]);
+    expect(front.eventsFor('caster', 'youHit')).toHaveLength(0);
     expect(front.eventsFor('shielded', 'knockback')).toHaveLength(0);
     expect(front.eventsFor('shielded', 'hit')).toHaveLength(0);
 
@@ -129,7 +135,8 @@ describe('CombatService.resolveExplosion', () => {
     };
     const landed = await back.combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server: back.server, players: behind });
     expect(landed.blocked).toEqual([]);
-    expect(landed.hits).toEqual([{ id: 'shielded', damage: Math.round(explosionDamage(3)) }]);
+    expect(back.eventsFor(room, 'shieldHit')).toHaveLength(0);
+    expect(landed.hits).toEqual([{ id: 'shielded', damage: Math.round(explosionDamage(3 / BLAST)) }]);
     expect(back.eventsFor('shielded', 'knockback')).toHaveLength(1);
   });
 
@@ -140,7 +147,7 @@ describe('CombatService.resolveExplosion', () => {
     live.shielded = shielded;
     const players = { caster: player('caster', [-30, 5, 0]), shielded };
     mana.spend(room, 'shielded', 50, server);
-    const gain = shieldBlockGain(Math.round(explosionDamage(3)));
+    const gain = shieldBlockGain(Math.round(explosionDamage(3 / BLAST)));
     await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
     expect(mana.manaOf('shielded')).toBeCloseTo(MANA_MAX - 50 + gain, 1);
     // A direct hit (centre damage + bonus) earns a full 15.
@@ -182,7 +189,7 @@ describe('CombatService.resolveExplosion', () => {
     expect(push).toHaveLength(1);
     const { impulse } = push[0].payload;
     const d = center.distanceTo(new Vector3(1, 2, 0));
-    expect(Math.hypot(impulse.x, impulse.y, impulse.z)).toBeCloseTo(knockbackMagnitude(d), 5);
+    expect(Math.hypot(impulse.x, impulse.y, impulse.z)).toBeCloseTo(knockbackMagnitude(d / BLAST), 5);
     expect(impulse.y).toBeGreaterThan(0);
     expect(impulse.x).toBeGreaterThan(0);
   });

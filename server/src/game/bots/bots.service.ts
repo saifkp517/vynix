@@ -574,7 +574,7 @@ export class BotsService implements OnModuleDestroy {
   /**
    * Casts a fireball at where `target` will be when it arrives: the target's
    * velocity (estimated from its position history) times the flight time, solved
-   * with a couple of fixed-point passes, then lifted for the fireball's drop.
+   * with a couple of fixed-point passes.
    * The per-bot aim error cone still applies.
    */
   private async castAt(
@@ -592,7 +592,7 @@ export class BotsService implements OnModuleDestroy {
 
     const aim = center.clone();
     for (let i = 0; i < 2; i++) {
-      // Flight time to the current aim point (the drop is small next to the lead).
+      // Flight time to the current aim point.
       const flight = from.distanceTo(aim) / FIREBALL_SPEED;
       aim.copy(center).addScaledVector(velocity, flight);
     }

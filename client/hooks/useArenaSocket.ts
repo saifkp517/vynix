@@ -77,7 +77,7 @@ export interface UseArenaSocketOptions {
   playerDataRef: RefObject<Record<string, RemotePlayerData>>;
   /** page.tsx's crosshair ref; 'youHit' ticks it directly, same one-hop
    *  pattern as hitTriggerRef. */
-  crosshairRef?: RefObject<{ triggerHit: (damage?: number, killed?: boolean) => void } | null>;
+  crosshairRef?: RefObject<{ triggerHit: (damage?: number, killed?: boolean) => void; triggerBlock: () => void } | null>;
   /** Fires when the local player gets credited with a kill ('playerDead'),
    *  so page.tsx can push it onto its kill-feed toast. */
   onKillCredited?: (victimName: string) => void;
@@ -377,6 +377,13 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useGameInfoStore.getState().bumpBlockSeq();
     };
 
+    // shieldHit — a blast stopped by someone's shield: flash that shield, and
+    // if the blast was ours, show the "blocked" marker instead of a hit marker.
+    const handleShieldHit = ({ id, by }: { id: string; by: string }) => {
+      if (id !== socket.id) remoteAbilityEvent.emit('shieldHit', { id });
+      if (by === socket.id) crosshairRef?.current?.triggerBlock();
+    };
+
     // youHit — server-authoritative hit marker for a fireball blast we fired:
     // one per player damaged, with the damage done and whether it killed them
     // (a kill gets the bigger red marker). crosshairRef is page.tsx's.
@@ -524,6 +531,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('playerRespawned', handlePlayerRespawned);
     socket.on('shieldChanged', handleShieldChanged);
     socket.on('hitBlocked', handleHitBlocked);
+    socket.on('shieldHit', handleShieldHit);
     socket.on('youHit', handleYouHit);
     socket.on('playerMoved', handlePlayerMoved);
     socket.on('playerOutOfRange', handlePlayerOutOfRange);
@@ -565,6 +573,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerRespawned', handlePlayerRespawned);
       socket.off('shieldChanged', handleShieldChanged);
       socket.off('hitBlocked', handleHitBlocked);
+      socket.off('shieldHit', handleShieldHit);
       socket.off('youHit', handleYouHit);
       socket.off('playerMoved', handlePlayerMoved);
       socket.off('playerOutOfRange', handlePlayerOutOfRange);
@@ -643,10 +652,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * fireballSpawned     | { id, clientId, casterId, origin, velocity,     | useArenaSocket → lib/fireballs (pooled fireballs,
  *                     |   age, t }  (age = seconds already flown)       |   drawn by FireballRenderer); our own cast is
  *                     |                                                 |   matched to its predicted copy by clientId
- * fireballExploded    | { id, point, hits: [{id, damage}], fizzled? }   | useArenaSocket → lib/fireballs explosion queue
- *                     |                                                 |   (flash, sparks, scorch, shake, sound)
+ * fireballExploded    | { id, point, hits: [{id, damage}], fizzled?,    | useArenaSocket → lib/fireballs explosion queue
+ *                     |   blocked? }  (blocked = drawn blue)            |   (flash, sparks, scorch, shake, sound)
  * knockback           | { impulse: {x, y, z} }                          | useArenaSocket → lib/fireballs → TPP velocity
  * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash)
+ * shieldHit           | { id, by }                                      | useArenaSocket → Opponent shield flash, blocked marker
  * playerHitReaction   | { id, ... }                                     | useArenaSocket → remoteHitEvent
  * playerWalking       | { id }                                          | useArenaSocket → walkAudioRefs
  * playerStopped       | { id }                                          | useArenaSocket → walkAudioRefs

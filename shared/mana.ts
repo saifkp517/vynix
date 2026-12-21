@@ -12,7 +12,7 @@ export const MANA_REGEN_IDLE_PER_S = 2;
 export const MANA_IDLE_AFTER_MS = 4_000;
 
 /** One fireball. */
-export const FIREBALL_MANA_COST = 10;
+export const FIREBALL_MANA_COST = 5;
 
 /** Mana a shield earns for blocking a normal direct hit... */
 export const SHIELD_HIT_MANA_GAIN = 15;

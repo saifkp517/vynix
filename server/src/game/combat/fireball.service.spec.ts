@@ -12,7 +12,7 @@ import { PlayersService } from '../players/players.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { FIREBALL_MANA_COST, MANA_MAX } from '../../../../shared/mana';
-import { FIREBALL_COOLDOWN_MS, fireballLaunchDirection } from '../../../../shared/fireball';
+import { FIREBALL_COOLDOWN_MS, FIREBALL_MAX_LIFE_S, FIREBALL_MAX_RANGE, fireballLaunchDirection } from '../../../../shared/fireball';
 
 Logger.overrideLogger(false);
 
@@ -140,7 +140,7 @@ describe('FireballService flight', () => {
       target,
     });
     const t0 = 2_000_000;
-    // Shot down -z, lifted so the arc comes down on the target's body.
+    // Shot down -z, straight at the target's body.
     const aim = fireballLaunchDirection({ x: 0, y: 1.6, z: 0 }, { x: 0, y: 1.5, z: -40 }, { x: 0, y: 0, z: 0 });
     await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 1.6, 0], [aim.x, aim.y, aim.z]), server, t0);
 
@@ -171,6 +171,21 @@ describe('FireballService flight', () => {
     expect(call.directTargetId).toBeNull();
     expect(call.center.y).toBeLessThan(1);
     expect(call.center.y).toBeGreaterThan(-1);
+    fireballs.onModuleDestroy();
+  });
+
+  it('flies straight, and a shot into the sky fizzles out at its maximum range', async () => {
+    const { fireballs, server, emits, resolveExplosion } = harness({ wiz: player('wiz', [0, 100, 0]) });
+    const t0 = 5_000_000; // from above the treetops, which would stop it
+    await fireballs.castFireball({ ...wizard, isBot: true }, cast([0, 100, 0], [0, 0.6, -0.8]), server, t0);
+    await fireballs.tick(t0 + FIREBALL_MAX_LIFE_S * 1000 - 100);
+    expect(emits.some((e) => e.event === 'fireballExploded')).toBe(false);
+    await fireballs.tick(t0 + FIREBALL_MAX_LIFE_S * 1000);
+    const { payload } = emits.find((e) => e.event === 'fireballExploded')!;
+    expect(payload.fizzled).toBe(true);
+    expect(payload.point.y).toBeCloseTo(100 + 0.6 * FIREBALL_MAX_RANGE);
+    expect(payload.point.z).toBeCloseTo(-0.8 * FIREBALL_MAX_RANGE);
+    expect(resolveExplosion).not.toHaveBeenCalled();
     fireballs.onModuleDestroy();
   });
 

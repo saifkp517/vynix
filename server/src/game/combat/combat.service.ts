@@ -344,6 +344,8 @@ export class CombatService {
       if (!params.ignoreShields && playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
         result.blocked.push(playerId);
         server.to(playerId).emit('hitBlocked', { rayOrigin: center });
+        // Everyone sees that shield flash; the caster also gets a "blocked" marker.
+        server.to(roomId).emit('shieldHit', { id: playerId, by: caster.id });
         this.absorbBlock(roomId, playerId, damage, server);
         continue;
       }

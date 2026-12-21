@@ -8,16 +8,10 @@
 
 /** Launch speed, units per second. */
 export const FIREBALL_SPEED = 45;
-/**
- * Downward acceleration (units per second squared); the world's is ~39. Strong
- * enough for a visible arc, so aiming up lobs a fireball far: the longest
- * throw, at 45 degrees, is SPEED^2 / GRAVITY = ~84 units.
- */
-export const FIREBALL_GRAVITY = 24;
-/** Longest throw on flat ground (launch at 45 degrees). */
-export const FIREBALL_MAX_RANGE = (FIREBALL_SPEED * FIREBALL_SPEED) / FIREBALL_GRAVITY;
-/** A fireball that has hit nothing after this long fizzles out (long enough for a full lob). */
+/** A fireball that has hit nothing after this long fizzles out. */
 export const FIREBALL_MAX_LIFE_S = 6;
+/** How far one flies before that: 270 units. Fireballs have no weight, so the path is a straight line. */
+export const FIREBALL_MAX_RANGE = FIREBALL_SPEED * FIREBALL_MAX_LIFE_S;
 /** Collision radius of the fireball itself. */
 export const FIREBALL_RADIUS = 0.5;
 /** Minimum time between two casts by the same player. */
@@ -34,44 +28,25 @@ export interface Vec3Like {
 /** Where a fireball launched from `origin` with velocity `v0` is after `t` seconds. */
 export function fireballPositionAt<T extends Vec3Like>(origin: Vec3Like, v0: Vec3Like, t: number, out: T): T {
   out.x = origin.x + v0.x * t;
-  out.y = origin.y + v0.y * t - 0.5 * FIREBALL_GRAVITY * t * t;
+  out.y = origin.y + v0.y * t;
   out.z = origin.z + v0.z * t;
   return out;
 }
 
-/**
- * Unit launch direction that makes a fireball (speed FIREBALL_SPEED, gravity
- * FIREBALL_GRAVITY) pass through `target` when fired from `origin`: the aim is
- * lifted by the drop expected over the flight time, which is itself solved by
- * a few fixed-point iterations. Writes into `out`.
- */
+/** Unit direction from `origin` to `target`, written into `out`. */
 export function fireballLaunchDirection(origin: Vec3Like, target: Vec3Like, out: Vec3Like): Vec3Like {
   const dx = target.x - origin.x;
   const dy = target.y - origin.y;
   const dz = target.z - origin.z;
-  let t = Math.hypot(dx, dy, dz) / FIREBALL_SPEED;
-  let ax = dx;
-  let ay = dy;
-  let az = dz;
-  const flat = Math.hypot(dx, dz);
-  for (let i = 0; i < 8; i++) {
-    ay = dy + 0.5 * FIREBALL_GRAVITY * t * t;
-    // Out of reach: the lift would run away. Settle for the longest throw (45 degrees).
-    if (ay > flat) {
-      ay = flat;
-      break;
-    }
-    t = Math.hypot(ax, ay, az) / FIREBALL_SPEED;
-  }
-  const len = Math.hypot(ax, ay, az);
+  const len = Math.hypot(dx, dy, dz);
   if (len < 1e-6) {
     out.x = 0;
     out.y = 0;
     out.z = 1;
     return out;
   }
-  out.x = ax / len;
-  out.y = ay / len;
-  out.z = az / len;
+  out.x = dx / len;
+  out.y = dy / len;
+  out.z = dz / len;
   return out;
 }

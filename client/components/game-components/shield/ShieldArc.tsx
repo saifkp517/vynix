@@ -11,9 +11,11 @@ import { PLAYER_RADIUS } from '@/types/types';
 // Must match the server's SHIELD_HALF_ARC_RAD (combat.service.ts).
 const HALF_ARC = Math.PI / 3;
 const ARC_RADIUS = PLAYER_RADIUS + 1.2;
-const FLASH_MS = 220;
+const FLASH_MS = 350;
 
-const BASE_COLOR = new Color('#38bdf8');
+export const SHIELD_COLOR = '#38bdf8';
+
+const BASE_COLOR = new Color(SHIELD_COLOR);
 const FLASH_COLOR = new Color('#ffffff');
 
 /** Turns the shield's group to face `aim` (a world direction); `parentYaw` is its parent's own turn. */

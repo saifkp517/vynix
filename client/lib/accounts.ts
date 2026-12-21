@@ -1,5 +1,5 @@
 // Calls to the game server's /accounts endpoints, plus the saved session token.
-const API_URL = process.env.NEXT_PUBLIC_SOCKET_URL ?? "";
+import { SERVER_URL as API_URL } from "@/lib/serverUrl";
 const TOKEN_KEY = "sessionToken";
 
 export interface Account {

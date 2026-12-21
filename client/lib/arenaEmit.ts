@@ -5,7 +5,7 @@
 //   playerWalking            TPP       { userId }
 //   playerStopped            TPP       { userId }
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
-//                                      direction (already lifted for drop); clientId is echoed in 'fireballSpawned'
+//                                      direction (fireballs fly straight); clientId is echoed in 'fireballSpawned'
 //   setShield                TPP       { roomId, up }
 //   ping-check               page.tsx  { t: startTime, rtt }
 
