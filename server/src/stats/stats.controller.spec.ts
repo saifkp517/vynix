@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 
 import { StatsController } from './stats.controller';
+import type { ReplaysService } from './replays.service';
 import type { StatsService } from './stats.service';
 
 const KEY = 'k'.repeat(32);
@@ -31,8 +32,11 @@ describe('StatsController access', () => {
 
   beforeEach(() => {
     process.env.STATS_KEY = KEY;
-    summary = jest.fn().mockReturnValue({ ok: true });
-    controller = new StatsController({ summary } as unknown as StatsService);
+    summary = jest.fn().mockReturnValue({ ok: true, recent: [{ matchId: 'a' }, { matchId: 'b' }] });
+    controller = new StatsController({ summary } as unknown as StatsService, {
+      has: (id: string) => id === 'a',
+      open: () => null,
+    } as unknown as ReplaysService);
   });
   afterEach(() => {
     if (env === undefined) delete process.env.STATS_KEY;
@@ -40,7 +44,10 @@ describe('StatsController access', () => {
   });
 
   it('answers the right key', () => {
-    expect(call(`Bearer ${KEY}`, '1.1.1.1', '7d')).toEqual({ ok: true });
+    expect(call(`Bearer ${KEY}`, '1.1.1.1', '7d')).toEqual({
+      ok: true,
+      recent: [{ matchId: 'a', hasReplay: true }, { matchId: 'b', hasReplay: false }],
+    });
     expect(summary).toHaveBeenCalledWith('7d');
   });
 

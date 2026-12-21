@@ -28,6 +28,7 @@ import { BotsService } from '../bots/bots.service';
 import { type Player, type PlayerSocket } from '../players/players.types';
 import { PresenceService } from '../social/presence.service';
 import { StatsService } from '../../stats/stats.service';
+import { ReplaysService } from '../../stats/replays.service';
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
@@ -92,6 +93,7 @@ export class GameGateway
         private readonly accountsService: AccountsService,
         private readonly presence: PresenceService,
         private readonly stats: StatsService,
+        private readonly replays: ReplaysService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
@@ -99,6 +101,7 @@ export class GameGateway
 
     afterInit() {
         this.stats.watch(this.server);
+        this.replays.watch(this.server);
         setInterval(() => this.sendRadars(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
@@ -441,6 +444,16 @@ export class GameGateway
     async startMatch(roomId: string, durationMs: number): Promise<void> {
         const startTime = Date.now();
         await this.roomsService.setRoomStart(roomId, startTime, durationMs);
+        // Before anything below sends its first event.
+        await this.replays.matchStarted(roomId, startTime, durationMs, async () => {
+            const meta = await this.roomsService.getMeta(roomId);
+            const players = await this.playersService.getAllPlayersFromRoom(roomId);
+            return meta && {
+                matchId: meta.matchId,
+                kind: meta.kind,
+                players: Object.entries(players).map(([id, p]) => ({ ...p, id })),
+            };
+        });
         this.started.add(roomId);
         this.combatService.startRegen(roomId, this.server);
         this.potionsService.startRoom(roomId, this.server);
@@ -474,6 +487,7 @@ export class GameGateway
     private clearRoom(roomId: string): void {
         this.started.delete(roomId);
         this.stats.matchEnded(roomId);
+        this.replays.matchEnded(roomId);
         this.botsService.stopRoom(roomId);
         this.combatService.stopRoom(roomId);
         this.fireballService.stopRoom(roomId);

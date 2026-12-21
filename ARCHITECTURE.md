@@ -319,7 +319,7 @@ caught inside the service; without a database it does nothing.
 | `stat_matches` | match that started | kind (`quick`/`custom`), start, end, actual and planned length, `full_time`, stays, bytes sent/received (all real players) |
 | `stat_stays` | stay of a real player in a running match | guest/account flag, start, end, bytes sent/received |
 
-No names, addresses or socket ids are stored. Definitions:
+No names, addresses or socket ids are stored in these tables (replays, §5f, do hold names and socket ids). Definitions:
 
 - **Player stay:** from match start (or a later join) until the player leaves or the match ends. Guests count;
   bots and waiting-room time never do. Leaving and rejoining is two stays.
@@ -336,6 +336,21 @@ Matches and their stays belong to the period their match ended in; the endpoint 
 period of the same length, medians, a guest/account split, a quick/player-made split, trend bars and the latest matches.
 `live` is the number of matches running now, their players and the longest time so far, read from memory and never
 part of the averages.
+
+---
+
+### 5f. Match replays
+
+`ReplaysService` (`server/src/stats/replays.service.ts`) wraps the socket.io adapter's `broadcast`, so it sees every
+event a room is sent and keeps those in `REPLAY_EVENTS`. `MovementService.move` reports positions, sampled every
+100 ms. Lines (format: `shared/replay.ts`) go through gzip to `replays/<matchId>.gz.part` every 2 s, renamed when the room
+is removed. Recording trouble drops the replay, never the match. **A new roomwide event that changes what players see
+must be added to `REPLAY_EVENTS` and handled in `client/lib/replay.ts`.** Raise `REPLAY_VERSION` if old files would
+play wrongly (e.g. a new terrain or tree layout: the viewer draws today's map).
+
+`GET /stats/replays/:matchId` (same key as `/stats`) sends the file as is. `client/components/replay/` plays it at
+`/stats/replay/<matchId>`: `ReplayEngine` owns the clock and feeds the stores and fireball code the live game uses;
+seeking rebuilds the state from the start.
 
 ---
 

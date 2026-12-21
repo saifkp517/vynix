@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Server } from 'socket.io';
 import { Vector3 } from 'three';
 
+import { ReplaysService } from '../../stats/replays.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 
@@ -10,6 +11,7 @@ export class MovementService {
   constructor(
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
+    private readonly replays: ReplaysService,
   ) {}
 
   /**
@@ -30,6 +32,7 @@ export class MovementService {
   ): Promise<void> {
     const { nearby, entered, left } = this.physicsService.updatePlayerCell(roomId, mover.id, position);
     this.physicsService.recordPosition(mover.id, position);
+    this.replays.moved(roomId, mover, position, cameraDirection);
 
     for (const id of left) {
       server.to(id).emit('playerOutOfRange', { id: mover.id });

@@ -178,7 +178,8 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
   if (volume > 0.02) playSound('explosion', { volume, rate: 0.9 + Math.random() * 0.2 });
 }
 
-export const FireballRenderer: React.FC = () => {
+/** `rate` is how fast time runs (replays pause and speed up); the live game leaves it out. */
+export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) => {
   const scene = useThree((s) => s.scene);
 
   const meshes = useMemo(() => {
@@ -240,7 +241,7 @@ export const FireballRenderer: React.FC = () => {
   }, [scene, meshes]);
 
   useFrame((state, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.1);
+    const dt = Math.min(rawDelta, 0.1) * (rate ? rate() : 1);
     const cam = state.camera.position;
 
     updateFireballs(dt);
