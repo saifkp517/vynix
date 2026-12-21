@@ -42,6 +42,8 @@ REDIS_URL=redis://127.0.0.1:6379
 
 ---
 
+* `ACCOUNTS_DB` (optional) is the accounts database file; the default is `server/data/accounts.sqlite`
+
 ## 3. Run Development Server
 
 ```bash
@@ -99,6 +101,16 @@ restored. A deploy restarts the server, which ends any match in progress.
 3. In the GitHub repository settings, add the secrets `VPS_SSH_KEY` (the private key) and
    `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <domain>`), and the variable `GAME_DOMAIN`. Deploys are
    skipped until the variable exists.
+
+## Accounts database
+
+Accounts, sessions and match results are in `/var/lib/vynix/accounts.sqlite`, which deploys don't touch.
+A server set up before accounts existed needs `deploy/setup-vps.sh` run once more **before** deploying;
+until then the game runs for guests only. Nothing backs this file up automatically. To copy it safely:
+
+```bash
+sqlite3 /var/lib/vynix/accounts.sqlite ".backup '/root/accounts-backup.sqlite'"
+```
 
 ## Operating it
 

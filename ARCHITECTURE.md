@@ -14,13 +14,13 @@ map, real-time PvP with AI bots filling empty slots.
 
 Full interactive diagram (pan/zoom, full-screen): **https://claude.ai/code/artifact/ebcb7566-bab3-4b7a-acbe-94299e4a261f**
 
-It predates the removal of login and Postgres, so ignore its auth, profile and REST branches. The rest
+It shows the old Supabase login and Postgres, so ignore its auth, profile and REST branches (accounts: §3). The rest
 traces the causal chain covered in §3–§9b below: the socket.io connection, every `GameGateway` handler's internal call chain, and the data stores
 each path writes to.
 
 **Everything** between client and server (position, shooting, health, chat, room state) goes over one
-`socket.io` connection. There are no accounts and no database: Redis is scratch space for *the current
-match only* and is wiped when a room ends, so nothing outlives a match.
+`socket.io` connection. Redis is scratch space for *the current match only* and is wiped when a room
+ends. Optional accounts, and logged-in players' match results, live in SQLite behind a small REST API (§3).
 
 ---
 
@@ -44,8 +44,8 @@ vynix/
 
 ## 3. Identity
 
-There is **no login**. Anyone can open a socket, and a player's only identity is their socket id plus
-a callsign.
+Login is **optional**. Anyone can open a socket; inside a match a player is identified by their socket id
+plus a callsign. Logged-in players also have an `accountId`.
 
 1. `client/app/page.tsx` fills the callsign with a random `Guest_xxxxxx` on load; the player can
    type over it. It lives in `usePlayerStore` (in memory only), so a page reload picks a new one.
@@ -53,9 +53,16 @@ a callsign.
    (`client/lib/socket.ts`, `autoConnect: false`) and emits `requestMatchmaking` with the callsign.
 3. `GameGateway.handleConnection` sets a fallback `socket.username` (`Guest_` + first 6 characters
    of the socket id) and calls `SocketStateService.add(socket)`.
-4. `handleRequestMatchmaking` replaces the fallback with the callsign if one was sent.
+4. `handleRequestMatchmaking` replaces the fallback with the account's username if the socket's token is
+   valid, otherwise with the callsign. A guest using a registered name gets `matchmakingRejected`.
 
-Nothing checks that a callsign is unique or that a socket came from the real client; the CORS origin
+**Accounts** (`server/src/accounts/`): passwords are hashed with scrypt, one at a time to limit memory.
+Signing up or logging in returns a random session token, valid for 30 days; only its hash is stored. The
+client keeps it in `localStorage` (`client/lib/accounts.ts`) and sends it as a Bearer header and in the
+socket handshake (`auth.token`). The match's Redis player record gets `accountId`, which is removed from
+`roomSnapshot`. If the database can't be opened, account endpoints return 503 and guests can still play.
+
+Nothing checks that guest callsigns are unique or that a socket came from the real client; the CORS origin
 list only restrains browsers. A reconnect gets a new socket id and is therefore a new player.
 
 ---
@@ -124,7 +131,14 @@ if you add a listener for it, don't destructure it like the others.
 | --------------------------- | --------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/data`           | none (client-local)   | `client/app/api/data/route.ts`      | Next.js route handler serving vegetation placement data to the client's own forest scene — never touches`server-nest` |
 
-`server-nest` itself only serves `GET /` (a hello string).
+`server-nest` serves `GET /` (a hello string) and:
+
+| Method & path           | Auth   | Purpose                                                       |
+| ----------------------- | ------ | ------------------------------------------------------------- |
+| `POST /accounts/signup` | none   | Create an account; returns `{ token, account }`. 10/hour per IP |
+| `POST /accounts/login`  | none   | Log in; returns `{ token, account }`. 20 per 15 min per IP    |
+| `POST /accounts/logout` | Bearer | End that session                                              |
+| `GET /accounts/me`      | Bearer | The logged-in account                                         |
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
 `@WebSocketGateway({ cors: ... })`) independently allow-list the same three origins
@@ -242,11 +256,13 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 RoomsService.scheduleGameEnd's setTimeout fires (10 min after room creation)
   onExpiry callback (set up in GameGateway.handleRequestMatchmaking):
     BotsService.stopRoom, CombatService.stopRegen
+    save each logged-in player's result to SQLite (AccountsService.saveMatchResult)
     emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
   RoomsService.removeRoom(roomId) — wipes ALL Redis state for this room
 ```
 
-Final scores are not saved anywhere. `scheduleGameEnd` is an in-process `setTimeout`, not a persisted
+Results are also saved, marked unfinished, when a logged-in player leaves early or when the startup sweep
+finds players left over from a restart. Guests' and bots' scores are not saved. `scheduleGameEnd` is an in-process `setTimeout`, not a persisted
 job; a restart forgets it entirely (see §9, known gaps).
 
 ---
@@ -283,6 +299,7 @@ stops working (a startup warning logs why, nothing else breaks).
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (start time/duration), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
+| **SQLite** | `accounts`, `sessions`, `match_results` | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
 

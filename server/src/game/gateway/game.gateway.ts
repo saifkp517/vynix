@@ -15,6 +15,7 @@ import { Injectable } from '@nestjs/common';
 import { Server } from 'socket.io';
 import { Vector3 } from 'three';
 
+import { AccountsService } from '../../accounts/accounts.service';
 import { SocketStateService } from '../socket-state/socket-state.service';
 import { MatchmakingService } from '../matchmaking/matchmaking.service';
 import { RoomsService } from '../rooms/rooms.service';
@@ -24,7 +25,7 @@ import { CombatService } from '../combat/combat.service';
 import { FireballService } from '../combat/fireball.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
-import { type PlayerSocket } from '../players/players.types';
+import { type Player, type PlayerSocket } from '../players/players.types';
 import { MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
@@ -68,6 +69,7 @@ export class GameGateway
         private readonly manaService: ManaService,
         private readonly physicsService: PhysicsService,
         private readonly botsService: BotsService,
+        private readonly accountsService: AccountsService,
     ) {}
 
     afterInit() {
@@ -88,6 +90,7 @@ export class GameGateway
 
                 for (const socketId of socketIds) {
                     if (!this.server.sockets.sockets.has(socketId)) {
+                        this.saveResult(roomId, players[socketId], false);
                         await this.playersService.deletePlayer(roomId, socketId);
                         this.physicsService.removeFromGrid(socketId);
                         remaining--;
@@ -107,9 +110,9 @@ export class GameGateway
         }
     }
 
-    // No accounts: anyone can connect. A player is identified by their socket id,
-    // and their name is the callsign sent with `requestMatchmaking` — this default
-    // only shows if they send none.
+    // Accounts are optional: anyone can connect, and inside a match a player is
+    // identified by their socket id. The real name is settled in
+    // `requestMatchmaking`; this default only shows if a guest sends none.
     handleConnection(socket: PlayerSocket) {
         socket.username = `Guest_${socket.id.slice(0, 6)}`;
         this.socketState.add(socket);
@@ -131,7 +134,10 @@ export class GameGateway
         const roomId = socket.data?.roomId as string | undefined;
         if (roomId) {
             void this.playersService
-                .deletePlayer(roomId, socket.id)
+                .getPlayerFromRoom(roomId, socket.id)
+                .then((player) => this.saveResult(roomId, player, false))
+                .catch((err) => console.error(`[Gateway] Could not read ${socket.id}'s result:`, err))
+                .then(() => this.playersService.deletePlayer(roomId, socket.id))
                 .then(async () => {
                     this.server
                         .to(roomId)
@@ -215,7 +221,22 @@ export class GameGateway
         @ConnectedSocket() socket: PlayerSocket,
         @MessageBody() username: string,
     ) {
-        if (username?.trim()) socket.username = username.trim();
+        // Logged-in players always play under their account name. Guests use the
+        // callsign they sent, unless it belongs to someone's account.
+        const account = this.accountsService.accountFor(socket.handshake.auth?.token);
+        socket.accountId = account?.id;
+        if (account) {
+            socket.username = account.username;
+        } else if (typeof username === 'string' && username.trim()) {
+            const callsign = username.trim();
+            if (this.accountsService.isRegistered(callsign)) {
+                socket.emit('matchmakingRejected', {
+                    message: 'That callsign belongs to an account. Log in or pick another.',
+                });
+                return;
+            }
+            socket.username = callsign;
+        }
 
         socket.emit('searchingForMatch');
 
@@ -266,6 +287,13 @@ export class GameGateway
             this.combatService.stopRegen(expiredRoomId);
             this.potionsService.stopRoom(expiredRoomId);
             this.manaService.stopRoom(expiredRoomId);
+            // Before 'gameOver': clients disconnect on it, which deletes their record.
+            try {
+                const players = await this.playersService.getAllPlayersFromRoom(expiredRoomId);
+                for (const player of Object.values(players)) this.saveResult(expiredRoomId, player, true);
+            } catch (err) {
+                console.error(`[Gateway] Could not save results for room ${expiredRoomId}:`, err);
+            }
             this.server.to(expiredRoomId).emit('gameOver');
         }, gameDurationMs);
     }
@@ -388,6 +416,21 @@ export class GameGateway
 
     // ─────────────────────── HELPERS ───────────────────────
 
+    // Copies a logged-in player's match stats from Redis to their account.
+    private saveResult(roomId: string, player: Player | null, finished: boolean): void {
+        if (!player?.accountId) return; // guests and bots aren't saved
+        this.accountsService.saveMatchResult({
+            roomId,
+            socketId: player.socketId,
+            accountId: player.accountId,
+            kills: player.kills,
+            deaths: player.deaths,
+            assists: player.assists ?? 0,
+            score: player.score ?? 0,
+            finished,
+        });
+    }
+
     /**
      * Enrolls a socket into a room: persists Redis state, joins socket.io room, emits all
      * required events to the joining player and existing room members.
@@ -400,6 +443,7 @@ export class GameGateway
             socket.id,
             socket.username,
             roomId,
+            socket.accountId,
         );
 
         socket.join(roomId);
@@ -413,6 +457,8 @@ export class GameGateway
 
         const roomPlayers =
             await this.playersService.getAllPlayersFromRoom(roomId);
+        // Account ids stay on the server; undefined fields aren't sent.
+        for (const player of Object.values(roomPlayers)) player.accountId = undefined;
         socket.emit('roomSnapshot', { roomPlayers });
         // Potion flasks and active potion effects in the room.
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));

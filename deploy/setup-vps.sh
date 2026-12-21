@@ -65,7 +65,10 @@ After=network.target redis-server.service
 [Service]
 User=vynix
 WorkingDirectory=$base/current/server
-Environment=NODE_ENV=production PORT=$port REDIS_URL=redis://127.0.0.1:6379/1
+Environment=NODE_ENV=production PORT=$port REDIS_URL=redis://127.0.0.1:6379/1 ACCOUNTS_DB=/var/lib/vynix/accounts.sqlite
+# Accounts live here, outside the releases that deploys delete.
+StateDirectory=vynix
+StateDirectoryMode=0700
 ExecStart=/usr/local/lib/vynix/node --max-old-space-size=128 dist/server/src/main
 Restart=always
 RestartSec=3

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { GameGateway } from './game.gateway';
+import { AccountsModule } from '../../accounts/accounts.module';
 import { SocketStateModule } from '../socket-state/socket-state.module';
 import { MatchmakingModule } from '../matchmaking/matchmaking.module';
 import { RoomsModule } from '../rooms/rooms.module';
@@ -12,6 +13,7 @@ import { BotsModule } from '../bots/bots.module';
 
 @Module({
   imports: [
+    AccountsModule,
     SocketStateModule,
     MatchmakingModule,
     RoomsModule,

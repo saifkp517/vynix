@@ -3,6 +3,9 @@
 /node_modules
 /build
 
+# Local accounts database
+/data
+
 # Logs
 logs
 *.log

@@ -16,6 +16,8 @@ export interface Player {
     assists?: number;
     cameraDirection: Vector3;
     isBot?: boolean;
+    // Row id in the accounts database; missing for guests and bots.
+    accountId?: number;
     // ms timestamp of the last time this player took damage — drives
     // CombatService's regen loop (heals once 60s have passed with no hit).
     lastHitAt: number;
@@ -62,6 +64,8 @@ export interface Vegetation {
 
 export interface PlayerSocket extends Socket {
     username: string;
+    // Set at matchmaking when the player is logged in.
+    accountId?: number;
     // Last round-trip time the client reported with ping-check (clamped).
     rttMs?: number;
 }

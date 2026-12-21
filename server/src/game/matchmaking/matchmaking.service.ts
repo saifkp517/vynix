@@ -51,6 +51,7 @@ export class MatchmakingService {
     socketId: string,
     username: string,
     roomId: string,
+    accountId?: number,
   ): Promise<{ player: Player; spawnPoint: Vector3 }> {
     const spawnPoint = await this.physicsService.getSpawnPosition(roomId);
 
@@ -61,6 +62,7 @@ export class MatchmakingService {
       velocity: new Vector3(0, 0, 0),
       cameraDirection: new Vector3(0, 0, 0),
       username,
+      accountId,
       isDead: false,
       kills: 0,
       deaths: 0,

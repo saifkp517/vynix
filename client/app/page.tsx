@@ -5,6 +5,8 @@ import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, Chevron
 import { AnimatePresence, motion } from "framer-motion";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
+import { useAccountStore } from "@/hooks/useAccountStore";
+import { AccountDialog, type AccountMode } from "@/components/account/AccountDialog";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { SensitivitySlider } from "@/components/settings/SensitivitySlider";
 import { useIsTouch } from "@/hooks/useIsTouch";
@@ -48,6 +50,8 @@ function ArenaBackdrop() {
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 focus-visible:ring-offset-2 focus-visible:ring-offset-black/60";
 
+const ACCOUNT_LINK = `rounded px-2 py-1 transition-colors enabled:hover:text-emerald-300 disabled:opacity-50 ${FOCUS_RING}`;
+
 export default function GameLoadoutMenu() {
   return (
     <>
@@ -62,11 +66,16 @@ function GameLoadoutMenuInner() {
     isMatchmaking: isMatchMaking,
     roomId,
     players: lobbyPlayers,
+    error: matchmakingError,
     findMatch,
     cancelMatch,
   } = useMatchmaking();
 
   const { username, setUsername, setDerivedUsername } = usePlayerStore();
+
+  const { account, restore, logout } = useAccountStore();
+  const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null);
+  useEffect(() => { void restore(); }, [restore]);
 
   const [showSettings, setShowSettings] = useState(false);
   const [graphicsLevel, setGraphicsLevelState] = useState(DEFAULT_GRAPHICS_LEVEL);
@@ -144,6 +153,8 @@ function GameLoadoutMenuInner() {
         )}
       </AnimatePresence>
 
+      <AccountDialog mode={accountDialog} onModeChange={setAccountDialog} />
+
       <AnimatePresence mode="wait">
         {inLobby ? (
           <LobbyPanel
@@ -186,13 +197,20 @@ function GameLoadoutMenuInner() {
                     type="text"
                     placeholder="Choose a callsign…"
                     value={username}
+                    readOnly={!!account}
                     onChange={(e) => setUsername(e.target.value)}
                     className="w-full text-sm text-center text-white bg-transparent focus:outline-none placeholder:text-neutral-400 font-normal"
                   />
                 </div>
                 {username && (
                   <p className="text-xs text-center text-neutral-400 mt-2 font-normal">
-                    Dropping in as <span className="font-medium text-emerald-300">{username}</span>
+                    {account ? "Logged in as" : "Dropping in as"}{" "}
+                    <span className="font-medium text-emerald-300">{username}</span>
+                  </p>
+                )}
+                {matchmakingError && !account && (
+                  <p role="alert" className="text-xs text-center text-red-300 mt-2 font-normal">
+                    {matchmakingError}
                   </p>
                 )}
               </div>
@@ -219,6 +237,24 @@ function GameLoadoutMenuInner() {
                   )}
                 </div>
               </button>
+
+              {/* Account: optional, so it stays below Find Match */}
+              <div className="flex items-center justify-center gap-4 text-xs text-neutral-400">
+                {account ? (
+                  <button type="button" disabled={isMatchMaking} onClick={() => void logout()} className={ACCOUNT_LINK}>
+                    Log out
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" disabled={isMatchMaking} onClick={() => setAccountDialog("signup")} className={ACCOUNT_LINK}>
+                      Sign up
+                    </button>
+                    <button type="button" disabled={isMatchMaking} onClick={() => setAccountDialog("login")} className={ACCOUNT_LINK}>
+                      Log in
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Bottom navigation */}

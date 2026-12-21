@@ -19,6 +19,7 @@ export function useMatchmaking() {
   const [status, setStatus] = useState("Find Match");
   const [isMatchmaking, setIsMatchmaking] = useState(false);
   const [roomId, setRoomId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const players = useRoomStore((s) => s.players);
 
   useEffect(() => {
@@ -61,6 +62,12 @@ export function useMatchmaking() {
       setIsMatchmaking(false);
     };
 
+    const handleMatchmakingRejected = ({ message }: { message: string }) => {
+      setStatus("Find Match");
+      setIsMatchmaking(false);
+      setError(message);
+    };
+
     const handleSpawnPoint = (spawnPoint: any) => {
       useRoomStore.getState().setSpawnPoint(spawnPoint);
     };
@@ -74,6 +81,7 @@ export function useMatchmaking() {
     socket.on("roomAssigned", handleRoomAssigned);
     socket.on("playerJoined", handlePlayerJoined);
     socket.on("cancelledMatchmaking", handleCancelledMatchmaking);
+    socket.on("matchmakingRejected", handleMatchmakingRejected);
     socket.on("spawnPoint", handleSpawnPoint);
     socket.on("gameStarted", handleGameStarted);
 
@@ -83,6 +91,7 @@ export function useMatchmaking() {
       socket.off("roomAssigned", handleRoomAssigned);
       socket.off("playerJoined", handlePlayerJoined);
       socket.off("cancelledMatchmaking", handleCancelledMatchmaking);
+      socket.off("matchmakingRejected", handleMatchmakingRejected);
       socket.off("spawnPoint", handleSpawnPoint);
       socket.off("gameStarted", handleGameStarted);
     };
@@ -106,10 +115,12 @@ export function useMatchmaking() {
     if (!socket.connected) socket.connect();
     useRoomStore.getState().setPlayers([]);
     setRoomId(null);
+    setError(null);
     socket.emit("requestMatchmaking", username);
     setIsMatchmaking(true);
     setStatus("Searching...");
-    setTimeout(() => setStatus("Finding opponents..."), 1500);
+    // Only if still searching: a rejection or a found room may have come first.
+    setTimeout(() => setStatus((s) => (s === "Searching..." || s === "Matchmaking..." ? "Finding opponents..." : s)), 1500);
   }, []);
 
   const cancelMatch = useCallback(() => {
@@ -120,5 +131,5 @@ export function useMatchmaking() {
     useRoomStore.getState().setPlayers([]);
   }, []);
 
-  return { status, isMatchmaking, roomId, players, findMatch, cancelMatch };
+  return { status, isMatchmaking, roomId, players, error, findMatch, cancelMatch };
 }

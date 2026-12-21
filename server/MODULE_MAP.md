@@ -3,7 +3,8 @@
 Quick lookup for "which file do I open to fix X." Read this instead of grepping the whole
 codebase. Keep it updated when you add/move functions — it goes stale fast otherwise (the
 previous version of this doc predated canopy/trunk occlusion, lag compensation, and the bot FSM
-rewrite). Login, profiles and Postgres were removed on 2026-12-16.
+rewrite). Supabase login, profiles and Postgres were removed on 2026-12-16; optional accounts
+(`AccountsService`, SQLite) were added on 2026-12-21, see `ARCHITECTURE.md` §3.
 
 ---
 
@@ -11,7 +12,7 @@ rewrite). Login, profiles and Postgres were removed on 2026-12-16.
 
 ```mermaid
 flowchart TB
-  Client(["Client — Socket.io, no login"])
+  Client(["Client — Socket.io, login optional"])
   Gateway["GameGateway
   (@SubscribeMessage handlers)"]
 
@@ -95,7 +96,7 @@ bottom out in `PlayersService`/`PhysicsService`/`Redis`.
 ## Request flow (who calls who)
 
 ```
-Client connects (socket.io, no login)
+Client connects (socket.io, login optional)
   → GameGateway.handleConnection      [src/game/gateway/game.gateway.ts]
       → SocketStateService.add
 
@@ -167,8 +168,8 @@ always in the service it calls, not this file.
 | `handleDebugConnections` / `handlePing`       | `debug:connections` / `ping-check` | same, targeted                                                                                                                          | `SocketStateService.count`                                                                                                                                          |
 | `joinSocketToRoom` (private helper)             | —                                    | `spawnPoint`, `roomAssigned`, `gameStarted` (if room already running), `roomSnapshot`, `playerJoined`                             | `MatchmakingService.enrollPlayer`, `RoomsService.getRoomStart`, `PlayersService.getAllPlayersFromRoom`                                                              |
 
-**There is no auth.** A player is identified by `socket.id`; `socket.username` is the callsign sent
-with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
+**Login is optional.** A player is identified by `socket.id`; `socket.username` is their account name if
+logged in, else the callsign sent with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
 
 **Match duration is 10 minutes** (`gameDurationMs = 10 * 60_000`), not the 60s in earlier builds.
 `gameStarted { startTime, duration }` is broadcast on room creation and re-sent to anyone who

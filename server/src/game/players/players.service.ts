@@ -85,6 +85,7 @@ export class PlayersService {
       assists: Number(data.assists) || 0,
       health: Number(data.health),
       isBot: data.isBot === 'true',
+      accountId: data.accountId ? Number(data.accountId) : undefined,
       // Players persisted before this field existed won't have it in Redis —
       // default to "just hit" so they don't instantly start regenerating.
       lastHitAt: data.lastHitAt ? Number(data.lastHitAt) : Date.now(),

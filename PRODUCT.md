@@ -40,9 +40,9 @@ FSM as real players) is a supporting differentiator.
   (`client/app/forest/[id]/page.tsx`), which renders a React Three Fiber scene with an HUD
   overlay (health, ability cooldown, kill feed, chat, ping, scoreboard).
 - Match lifecycle: land → "Find Match" → lobby fills (real players + trickled-in bots) →
-  10-minute match → game over. Nothing is saved afterward.
-- There is no login and there are no accounts. A player is a socket connection plus a callsign, which
-  defaults to a random `Guest_` name.
+  10-minute match → game over. Results are saved for logged-in players only, and not shown anywhere yet.
+- Accounts are optional (username + password, no email, no password reset). Guests play with a callsign
+  that defaults to a random `Guest_` name; a logged-in player's callsign is their username.
 - In-match key affordances players are taught via lobby tips: Q for invincibility ability,
   C to chat, right-click for the red-dot / ADS scope, canopy-jumping for ambushes, health
   regen when out of combat.
@@ -53,14 +53,15 @@ FSM as real players) is a supporting differentiator.
   Tailwind v4, Radix primitives, framer-motion, GSAP, Zustand, socket.io-client.
   Design work extends this stack rather than choosing one.
 - All client–server traffic is a single socket.io connection multiplexing ~11 event flows. Redis holds
-  per-match state only and is wiped at game over — nothing about a finished match is queryable
-  afterward. There is no database, so do not design lifetime stats, ranks or history.
+  per-match state only and is wiped at game over. Accounts and logged-in players' match results
+  (kills, deaths, assists, score) are kept in SQLite; no endpoint or screen exposes results yet.
 - No horizontal scaling: the server's spatial grid and lag-comp history are single-process
   memory. This caps concurrent load and is a known architectural limit, not a design concern
   directly, but it bounds how many "live players online" style numbers can ever be real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
-- The only player name is a per-match **callsign**, not persisted: a page reload picks a new default.
+- A guest's **callsign** is not persisted: a page reload picks a new default. Names that belong to an
+  account can't be used by guests.
 
 ## Brand Commitments
 
@@ -77,7 +78,7 @@ FSM as real players) is a supporting differentiator.
 
 - Working game client and server; two live deploy origins referenced in code
   (`vynix-kohl.vercel.app`, `zentra-io.vercel.app`).
-- No lifetime player stats exist; kills and deaths are per match only.
+- Match results exist only for logged-in players, from when accounts were added; kills include bots.
 - No testimonials, player-count claims, press, reviews, or benchmark numbers exist — future
   work must not fabricate "N players online", "trusted by", ratings, or similar social proof.
 - Leaderboard and Friends are deliberately unbuilt and shown as "Coming Soon" / post-beta.
@@ -93,7 +94,7 @@ FSM as real players) is a supporting differentiator.
 3. **Feel over spectacle.** The differentiator is fidelity of control and hit-reg, not flashy
    menus. In-match HUD serves readability and reaction time first.
 4. **Honest beta.** Unbuilt features are shown as unbuilt; no fake stats, ranks, or social proof.
-5. **No accounts.** Never ask players to sign up or sign in; the callsign is the only identity.
+5. **Accounts stay optional.** Guests can always play straight away; never put sign-up in front of a match.
 
 ## Accessibility & Inclusion
 
