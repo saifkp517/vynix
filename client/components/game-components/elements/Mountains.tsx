@@ -2,6 +2,7 @@ import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { SimplexNoise } from 'three-stdlib';
+import { MAP_HALF_EXTENT } from '../../../../shared/terrain';
 
 // Mountain Component that creates borders around a square map
 // Wall bottom sits well below the lowest trough (MIN_TERRAIN_HEIGHT -100), so nobody can slip
@@ -9,7 +10,7 @@ import { SimplexNoise } from 'three-stdlib';
 const MOUNTAIN_BASE_Y = -240;
 
 export const Mountains = ({
-  mapSize = 2000,
+  mapSize = MAP_HALF_EXTENT * 4,
   height = 400,
   thickness = 5,
   detail = 64,

@@ -551,23 +551,7 @@ export class BotsService implements OnModuleDestroy {
     );
     if (shieldFacing) cameraDirection = shieldFacing;
 
-    const { nearbySocketIds } = await this.movementService.process(
-      botId,
-      roomId,
-      newPosition,
-      velocity,
-      cameraDirection,
-    );
-
-    for (const id of nearbySocketIds) {
-      server.to(id).emit('playerMoved', {
-        id: botId,
-        username: bot.username,
-        position: newPosition,
-        velocity,
-        cameraDirection,
-      });
-    }
+    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
 
     if (!nearestTarget) return;
 
@@ -670,23 +654,7 @@ export class BotsService implements OnModuleDestroy {
       );
       const cameraDirection = shieldFacing ?? bot.cameraDirection;
 
-      const { nearbySocketIds } = await this.movementService.process(
-        botId,
-        roomId,
-        newPosition,
-        velocity,
-        cameraDirection,
-      );
-
-      for (const id of nearbySocketIds) {
-        server.to(id).emit('playerMoved', {
-          id: botId,
-          username: bot.username,
-          position: newPosition,
-          velocity,
-          cameraDirection,
-        });
-      }
+      await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
 
       const nearestDistance = entities.reduce((min, [id, entity]) => {
         if (id === botId || entity.isDead) return min;
@@ -720,16 +688,7 @@ export class BotsService implements OnModuleDestroy {
     );
     if (restFacing) {
       const still = new Vector3(0, 0, 0);
-      const { nearbySocketIds } = await this.movementService.process(botId, roomId, bot.position, still, restFacing);
-      for (const id of nearbySocketIds) {
-        server.to(id).emit('playerMoved', {
-          id: botId,
-          username: bot.username,
-          position: bot.position,
-          velocity: still,
-          cameraDirection: restFacing,
-        });
-      }
+      await this.movementService.move(server, roomId, { id: botId, username: bot.username }, bot.position, still, restFacing);
     }
 
     if (Date.now() - bot.lastHitAt < BOT_HEAL_START_DELAY_MS) {
@@ -868,16 +827,7 @@ export class BotsService implements OnModuleDestroy {
     position.y = this.terrainService.getHeight(position.x, position.z) + PLAYER_HEIGHT;
 
     const velocity = delta.clone().divideScalar(dt);
-    const { nearbySocketIds } = await this.movementService.process(botId, roomId, position, velocity, bot.cameraDirection);
-    for (const id of nearbySocketIds) {
-      server.to(id).emit('playerMoved', {
-        id: botId,
-        username: bot.username,
-        position,
-        velocity,
-        cameraDirection: bot.cameraDirection,
-      });
-    }
+    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, bot.cameraDirection);
     return { ...bot, position };
   }
 

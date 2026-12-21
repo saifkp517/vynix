@@ -36,6 +36,17 @@ export const MAX_TERRAIN_HEIGHT = 90; // includes MOUND_HEIGHT
 /** Lower bound of terrainHeight (deepest trough floor). */
 export const MIN_TERRAIN_HEIGHT = -100;
 
+/** Distance from the map's centre to the mountain wall on each side. */
+export const MAP_HALF_EXTENT = 500;
+/** Nobody spawns closer to the mountains than this. */
+export const SPAWN_WALL_MARGIN = 15;
+
+/** True if (x, z) is inside the mountains, clear of the wall. */
+export function isInsideMap(x: number, z: number, margin = SPAWN_WALL_MARGIN): boolean {
+  const limit = MAP_HALF_EXTENT - margin;
+  return Math.abs(x) <= limit && Math.abs(z) <= limit;
+}
+
 export const TERRAIN_SEED = 12345;
 
 const BASE_AMPLITUDE = 78;

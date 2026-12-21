@@ -478,7 +478,7 @@ export class CombatService {
 
       // This caller won — emit death events. Deliberately NOT removing the
       // victim from the spatial grid here: grid membership only drives
-      // playerMoved broadcast fan-out (see PhysicsService.getNearbySocketIds),
+      // playerMoved broadcast fan-out (see MovementService.move),
       // not hit detection, and removing them stops the killer's movement
       // updates from reaching the corpse — freezing KillCam on the client
       // mid-chase. Leaving their stale grid entry in place keeps them

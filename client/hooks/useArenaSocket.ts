@@ -18,6 +18,7 @@ import { playSound } from '@/lib/sound';
 import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
 import type { OrbLevel } from '../../shared/mana';
 import { useStatusStore } from '@/lib/status';
+import { removeFromRadar, resetRadar, setRadar } from '@/lib/radar';
 import { usePotionsStore, type EffectName } from '@/lib/potions';
 import type { PotionSpot, PotionType } from '../../shared/potions';
 import { useLevelsStore } from '@/lib/levels';
@@ -120,6 +121,7 @@ export interface UseArenaSocket {
 function resetMatchState() {
   useManaStore.getState().reset();
   resetOrbLevels();
+  resetRadar();
   useStatusStore.getState().reset();
 }
 
@@ -472,8 +474,17 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       addRemotePlayer(id, username);
     };
 
+    // playerOutOfRange — they went too far away for the server to send us their
+    // moves. Opponent hides itself while it has no snapshot, but stays mounted so
+    // its health and shield stay right; their next 'playerMoved' shows it again.
+    const handlePlayerOutOfRange = ({ id }: { id: string }) => {
+      delete playerDataRef.current[id];
+      delete remoteSnapshotRef.current[id];
+    };
+
     const handlePlayerDisconnected = (id: string) => {
       removeRemotePlayer(id);
+      removeFromRadar(id);
       useStatusStore.getState().setHealing(id, false);
       useRoomStore.getState().removePlayer(id);
     };
@@ -515,6 +526,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('hitBlocked', handleHitBlocked);
     socket.on('youHit', handleYouHit);
     socket.on('playerMoved', handlePlayerMoved);
+    socket.on('playerOutOfRange', handlePlayerOutOfRange);
+    socket.on('radar', setRadar);
     socket.on('playerDisconnected', handlePlayerDisconnected);
     socket.on('fireballSpawned', handleFireballSpawned);
     socket.on('fireballExploded', handleFireballExploded);
@@ -554,6 +567,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('hitBlocked', handleHitBlocked);
       socket.off('youHit', handleYouHit);
       socket.off('playerMoved', handlePlayerMoved);
+      socket.off('playerOutOfRange', handlePlayerOutOfRange);
+      socket.off('radar', setRadar);
       socket.off('playerDisconnected', handlePlayerDisconnected);
       socket.off('fireballSpawned', handleFireballSpawned);
       socket.off('fireballExploded', handleFireballExploded);
@@ -622,6 +637,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players
  * roomNotice          | { name, joined }                                | useArenaSocket → useRoomStore.notices (real players only)
  * playerMoved         | { id, position, velocity, cameraDirection }     | useArenaSocket → playerDataRef / remoteSnapshotRef
+ * playerOutOfRange    | { id }                                          | useArenaSocket → clears their transform (Opponent hides)
+ * radar               | [id, x, z][]  (everyone alive, once a second)   | lib/radar → RadarUI, TPP respawn
  * playerDisconnected  | { id }                                         | useArenaSocket → removeRemotePlayer
  * fireballSpawned     | { id, clientId, casterId, origin, velocity,     | useArenaSocket → lib/fireballs (pooled fireballs,
  *                     |   age, t }  (age = seconds already flown)       |   drawn by FireballRenderer); our own cast is

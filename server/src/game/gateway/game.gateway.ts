@@ -32,6 +32,7 @@ import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
 const QUICK_MATCH_MS = 10 * 60_000;
+const RADAR_MS = 1000;
 
 /** What players see of a room (lists, waiting room). Quick matches appear only in the public list. */
 export interface RoomInfo {
@@ -98,6 +99,7 @@ export class GameGateway
 
     afterInit() {
         this.stats.watch(this.server);
+        setInterval(() => this.sendRadars(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
 
@@ -105,6 +107,14 @@ export class GameGateway
         // connections don't survive a server restart. Anything left over from
         // before boot is a ghost — sweep it before accepting new connections.
         void this.roomsService.exclusive(() => this.reconcileGhostPlayers());
+    }
+
+    private sendRadars(): void {
+        for (const roomId of this.started) {
+            this.movementService
+                .sendRadar(this.server, roomId)
+                .catch((err) => console.error(`[Gateway] Radar for room ${roomId} failed:`, err));
+        }
     }
 
     private async reconcileGhostPlayers(): Promise<void> {
@@ -312,7 +322,7 @@ export class GameGateway
         @MessageBody() payload: MovementPayload,
     ) {
         const roomId = this.matchOf(socket, payload?.roomId);
-        if (!roomId) return;
+        if (!roomId || !socket.connected) return; // a move read just after they quit
         const { position, velocity, cameraDirection } = payload;
 
         if (!position || !velocity || !cameraDirection) {
@@ -327,23 +337,14 @@ export class GameGateway
         const vel = new Vector3(velocity.x, velocity.y, velocity.z);
         const cam = new Vector3(cameraDirection.x, cameraDirection.y, cameraDirection.z);
 
-        const { nearbySocketIds } = await this.movementService.process(
-            socket.id,
+        await this.movementService.move(
+            this.server,
             roomId,
+            { id: socket.id, username: socket.username },
             pos,
             vel,
             cam,
         );
-
-        for (const id of nearbySocketIds) {
-            this.server.to(id).emit('playerMoved', {
-                id: socket.id,
-                username: socket.username,
-                position: pos,
-                velocity: vel,
-                cameraDirection: cam,
-            });
-        }
     }
 
     // ─────────────────────── COMBAT ───────────────────────

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Server } from 'socket.io';
 import { Vector3 } from 'three';
 
 import { PlayersService } from '../players/players.service';
@@ -12,31 +13,58 @@ export class MovementService {
   ) {}
 
   /**
-   * Persists the new transform in Redis, updates the in-memory grid, and
-   * returns the socket IDs that should receive the playerMoved broadcast.
-   * The Gateway handles the actual emit.
+   * Applies a move (player or bot): tells everyone nearby, then saves it.
+   *
+   * Only players nearby hear about moves, so when two get too far apart each is
+   * told once ('playerOutOfRange'); otherwise the other would stay frozen where
+   * they were last seen. All of it is sent before the first await: a move sent
+   * after a slow save could arrive after "player left" and bring them back.
    */
-  async process(
-    socketId: string,
+  async move(
+    server: Server,
     roomId: string,
+    mover: { id: string; username: string },
     position: Vector3,
     velocity: Vector3,
     cameraDirection: Vector3,
-  ): Promise<{ nearbySocketIds: string[] }> {
-    await this.playersService.updatePlayerInRoom(roomId, socketId, {
-      position,
-      velocity,
-      cameraDirection,
+  ): Promise<void> {
+    const { nearby, entered, left } = this.physicsService.updatePlayerCell(roomId, mover.id, position);
+    this.physicsService.recordPosition(mover.id, position);
+
+    for (const id of left) {
+      server.to(id).emit('playerOutOfRange', { id: mover.id });
+      server.to(mover.id).emit('playerOutOfRange', { id });
+    }
+    for (const id of nearby) {
+      server.to(id).emit('playerMoved', { ...mover, position, velocity, cameraDirection });
+    }
+
+    await this.playersService.updatePlayerInRoom(roomId, mover.id, { position, velocity, cameraDirection });
+    await Promise.all(entered.map((id) => this.introduce(server, roomId, id, mover.id)));
+  }
+
+  /** Shows `to` where `id` is now: someone standing still (a healing bot) sends no moves of their own. */
+  private async introduce(server: Server, roomId: string, id: string, to: string): Promise<void> {
+    const player = await this.playersService.getPlayerFromRoom(roomId, id);
+    if (!player || player.isDead || !this.physicsService.areNearby(roomId, to, id)) return;
+    server.to(to).emit('playerMoved', {
+      id,
+      username: player.username,
+      position: player.position,
+      velocity: player.velocity,
+      cameraDirection: player.cameraDirection,
     });
+  }
 
-    const nearbySocketIds = this.physicsService.updatePlayerCell(
-      roomId,
-      socketId,
-      position,
-    );
-
-    this.physicsService.recordPosition(socketId, position);
-
-    return { nearbySocketIds };
+  /**
+   * Everyone alive in the room, for the radar: the only thing players hear about
+   * those too far away for 'playerMoved'. Whole units, [id, x, z], to stay small.
+   */
+  async sendRadar(server: Server, roomId: string): Promise<void> {
+    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    const dots = Object.entries(players)
+      .filter(([, p]) => !p.isDead)
+      .map(([id, p]) => [id, Math.round(p.position.x), Math.round(p.position.z)]);
+    server.to(roomId).emit('radar', dots);
   }
 }

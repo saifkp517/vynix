@@ -37,6 +37,7 @@ const CORRECTION_RATE = 6;
 // if the server hasn't sent anything for this long, stop trusting our own
 // extrapolated velocity and just hold position instead of drifting away
 const MAX_DEAD_RECKON_MS = 600;
+const OUT_OF_RANGE_Y = -10000;
 
 interface Snapshot {
   position: Vector3;
@@ -223,6 +224,13 @@ export const Opponent = ({
       const correction = Math.min(1, CORRECTION_RATE * delta);
       currentPosition.current.lerp(extrapolatedTarget, correction);
       currentVelocity.current.lerp(snap.velocity, correction);
+    } else if (initializedRef.current && !dead) {
+      // Out of range: wait far below the map, where nothing is drawn or heard,
+      // until the next snapshot places us afresh.
+      currentPosition.current.set(0, OUT_OF_RANGE_Y, 0);
+      currentVelocity.current.set(0, 0, 0);
+      initializedRef.current = false;
+      aimTargets.delete(userId);
     }
 
     // Expose the rendered (dead-reckoned) transform to touch aim assist; the

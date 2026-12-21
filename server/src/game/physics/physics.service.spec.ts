@@ -14,6 +14,7 @@ import {
   TERRACE_STEP,
   climbStep,
   isGentleGround,
+  isInsideMap,
   terrainHeight,
 } from '../../../../shared/terrain';
 
@@ -227,6 +228,23 @@ describe('spawns and climbing on the real map', () => {
       const top = terrainHeight(x0 + dx * 16, z0 + dz * 16);
       expect(top - base).toBeGreaterThan(TERRACE_STEP - 2);
       expect(highestGroundReached).toBeLessThan(top - 4);
+    }
+  });
+});
+
+describe('spawn limits', () => {
+  it('counts only spots clear of the mountain walls (500 each way) as inside', () => {
+    expect(isInsideMap(0, 0)).toBe(true);
+    expect(isInsideMap(485, -485)).toBe(true);
+    expect(isInsideMap(486, 0)).toBe(false);
+    expect(isInsideMap(0, -650)).toBe(false);
+  });
+
+  it('spawns everyone inside', () => {
+    const physics = new PhysicsService(noPlayers, stubTerrain(terrainHeight));
+    for (let i = 0; i < 300; i++) {
+      const p = physics.randomSpawnPoint();
+      expect(isInsideMap(p.x, p.z)).toBe(true);
     }
   });
 });

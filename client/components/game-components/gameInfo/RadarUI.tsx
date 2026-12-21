@@ -1,6 +1,9 @@
 import React, { RefObject, useEffect, useRef, useState } from "react";
 import { Vector3 } from "three";
 import { useIsTouch } from "@/hooks/useIsTouch";
+import { radarPositions } from "@/lib/radar";
+import { closeness, pickShown } from "@/lib/radarDots";
+import { useStatusStore } from "@/lib/status";
 
 
 interface RadarUIProps {
@@ -10,10 +13,15 @@ interface RadarUIProps {
   cameraDirectionRef: RefObject<Vector3>;
 }
 interface player { playerId: string; x: number; y: number; distance: number; }
+/** A drawn dot; `alpha` fades it in and out. */
+interface dot extends player { alpha: number; }
+
+const FADE_MS = 250;
 
 // Scratch vectors reused every frame so the rAF loop doesn't allocate.
 const toPlayerScratch = new Vector3();
 const facingScratch = new Vector3();
+const farScratch = new Vector3();
 
 export const RadarUI: React.FC<RadarUIProps> = ({
   myPlayerId,
@@ -85,7 +93,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
     return { x, y };
   };
 
-  const [radarPlayers, setRadarPlayers] = useState<player[]>([]);
+  const [radarPlayers, setRadarPlayers] = useState<dot[]>([]);
 
   // The enemy dot must rotate around the radar the instant the player's
   // mouse rotates the camera — that facing update happens every rendered
@@ -97,23 +105,47 @@ export const RadarUI: React.FC<RadarUIProps> = ({
   // smoothly around the center as you look around.
   useEffect(() => {
     let frameId: number;
+    let shown: Set<string> = new Set();
+    let dots = new Map<string, dot>();
+    let lastTick = performance.now();
 
     const tick = () => {
+      const now = performance.now();
+      const fade = (now - lastTick) / FADE_MS;
+      lastTick = now;
       const myPosition = myPositionRef.current;
       const cameraDirection = cameraDirectionRef.current;
       const data = playerDataRef.current;
 
       if (myPosition && cameraDirection && data) {
+        const toDot = (id: string, position: Vector3): player => {
+          const angle = calculateAngleToPlayer(position, myPosition, cameraDirection);
+          const distance = calculateDistanceToPlayer(position, myPosition);
+          const { x, y } = angleDistanceToRadarCoords(angle, distance);
+          return { playerId: id, x, y, distance };
+        };
+        // Live positions for players nearby, the once-a-second ones for the rest.
         const players = Object.entries(data)
           .filter(([id]) => id !== myPlayerId)
-          .map(([id, entry]) => {
-            const angle = calculateAngleToPlayer(entry.position, myPosition, cameraDirection);
-            const distance = calculateDistanceToPlayer(entry.position, myPosition);
-            const { x, y } = angleDistanceToRadarCoords(angle, distance);
-            return { playerId: id, x, y, distance };
-          });
+          .map(([id, entry]) => toDot(id, entry.position));
+        for (const { id, x, z } of radarPositions()) {
+          if (id === myPlayerId || data[id]) continue;
+          players.push(toDot(id, farScratch.set(x, myPosition.y, z)));
+        }
 
-        setRadarPlayers(players);
+        shown = pickShown(players, shown, useStatusStore.getState().kingId);
+        const next = new Map<string, dot>();
+        for (const p of players) {
+          const old = dots.get(p.playerId)?.alpha ?? 0;
+          const alpha = shown.has(p.playerId) ? Math.min(1, old + fade) : old - fade;
+          if (alpha > 0) next.set(p.playerId, { ...p, alpha });
+        }
+        // Dead or gone: fade out where they were.
+        for (const [id, d] of dots) {
+          if (!players.some((p) => p.playerId === id) && d.alpha > fade) next.set(id, { ...d, alpha: d.alpha - fade });
+        }
+        dots = next;
+        setRadarPlayers([...dots.values()]);
       }
 
       frameId = requestAnimationFrame(tick);
@@ -221,23 +253,28 @@ export const RadarUI: React.FC<RadarUIProps> = ({
         />
 
         {/* Other players */}
-        {radarPlayers.map(({ playerId, x, y }) => (
-          <div
-            key={playerId}
-            className={`absolute w-0.5 h-0.5 bg-red-500 rounded-full border border-red-300
-           before:absolute before:inset-0 before:rounded-full before:bg-red-500 before:animate-ping ${
-             isTouch
-               ? 'shadow-[0_0_6px_2px_rgba(255,0,0,0.9)] before:shadow-[0_0_8px_3px_rgba(255,0,0,0.8)]'
-               : 'shadow-[0_0_15px_5px_rgba(255,0,0,0.9),0_0_30px_10px_rgba(255,0,0,0.6),0_0_45px_15px_rgba(255,0,0,0.3)] before:shadow-[0_0_20px_8px_rgba(255,0,0,0.8)]'
-           }`}
-            style={{
-              left: radius + x - 6,
-              top: radius + y - 6,
-            }}
-          />
-
-
-        ))}
+        {radarPlayers.map(({ playerId, x, y, distance, alpha }) => {
+          // Big and bright up close, a faint speck far away.
+          const near = closeness(distance);
+          const size = isTouch ? 2 + 4 * near : 3 + 7 * near;
+          const glow = isTouch ? 2 + 5 * near : 3 + 12 * near;
+          return (
+            <div
+              key={playerId}
+              className="absolute bg-red-500 rounded-full border border-red-300
+             before:absolute before:inset-0 before:rounded-full before:bg-red-500 before:animate-ping"
+              style={{
+                width: size,
+                height: size,
+                // Centred on the spot. The ring's border is inside the radar's own box.
+                left: radius - 2 + x - size / 2,
+                top: radius - 2 + y - size / 2,
+                opacity: alpha * (0.6 + 0.4 * near),
+                boxShadow: `0 0 ${glow}px ${glow / 3}px rgba(255,0,0,0.8)`,
+              }}
+            />
+          );
+        })}
 
         {/* Range indicator */}
         {!isTouch && (

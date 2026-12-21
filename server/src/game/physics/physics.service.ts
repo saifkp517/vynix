@@ -17,7 +17,7 @@ import {
   TRUNK_COLLIDER_HEIGHT,
   TRUNK_COLLIDER_RADIAL_SCALE,
 } from '../../../../shared/treeConstants';
-import { isGentleGround, terrainRayDistance, MAX_TERRAIN_HEIGHT } from '../../../../shared/terrain';
+import { isGentleGround, isInsideMap, terrainRayDistance, MAX_TERRAIN_HEIGHT } from '../../../../shared/terrain';
 
 type Grid = Map<string, Set<string>>;
 
@@ -642,24 +642,51 @@ export class PhysicsService {
   }
 
   /**
-   * Removes the socket from its current cell, inserts it at the new position,
-   * and returns nearby socket IDs (excluding self) for broadcast. Cells are
-   * namespaced by roomId so proximity never leaks across rooms.
+   * Moves the socket to the cell at its new position and returns who is nearby
+   * (excluding self) for broadcast, plus who just came into or went out of
+   * range because of this move. Cells are namespaced by roomId so proximity
+   * never leaks across rooms.
    */
-  updatePlayerCell(roomId: string, socketId: string, position: Vector3): string[] {
-    for (const [key, set] of this.grid) {
-      if (set.has(socketId)) {
-        set.delete(socketId);
-        if (set.size === 0) this.grid.delete(key);
-        break;
-      }
+  updatePlayerCell(
+    roomId: string,
+    socketId: string,
+    position: Vector3,
+  ): { nearby: string[]; entered: string[]; left: string[] } {
+    const cellKey = this.getCellKey(roomId, position);
+    const oldKey = this.cellOf(socketId);
+    if (oldKey === cellKey) {
+      return { nearby: this.getNearbySocketIds(roomId, socketId, cellKey), entered: [], left: [] };
     }
 
-    const cellKey = this.getCellKey(roomId, position);
+    // Nobody to compare with on a first placement in this room.
+    const before = oldKey?.startsWith(`${roomId}:`) ? this.getNearbySocketIds(roomId, socketId, oldKey) : null;
+    if (oldKey) this.dropFromCell(oldKey, socketId);
     if (!this.grid.has(cellKey)) this.grid.set(cellKey, new Set());
     this.grid.get(cellKey)!.add(socketId);
 
-    return this.getNearbySocketIds(roomId, socketId, cellKey);
+    const nearby = this.getNearbySocketIds(roomId, socketId, cellKey);
+    return {
+      nearby,
+      entered: before ? nearby.filter((id) => !before.includes(id)) : [],
+      left: before ? before.filter((id) => !nearby.includes(id)) : [],
+    };
+  }
+
+  /** True if the two are close enough to be sent each other's movement. */
+  areNearby(roomId: string, a: string, b: string): boolean {
+    const key = this.cellOf(a);
+    return !!key?.startsWith(`${roomId}:`) && this.getNearbySocketIds(roomId, a, key).includes(b);
+  }
+
+  private cellOf(socketId: string): string | undefined {
+    for (const [key, set] of this.grid) if (set.has(socketId)) return key;
+    return undefined;
+  }
+
+  private dropFromCell(key: string, socketId: string): void {
+    const set = this.grid.get(key);
+    set?.delete(socketId);
+    if (set?.size === 0) this.grid.delete(key);
   }
 
   /** Drops a removed room's cells (bots never disconnect, so they'd stay). */
@@ -669,14 +696,8 @@ export class PhysicsService {
 
   removeFromGrid(socketId: string): void {
     this.clearPositionHistory(socketId);
-
-    for (const [key, set] of this.grid) {
-      if (set.has(socketId)) {
-        set.delete(socketId);
-        if (set.size === 0) this.grid.delete(key);
-        return;
-      }
-    }
+    const key = this.cellOf(socketId);
+    if (key) this.dropFromCell(key, socketId);
   }
 
   // ── Position history (lag compensation) ─────────────────────────────────────
@@ -765,7 +786,7 @@ export class PhysicsService {
       const extent = PhysicsService.SPAWN_HALF_EXTENT * (1 + Math.floor(attempt / 100));
       const x = (Math.random() * 2 - 1) * extent;
       const z = (Math.random() * 2 - 1) * extent;
-      if (isGentleGround(x, z, 4)) return this.groundPoint(x, z);
+      if (isInsideMap(x, z) && isGentleGround(x, z, 4)) return this.groundPoint(x, z);
     }
     return this.groundPoint(0, 0);
   }

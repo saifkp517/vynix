@@ -41,11 +41,9 @@ const RemoteOpponents: React.FC<Props> = ({
   return (
     <>
       {playerIds.map((id) => {
-        const data = playerDataRef.current[id];
-        // dead players stay mounted on purpose: unmounting here would cut the
-        // death explosion off. useArenaSocket cleans them up once it's done.
-        if (!data) return null;
-
+        // Dead and out-of-range players stay mounted on purpose: unmounting would
+        // cut the death explosion off, or lose their health and shield.
+        // useArenaSocket removes them; Opponent hides while out of range.
         return (
           <Opponent
             key={id}

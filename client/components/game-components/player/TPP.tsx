@@ -22,7 +22,7 @@ import {
     setLocalPlayerPosition,
     takeKnockback,
 } from '@/lib/fireballs';
-import { climbStep, isGentleGround } from '../../../../shared/terrain';
+import { climbStep, isGentleGround, isInsideMap } from '../../../../shared/terrain';
 
 //hooks
 import { useAudioListener } from '@/hooks/useAudioListener';
@@ -44,6 +44,8 @@ import {
     isShielding,
     setInputDead,
 } from '@/lib/input';
+import socket from '@/lib/socket';
+import { radarPositions } from '@/lib/radar';
 import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
@@ -229,15 +231,18 @@ const Player: React.FC<PlayerProps> = ({
 
         const interval = setInterval(() => {
             if (lastState && !playerDeadRef.current) {
-                const otherPlayerList = Object.values(otherPlayers.current);
-                console.log("Respawning player, other players:", otherPlayerList);
+                // Everyone in the match: live positions nearby, the radar's for the rest.
+                const others = Object.values(otherPlayers.current).map((p) => ({ x: p.position.x, z: p.position.z }));
+                for (const { id, x, z } of radarPositions()) {
+                    if (id !== socket.id && !otherPlayers.current[id]) others.push({ x, z });
+                }
                 const MIN_DISTANCE = 100;
                 const MAX_DISTANCE = 200;
-                const MAX_ATTEMPTS = 30;
+                const MAX_ATTEMPTS = 200;
 
                 const getValidSpawn = () => {
                     for (let i = 0; i < MAX_ATTEMPTS; i++) {
-                        const base = otherPlayerList[Math.floor(Math.random() * otherPlayerList.length)]?.position;
+                        const base = others[Math.floor(Math.random() * others.length)];
                         if (!base) continue;
 
                         const angle = Math.random() * Math.PI * 2;
@@ -246,15 +251,14 @@ const Player: React.FC<PlayerProps> = ({
                         const offsetZ = Math.sin(angle) * distance;
                         const newX = base.x + offsetX;
                         const newZ = base.z + offsetZ;
-                        const newY = getGroundHeight(newX, newZ) + playerHeight;
 
-                        const candidate = new Vector3(newX, newY, newZ);
-
+                        // Never beyond the mountains.
+                        if (!isInsideMap(newX, newZ)) continue;
                         // Only on a plateau or a trough floor, never on a cliff face.
                         if (!isGentleGround(newX, newZ, 4)) continue;
 
-                        const safe = otherPlayerList.every(p => p.position.distanceTo(candidate) >= MIN_DISTANCE);
-                        if (safe) return candidate;
+                        const safe = others.every((p) => Math.hypot(p.x - newX, p.z - newZ) >= MIN_DISTANCE);
+                        if (safe) return new Vector3(newX, getGroundHeight(newX, newZ) + playerHeight, newZ);
                     }
                     // Nobody to spawn near (or no luck): the first gentle ground found
                     // walking outwards from the middle of the map.
