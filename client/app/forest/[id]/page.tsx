@@ -366,7 +366,6 @@ const Game: React.FC = () => {
                   {!gameOver && !isTouch && <PointerLockControls ref={controlsRef} />}
                   <PlayerWithGroundHeight
                     obstacles={obstacles.current}
-                    otherPlayers={playerDataRef}
                     listenerRef={listenerRef}
                   />
                   <RemoteOpponents

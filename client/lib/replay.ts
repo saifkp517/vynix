@@ -4,6 +4,7 @@ import type { StreakLevel } from "../../shared/levels";
 import type { OrbLevel } from "../../shared/mana";
 import { EFFECT_NAMES, POTION_COLOR, type EffectName, type PotionBox } from "../../shared/potions";
 import type { Role } from "../../shared/roles";
+import type { Team, TeamScores } from "../../shared/teams";
 import {
   REPLAY_SAMPLE_MS,
   REPLAY_VERSION,
@@ -151,6 +152,7 @@ export function poseAt({ at, values }: Track, t: number, out: Pose): boolean {
 export interface PlayerState {
   /** Missing in recordings made before roles existed. */
   role?: Role;
+  team?: Team;
   present: boolean;
   dead: boolean;
   /** Died while being watched (not skipped over): plays the death burst. */
@@ -178,6 +180,8 @@ export interface MatchState {
   levels: Record<string, StreakLevel>;
   healing: Record<string, true>;
   kingId: string | null;
+  /** Null unless the match was played in teams. */
+  teamScores: TeamScores | null;
   orbs: Record<string, OrbLevel>;
   /** Old recordings mark a taken box unavailable and later refill it. */
   spots: (PotionBox & { available?: boolean })[];
@@ -186,7 +190,7 @@ export interface MatchState {
 }
 
 export const emptyState = (): MatchState => ({
-  players: {}, kills: [], levels: {}, healing: {}, kingId: null, orbs: {}, spots: [], effects: {},
+  players: {}, kills: [], levels: {}, healing: {}, kingId: null, teamScores: null, orbs: {}, spots: [], effects: {},
 });
 
 const newPlayer = (): PlayerState => ({
@@ -201,7 +205,7 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
   };
   switch (name) {
     case "playerJoined":
-      s.players[p.id] = { ...newPlayer(), health: p.health ?? 100, role: p.role };
+      s.players[p.id] = { ...newPlayer(), health: p.health ?? 100, role: p.role, team: p.team };
       break;
     case "playerLeft":
       edit(p.id, () => ({ present: false }));
@@ -239,6 +243,9 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
       break;
     case "kingChanged":
       s.kingId = p.id ?? null;
+      break;
+    case "teamScores":
+      s.teamScores = p;
       break;
     case "orbLevel":
       s.orbs[p.id] = p.level;

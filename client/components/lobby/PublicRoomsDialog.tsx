@@ -98,7 +98,7 @@ function RoomList({ onJoin }: { onJoin: (roomId: string) => Promise<void> }) {
                 {isQuick(room) ? "Quick match" : room.hostName ? `${room.hostName}’s room` : "Open room"}
                 <span className="ml-2 text-xs tabular-nums text-neutral-400">{room.roomId}</span>
               </p>
-              <p className="text-[11px] text-neutral-400">{statusOf(room)}</p>
+              <p className="text-[11px] text-neutral-400">{room.mode === "teams" && "Teams · "}{statusOf(room)}</p>
             </div>
             <span className="text-xs tabular-nums text-neutral-300">{countOf(room)}</span>
             <button type="button" disabled={busy || full} onClick={() => join(room.roomId)} className={SMALL}>

@@ -80,13 +80,14 @@ Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceServ
 | `friends:add` | `{ username }` | accepts instead if they already asked you |
 | `friends:accept` / `friends:remove` | `{ accountId }` | remove also declines and cancels |
 | `rooms:list` | — | public player-made rooms and running quick matches (these carry `botCount`); the client polls every 3 s while the list is open |
-| `rooms:create` | `{ minutes, visibility }` | logged-in only, one hosted room per account |
+| `rooms:create` | `{ minutes, visibility, mode }` | logged-in only, one hosted room per account; `mode` is `ffa` (default) or `teams` |
 | `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests. For a quick match the reply's `room` is null and the client goes straight in |
 | `match:status` | `{ roomId }` | `in`, `running` (without you) or `ended`; the match page asks on load and, if you're out, says so and returns to the lobby (`useMatchLost`) |
-| `rooms:start` / `rooms:leave` | — | start: host only, 2+ players |
+| `rooms:setTeam` | `{ team }` | switch sides in the waiting room of a teams room; refused when that side is full or the match has started |
+| `rooms:start` / `rooms:leave` | — | start: host only, 2+ players, and in teams at least one on each side |
 
 **Pushed by the server:** `friends:changed` (reload the list), `roomUpdated { room }` (new host),
-`roomClosed { message }`, `roomNotice { name, joined }` (a real player joined or left; never bots). `roomAssigned` carries `room` for player-made rooms only; the client then shows
+`roomClosed { message }`, `teamChanged { id, team }`, `roomNotice { name, joined }` (a real player joined or left; never bots). `roomAssigned` carries `room` for player-made rooms only; the client then shows
 a waiting room and goes to the match on `gameStarted`.
 
 - Logged-in players stay connected in the lobby (`useLobbyConnection`); guests connect when needed.
@@ -100,6 +101,25 @@ a waiting room and goes to the match on `gameStarted`.
   waiting room closes and a running match continues without a host. Unstarted rooms close after 30 minutes.
 - Limits and their load-test numbers are in `rooms.constants.ts`.
 
+### Teams
+
+Chosen by the host of a player-made room, or in the menu for a quick match (`requestMatchmaking { username, mode }`;
+only quick matches of the same mode are joined). The room's `mode` is in `roomMeta`. The rules both sides share are in `shared/teams.ts`.
+
+- A player's `team` (`blue` or `orange`, up to 10 each) is stored with the player and sent in `playerJoined`.
+  Without teams it is undefined and `sameTeam` is always false, so the same combat code serves both modes.
+- Newcomers join the side with fewer real players; if even, the losing one. Sides are fixed once the match starts.
+- **Bots** (quick matches) fill each side to 3, or to the bigger side's number of real players. `BotsService.balanceTeams`
+  runs when a real player joins or leaves: a surplus bot goes on the next tick, a missing one joins after the usual delay.
+  Bots are only ever told about enemies, so they never chase, shoot or flee from teammates.
+- **No friendly fire:** direct hits skip teammates (`FireballService`), and so do blasts, pushes and poison
+  (`CombatService.resolveExplosion`). The attacker's team travels with the attack, so it holds after they leave.
+- **Points:** `CombatService` adds each player's points to their team's total, which outlives the player. It sends
+  `teamScores { blue, orange }` at the start, on every change and to late joiners; `gameOver` carries the final totals. Equal is a draw.
+- **Places:** `PhysicsService.teamStartPositions` starts the sides opposite each other. `getRespawnPosition` brings a
+  player back near a living teammate and away from enemies, or 100+ units from everyone. The client uses the
+  position in `playerRespawned`; it no longer picks its own.
+
 ---
 
 ## 4. The socket event contract (this *is* the connection)
@@ -112,7 +132,7 @@ shape) is the single most common way client and server silently stop talking to 
 
 | Event                       | Payload                                                                                          | Client emit site                              | Server handler                                                              |
 | --------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------- | --------------------------------------------------------------------------- |
-| `requestMatchmaking`      | `username: string`                                                                             | `app/page.tsx`                              | `GameGateway.handleRequestMatchmaking`                                    |
+| `requestMatchmaking`      | `{ username, mode }`; older pages send just the name                                                                             | `app/page.tsx`                              | `GameGateway.handleRequestMatchmaking`                                    |
 | `cancelMatchmaking`       | —                                                                                               | `app/page.tsx`                              | `GameGateway.handleCancelMatchmaking`                                     |
 | `updatePositionAndCamera` | `{ position, velocity, cameraDirection, roomId }` — **one object**, not positional args | `components/game-components/player/TPP.tsx` | `GameGateway.handleUpdatePositionAndCamera`                               |
 | `playerWalking`           | `{ userId }`                                                                                   | `player/TPP.tsx`                            | `GameGateway.handlePlayerWalking` (pure relay)                            |
@@ -197,10 +217,10 @@ Client                                          Server
 useMatchmaking.findMatch: socket.connect()
                                           ──────► GameGateway.handleConnection
                                                     set fallback name, SocketStateService.add
-socket.emit('requestMatchmaking', username)
+socket.emit('requestMatchmaking', { username, mode })
                                           ──────► GameGateway.handleRequestMatchmaking
                                                     emit 'searchingForMatch'
-                                                    RoomsService.findAvailableRoom()
+                                                    RoomsService.findAvailableRoom(mode)
                                                       ├─ room exists → joinSocketToRoom (below)
                                                       └─ none → addToWaitPool
                                                            poolCount < 1 (MIN_PLAYERS_TO_START)?

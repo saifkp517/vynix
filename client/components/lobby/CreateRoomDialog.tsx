@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Globe, Loader2, Lock } from "lucide-react";
+import { Globe, Loader2, Lock, Swords, Users } from "lucide-react";
 import { errorText } from "@/lib/lobby";
+import type { RoomMode } from "../../../shared/teams";
 import { LobbyDialog, PRIMARY, RING } from "./LobbyDialog";
 
 // Must match CUSTOM_DURATIONS_MIN in server/src/game/rooms/rooms.constants.ts.
@@ -22,10 +23,11 @@ export function CreateRoomDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onCreate: (minutes: number, visibility: "public" | "private") => Promise<void>;
+  onCreate: (minutes: number, visibility: "public" | "private", mode: RoomMode) => Promise<void>;
 }) {
   const [minutes, setMinutes] = useState(10);
   const [visibility, setVisibility] = useState<"public" | "private">("public");
+  const [mode, setMode] = useState<RoomMode>("ffa");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,7 +35,7 @@ export function CreateRoomDialog({
     setBusy(true);
     setError(null);
     try {
-      await onCreate(minutes, visibility);
+      await onCreate(minutes, visibility, mode);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -44,6 +46,18 @@ export function CreateRoomDialog({
   return (
     <LobbyDialog open={open} title="Create a room" onClose={onClose}>
       <div className="space-y-5">
+        <div role="group" aria-label="Mode">
+          <p className="mb-2 text-xs text-neutral-300">Mode</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" aria-pressed={mode === "ffa"} onClick={() => setMode("ffa")} className={option(mode === "ffa")}>
+              <Swords className="mx-auto mb-1 h-4 w-4" />Free for all
+            </button>
+            <button type="button" aria-pressed={mode === "teams"} onClick={() => setMode("teams")} className={option(mode === "teams")}>
+              <Users className="mx-auto mb-1 h-4 w-4" />Teams
+            </button>
+          </div>
+        </div>
+
         <div role="group" aria-label="Match length">
           <p className="mb-2 text-xs text-neutral-300">Match length</p>
           <div className="grid grid-cols-4 gap-2">

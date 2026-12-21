@@ -15,6 +15,7 @@ import {
   type ReplayLine,
 } from '../../../shared/replay';
 import { type Role } from '../../../shared/roles';
+import { type Team } from '../../../shared/teams';
 
 interface Vec {
   x: number;
@@ -30,6 +31,7 @@ export interface ReplayPlayer {
   cameraDirection?: Vec;
   health: number;
   role?: Role;
+  team?: Team;
 }
 
 export interface ReplayStart {
@@ -164,7 +166,7 @@ export class ReplaysService {
       const header: ReplayHeader = { v: REPLAY_VERSION, matchId: match.matchId, kind: match.kind, startedAt, plannedMs };
       recording.lines.push(JSON.stringify(header));
       for (const p of match.players) {
-        this.line(recording, ['e', 0, 'playerJoined', { id: p.id, username: p.username, health: p.health, role: p.role }]);
+        this.line(recording, ['e', 0, 'playerJoined', { id: p.id, username: p.username, health: p.health, role: p.role, team: p.team }]);
         this.moved(roomId, p, p.position, p.cameraDirection);
       }
       this.timer ??= setInterval(() => this.sample(), REPLAY_SAMPLE_MS).unref();

@@ -3,7 +3,10 @@
 import React, { useEffect, useRef } from 'react';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
-import { sortByScore } from './sortByScore';
+import { standings } from './sortByScore';
+import { TeamHeading } from './TeamHeading';
+import { useMyTeam } from '@/lib/teams';
+import { leadingTeam } from '../../../../shared/teams';
 
 interface GameOverScreenProps {
   currentUserId: string | null;
@@ -13,8 +16,14 @@ interface GameOverScreenProps {
 const COLUMNS = 'grid grid-cols-[2rem_1fr_4rem_3rem_3rem_3rem] items-center gap-2 px-3';
 
 const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }) => {
-  const players = sortByScore(useRoomStore((s) => s.players));
-  const place = players.findIndex((p) => p.socketId === currentUserId) + 1;
+  const players = useRoomStore((s) => s.players);
+  const teamScores = useRoomStore((s) => s.teamScores);
+  const myTeam = useMyTeam();
+  const groups = standings(players, myTeam);
+  const place = groups[0].players.findIndex((p) => p.socketId === currentUserId) + 1;
+
+  const winner = teamScores && leadingTeam(teamScores);
+  const title = !myTeam || !teamScores ? 'Game Over' : !winner ? 'Draw' : winner === myTeam ? 'Your team won' : 'Your team lost';
 
   // Focus the panel, not the button: a player still holding Space to jump would
   // otherwise exit before seeing the scores.
@@ -31,10 +40,10 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
         aria-labelledby="game-over-title"
         className="w-full max-w-md rounded-2xl border border-white/10 bg-neutral-900/90 p-6 text-white outline-none"
       >
-        <h1 id="game-over-title" className="text-center text-2xl font-semibold">Game Over</h1>
+        <h1 id="game-over-title" className="text-center text-2xl font-semibold">{title}</h1>
         {place > 0 && (
           <p className="mt-1 text-center text-sm text-neutral-400">
-            You finished {place} of {players.length}
+            You finished {place} of {groups[0].players.length}{myTeam && ' on your team'}
           </p>
         )}
 
@@ -47,7 +56,10 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
           <span className="text-right">Deaths</span>
         </div>
         <ol className="max-h-[50vh] space-y-1 overflow-y-auto">
-          {players.map((player, index) => {
+          {groups.map(({ team, players: ranked }) => (
+            <React.Fragment key={team ?? 'all'}>
+          {team && <li><TeamHeading team={team} mine={team === myTeam} points={teamScores?.[team] ?? 0} /></li>}
+          {ranked.map((player, index) => {
             const isYou = player.socketId === currentUserId;
             return (
               <li
@@ -66,6 +78,8 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
               </li>
             );
           })}
+            </React.Fragment>
+          ))}
         </ol>
 
         <button

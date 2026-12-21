@@ -12,6 +12,7 @@ import { FriendsDialog } from "@/components/lobby/FriendsDialog";
 import { CreateRoomDialog } from "@/components/lobby/CreateRoomDialog";
 import { PublicRoomsDialog } from "@/components/lobby/PublicRoomsDialog";
 import { WaitingRoom } from "@/components/lobby/WaitingRoom";
+import { ModePicker } from "@/components/lobby/ModePicker";
 import { RolePicker } from "@/components/lobby/RolePicker";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { SensitivitySlider } from "@/components/settings/SensitivitySlider";
@@ -87,11 +88,12 @@ function GameLoadoutMenuInner() {
     createRoom,
     joinRoom,
     startRoom,
+    setTeam,
     leaveRoom,
   } = useMatchmaking();
 
-  const { username, setUsername, setDerivedUsername, restoreRole } = usePlayerStore();
-  useEffect(() => { restoreRole(); }, [restoreRole]);
+  const { username, setUsername, setDerivedUsername, restoreChoices } = usePlayerStore();
+  useEffect(() => { restoreChoices(); }, [restoreChoices]);
 
   const { account, restore, logout } = useAccountStore();
   const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null);
@@ -205,6 +207,7 @@ function GameLoadoutMenuInner() {
               enterFullscreenOnTouch();
               return startRoom();
             }}
+            onSetTeam={setTeam}
             onLeave={leaveRoom}
           />
         ) : inLobby ? (
@@ -267,6 +270,7 @@ function GameLoadoutMenuInner() {
               </div>
 
               <RolePicker disabled={isMatchMaking} />
+              <ModePicker disabled={isMatchMaking} />
 
               {/* Matchmaking Button */}
               <button

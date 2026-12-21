@@ -212,7 +212,7 @@ export class PotionsService implements OnModuleDestroy {
     const current = this.poisoned.get(victimId);
     this.poisoned.set(victimId, {
       roomId,
-      by: { id: by.id, username: by.username, isBot: by.isBot },
+      by: { id: by.id, username: by.username, isBot: by.isBot, team: by.team },
       until: now + POISON_DURATION_MS,
       // A new hit restarts the time, not the beat: fast hits can't hold the damage back.
       nextTickAt: current?.nextTickAt ?? now + POISON_TICK_MS,

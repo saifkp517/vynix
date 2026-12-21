@@ -3,6 +3,9 @@ export const BOT_ID_PREFIX =
   botNodeEnv === 'dev' ? 'bot-' : 'Guest_';
 
 export const BOT_FILL_TARGET = 5;
+// Quick matches in teams: bots fill each side up to this many, or to the size of
+// the bigger side's real players once there are more of those.
+export const BOT_TEAM_FILL_TARGET = 3;
 
 // Server-side room loop. Movement/state transitions run on every tick now
 // (see BotsService.tickBot) — only fresh target *acquisition* while idle is

@@ -29,7 +29,7 @@ import {
 } from '@/lib/fireballs';
 import { STOMP_COOLDOWN_MS, STOMP_LEVEL_RADIUS, STOMP_MANA_COST, STOMP_RADIUS } from '../../../../shared/roles';
 import { distancePower } from '../../../../shared/distancePower';
-import { climbStep, isGentleGround, isInsideMap } from '../../../../shared/terrain';
+import { climbStep } from '../../../../shared/terrain';
 
 //hooks
 import { useAudioListener } from '@/hooks/useAudioListener';
@@ -51,8 +51,6 @@ import {
     isShielding,
     setInputDead,
 } from '@/lib/input';
-import socket from '@/lib/socket';
-import { radarPositions } from '@/lib/radar';
 import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
@@ -92,7 +90,6 @@ interface PlayerProps {
     playerCenterRef: RefObject<Vector3>;
     pingRef: RefObject<number>;
     getGroundHeight: (x: number, z: number) => number;
-    otherPlayers: RefObject<{ [playerId: string]: { position: Vector3; velocity: Vector3 } }>;
     controlsRef: RefObject<any>;
     playerDeadRef: RefObject<boolean>;
     listenerRef: RefObject<AudioListener | null>;
@@ -105,7 +102,6 @@ const Player: React.FC<PlayerProps> = ({
     playerCenterRef,
     playerDeadRef, controlsRef,
     getGroundHeight,
-    otherPlayers,
     listenerRef
 }) => {
 
@@ -248,48 +244,9 @@ const Player: React.FC<PlayerProps> = ({
 
         const interval = setInterval(() => {
             if (lastState && !playerDeadRef.current) {
-                // Everyone in the match: live positions nearby, the radar's for the rest.
-                const others = Object.values(otherPlayers.current).map((p) => ({ x: p.position.x, z: p.position.z }));
-                for (const { id, x, z } of radarPositions()) {
-                    if (id !== socket.id && !otherPlayers.current[id]) others.push({ x, z });
-                }
-                const MIN_DISTANCE = 100;
-                const MAX_DISTANCE = 200;
-                const MAX_ATTEMPTS = 200;
-
-                const getValidSpawn = () => {
-                    for (let i = 0; i < MAX_ATTEMPTS; i++) {
-                        const base = others[Math.floor(Math.random() * others.length)];
-                        if (!base) continue;
-
-                        const angle = Math.random() * Math.PI * 2;
-                        const distance = MIN_DISTANCE + Math.random() * (MAX_DISTANCE - MIN_DISTANCE);
-                        const offsetX = Math.cos(angle) * distance;
-                        const offsetZ = Math.sin(angle) * distance;
-                        const newX = base.x + offsetX;
-                        const newZ = base.z + offsetZ;
-
-                        // Never beyond the mountains.
-                        if (!isInsideMap(newX, newZ)) continue;
-                        // Only on a plateau or a trough floor, never on a cliff face.
-                        if (!isGentleGround(newX, newZ, 4)) continue;
-
-                        const safe = others.every((p) => Math.hypot(p.x - newX, p.z - newZ) >= MIN_DISTANCE);
-                        if (safe) return new Vector3(newX, getGroundHeight(newX, newZ) + playerHeight, newZ);
-                    }
-                    // Nobody to spawn near (or no luck): the first gentle ground found
-                    // walking outwards from the middle of the map.
-                    for (let r = 0; r <= 400; r += 10) {
-                        for (let a = 0; a < 12; a++) {
-                            const x = Math.cos((a / 12) * Math.PI * 2) * r;
-                            const z = Math.sin((a / 12) * Math.PI * 2) * r;
-                            if (isGentleGround(x, z, 4)) return new Vector3(x, getGroundHeight(x, z) + playerHeight, z);
-                        }
-                    }
-                    return new Vector3(0, getGroundHeight(0, 0) + playerHeight, 0);
-                };
-
-                const spawnPos = getValidSpawn();
+                // The server chose the place ('playerRespawned').
+                const { x, y, z } = useRoomStore.getState().spawnPoint;
+                const spawnPos = new Vector3(x, y, z);
                 playerPosition.current.copy(spawnPos);
                 if (playerRef.current) playerRef.current.position.copy(spawnPos);
                 playerVelocity.current.set(0, 0, 0);

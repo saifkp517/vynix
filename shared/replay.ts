@@ -42,6 +42,7 @@ export const REPLAY_EVENTS = [
   'playerLevel',
   'playerEffect',
   'kingChanged',
+  'teamScores',
   'orbLevel',
   'shieldChanged',
   'shieldHit',

@@ -1,0 +1,126 @@
+import { Vector3 } from 'three';
+
+const stub = (name: string) => ({ [name]: class {} });
+jest.mock('../players/players.service', () => stub('PlayersService'));
+jest.mock('../movement/movement.service', () => stub('MovementService'));
+jest.mock('../physics/physics.service', () => stub('PhysicsService'));
+jest.mock('../combat/combat.service', () => stub('CombatService'));
+jest.mock('../combat/fireball.service', () => stub('FireballService'));
+jest.mock('../combat/potions.service', () => stub('PotionsService'));
+jest.mock('../combat/mana.service', () => stub('ManaService'));
+jest.mock('../combat/stomp.service', () => stub('StompService'));
+let mockId = 0;
+jest.mock('uuid', () => ({ v4: () => `id${mockId++}` }));
+jest.mock('../terrain/terrain.service', () => stub('TerrainService'));
+jest.mock('../rooms/rooms.service', () => stub('RoomsService'));
+
+import { BotsService } from './bots.service';
+import { type Player } from '../players/players.types';
+import { countTeams, type Team } from '../../../../shared/teams';
+
+const room = 'room1';
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+function harness() {
+  const store: Record<string, Player> = {};
+  const players = {
+    getAllPlayersFromRoom: async () => ({ ...store }),
+    setPlayerInRoom: async (p: Player) => void (store[p.socketId] = p),
+    deletePlayer: async (_r: string, id: string) => void delete store[id],
+  };
+  const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn() };
+  const physics = {
+    getRespawnPosition: async () => new Vector3(),
+    getSpawnPosition: async () => new Vector3(),
+    resolveGroundObstacles: (p: Vector3) => p,
+    updatePlayerCell: () => {},
+    removeFromGrid: jest.fn(),
+  };
+  const bots = new BotsService(
+    players as never, {} as never, physics as never, forget as never, forget as never,
+    { getHeight: () => 0 } as never, forget as never, {} as never, forget as never, forget as never,
+  );
+  // Only who is told about whom matters here, not what the bots do.
+  const tickBot = jest.fn(async () => {});
+  (bots as any).tickBot = tickBot;
+  const emit = jest.fn();
+  const server = { to: () => ({ emit }) } as never;
+  const join = (id: string, team?: Team) =>
+    (store[id] = { socketId: id, username: id, team, position: new Vector3(), isDead: false } as Player);
+  const count = () => countTeams(Object.values(store));
+  const wait = () => jest.advanceTimersByTimeAsync(60_000);
+  return { bots, store, server, emit, join, count, wait, tickBot };
+}
+
+describe('bots in teams', () => {
+  it('fill both sides evenly around a lone player', async () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.bots.fillTeams(room, h.server);
+    await h.wait();
+    expect(h.count()).toEqual({ blue: 3, orange: 3 });
+    h.bots.onModuleDestroy();
+  });
+
+  it('make room for a real player on their side, and fill in when one leaves', async () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.bots.fillTeams(room, h.server);
+    await h.wait();
+
+    h.join('friend', 'orange');
+    void h.bots.balanceTeams(room, h.server);
+    await jest.advanceTimersByTimeAsync(1_000); // at once, not after a joining delay
+    expect(h.count()).toEqual({ blue: 3, orange: 3 });
+    expect(h.store.friend).toBeDefined();
+    expect(h.emit).toHaveBeenCalledWith('playerLeft', { id: expect.any(String) });
+
+    delete h.store.friend;
+    void h.bots.balanceTeams(room, h.server);
+    await h.wait();
+    expect(h.count()).toEqual({ blue: 3, orange: 3 });
+    h.bots.onModuleDestroy();
+  });
+
+  it('settle on even sides when people come and go while they are still joining', async () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.bots.fillTeams(room, h.server);
+    for (const [id, team] of [['a', 'orange'], ['b', 'blue'], ['c', 'orange'], ['d', 'blue'], ['e', 'orange'], ['f', 'blue']] as const) {
+      await jest.advanceTimersByTimeAsync(700);
+      h.join(id, team);
+      void h.bots.balanceTeams(room, h.server);
+    }
+    await h.wait();
+    // Four real players on blue, three on orange: one bot evens it out.
+    expect(h.count()).toEqual({ blue: 4, orange: 4 });
+    expect(Object.values(h.store).filter((p) => p.isBot)).toHaveLength(1);
+    h.bots.onModuleDestroy();
+  });
+
+  it('stop coming when the match ends', async () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.bots.fillTeams(room, h.server);
+    h.bots.stopRoom(room);
+    await h.wait();
+    expect(Object.keys(h.store)).toEqual(['me']);
+  });
+
+  it('only take notice of enemies, or of everyone without teams', async () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.join('mate', 'blue').isBot = true;
+    h.join('foe', 'orange');
+    const seen = async () => {
+      h.tickBot.mockClear();
+      await (h.bots as any).tickRoom(room, h.server);
+      return (h.tickBot.mock.calls as any)[0][3].map(([id]: [string]) => id);
+    };
+    expect(await seen()).toEqual(['foe']);
+    for (const p of Object.values(h.store)) p.team = undefined;
+    expect(await seen()).toEqual(['me', 'mate', 'foe']); // itself too: tickBot skips that
+  });
+});

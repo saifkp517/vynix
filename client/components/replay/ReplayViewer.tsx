@@ -14,6 +14,7 @@ import Ground from "@/components/game-components/ground/Ground";
 import { PotionBoxes } from "@/components/game-components/potions/PotionBoxes";
 import { RING, SMALL } from "@/components/lobby/LobbyDialog";
 import { getGraphicsLevel, getRenderResolution, getViewDistance } from "@/lib/graphicsSettings";
+import { TEAM_COLOR, TEAM_NAME, TEAMS } from "../../../shared/teams";
 import { fetchReplay, ReplayError, type Replay } from "@/lib/replay";
 import { stopAllSounds } from "@/lib/sound";
 import { loadKey } from "@/lib/stats";
@@ -164,12 +165,18 @@ function Overlay({ engine, mode, onMode, targetId, onFollow }: {
 
 function Players({ replay, targetId, onFollow }: { replay: Replay; targetId: string | null; onFollow: (id: string) => void }) {
   const states = useReplayStore((s) => s.players);
+  const teamScores = useReplayStore((s) => s.teamScores);
   const rows = replay.players
     .filter((p) => states[p.id]?.present)
     .sort((a, b) => states[b.id].score - states[a.id].score || states[b.id].kills - states[a.id].kills);
   return (
     <details open className={`${PANEL} pointer-events-auto max-h-[45svh] overflow-y-auto p-2 text-sm`}>
       <summary className={`cursor-pointer rounded px-2 py-1 text-xs text-neutral-300 ${RING}`}>Players: click one to follow</summary>
+      {teamScores && (
+        <p className="flex justify-between px-2 py-1 font-semibold tabular-nums">
+          {TEAMS.map((t) => <span key={t} style={{ color: TEAM_COLOR[t] }}>{TEAM_NAME[t]} {teamScores[t]}</span>)}
+        </p>
+      )}
       <ul>
         {rows.map(({ id, name }) => {
           const s = states[id];
@@ -181,7 +188,7 @@ function Players({ replay, targetId, onFollow }: { replay: Replay; targetId: str
                 onClick={() => onFollow(id)}
                 className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/10 aria-pressed:bg-emerald-400/15 aria-pressed:text-emerald-300 ${RING} ${s.dead ? "opacity-50" : ""}`}
               >
-                <span className="min-w-0 flex-1 truncate">{name}</span>
+                <span className="min-w-0 flex-1 truncate" style={s.team && { color: TEAM_COLOR[s.team] }}>{name}</span>
                 <span className="tabular-nums text-xs text-neutral-300" title="Kills / deaths / assists">
                   {s.kills}/{s.deaths}/{s.assists}
                 </span>

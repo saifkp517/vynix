@@ -21,6 +21,7 @@ import { useStatusStore } from '@/lib/status';
 import { removeFromRadar, resetRadar, setRadar } from '@/lib/radar';
 import { usePotionsStore } from '@/lib/potions';
 import type { EffectName, PotionBox, PotionType } from '../../shared/potions';
+import type { TeamScores } from '../../shared/teams';
 import { useLevelsStore } from '@/lib/levels';
 import { useScorePopups } from '@/lib/scorePopups';
 import type { KillBonus, ScoreReason } from '../../shared/scoring';
@@ -126,7 +127,9 @@ function resetMatchState() {
 }
 
 const PING_CHECK_INTERVAL = 1000;
-const RESPAWN_TIMEOUT = 5000;
+// The server brings us back after 5 s ('playerRespawned'). Only if that never
+// comes do we get up by ourselves, where we last spawned.
+const RESPAWN_TIMEOUT = 8000;
 
 export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   const { onLocalDeath, playerDataRef, crosshairRef, onKillCredited } = options;
@@ -213,14 +216,18 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     };
     const pingInterval = setInterval(() => emitPing(Date.now(), pingRef.current), PING_CHECK_INTERVAL);
 
-    // --- youDied: local death flag + respawn timer.
+    // --- youDied: local death flag, until the server respawns us.
+    let respawnFallback: ReturnType<typeof setTimeout> | undefined;
+    const comeBack = () => {
+      clearTimeout(respawnFallback);
+      isPlayerDeadRef.current = false;
+      killerIdRef.current = null;
+    };
     const handleYouDied = () => {
       isPlayerDeadRef.current = true;
       onLocalDeathRef.current?.();
-      setTimeout(() => {
-        isPlayerDeadRef.current = false;
-        killerIdRef.current = null;
-      }, RESPAWN_TIMEOUT);
+      clearTimeout(respawnFallback);
+      respawnFallback = setTimeout(comeBack, RESPAWN_TIMEOUT);
     };
 
     // --- playerDead: broadcast to the whole room. One listener, all four
@@ -300,10 +307,14 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().addNotice(name, joined);
     };
 
+    // teamScores — both teams' points, in a match played in teams.
+    const handleTeamScores = (scores: TeamScores) => useRoomStore.getState().setTeamScores(scores);
+
     // --- gameOver: stop sounds and leave the room, which the server is wiping.
     // The page shows the final scores until the player exits, and its nav guards
     // stand down once `gameOver` is set.
-    const handleGameOver = () => {
+    const handleGameOver = ({ teamScores }: { teamScores?: TeamScores } = {}) => {
+      if (teamScores) handleTeamScores(teamScores);
       setGameOver(true);
       resetMatchState();
       stopAllSounds();
@@ -341,8 +352,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
     };
 
-    const handlePlayerRespawned = ({ id, health }: { id: string; health?: number }) => {
+    const handlePlayerRespawned = ({ id, health, position }: { id: string; health?: number; position: { x: number; y: number; z: number } }) => {
       if (id === socket.id) {
+        // TPP stands us there as soon as we are no longer dead.
+        useRoomStore.getState().setSpawnPoint(new Vector3(position.x, position.y, position.z));
+        comeBack();
         useGameInfoStore.getState().setHealth(100);
         useGameInfoStore.getState().setKillerName(null);
       }
@@ -526,6 +540,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('scored', handleScored);
     socket.on('playerJoined', handlePlayerJoined);
     socket.on('roomNotice', handleRoomNotice);
+    socket.on('teamScores', handleTeamScores);
     socket.on('gameOver', handleGameOver);
     socket.on('hit', handleShotAnimation);
     socket.on('updateForest', handleUpdateForest);
@@ -563,6 +578,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     return () => {
       clearInterval(pingInterval);
+      clearTimeout(respawnFallback);
       socket.off('connect', syncSocketId);
       socket.off('pong-check', handlePong);
       socket.off('youDied', handleYouDied);
@@ -570,6 +586,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('scored', handleScored);
       socket.off('playerJoined', handlePlayerJoined);
       socket.off('roomNotice', handleRoomNotice);
+      socket.off('teamScores', handleTeamScores);
       socket.off('gameOver', handleGameOver);
       socket.off('hit', handleShotAnimation);
       socket.off('updateForest', handleUpdateForest);
@@ -627,7 +644,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 38 events, all owned by this hook (the old `playerShot` is gone with the
+ * 39 events, all owned by this hook (the old `playerShot` is gone with the
  * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
@@ -673,6 +690,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * potionsRemoved      | { spotIds }                                     | useArenaSocket → lib/potions
  * potionTaken         | { spotId, playerId, type }                      | useArenaSocket → lib/potions, pickup sound
  * playerEffect        | { id, effect, durationMs }                      | useArenaSocket → lib/potions.effects
+ * teamScores          | { blue, orange }  (matches in teams)            | useArenaSocket → useRoomStore.teamScores
  * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast gating)
  * orbLevel            | { id, level: 0-3 }                              | useArenaSocket → lib/mana (opponents' orbs)
  * playerRegen         | { id, on }                                      | useArenaSocket → lib/status.healing

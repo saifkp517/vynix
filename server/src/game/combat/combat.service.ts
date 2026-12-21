@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { POISON_DAMAGE } from '../../../../shared/potions';
+import { sameTeam, type Team, type TeamScores } from '../../../../shared/teams';
 import { PotionsService } from './potions.service';
 import { ManaService } from './mana.service';
 import { shieldBlockGain } from '../../../../shared/mana';
@@ -114,6 +115,29 @@ export class CombatService {
     server.to(roomId).emit('kingChanged', { id: best });
   }
 
+  // Points per team in rooms played in teams. Kept here rather than added up
+  // from the players: someone who leaves takes their own score with them.
+  private readonly teamScores = new Map<string, TeamScores>();
+
+  /** The match in this room is played in teams: both start at 0. */
+  startTeams(roomId: string, server: Server): void {
+    this.teamScores.set(roomId, { blue: 0, orange: 0 });
+    server.to(roomId).emit('teamScores', this.teamScoresOf(roomId));
+  }
+
+  /** Undefined unless a match in teams is running. */
+  teamScoresOf(roomId: string): TeamScores | undefined {
+    const scores = this.teamScores.get(roomId);
+    return scores && { ...scores };
+  }
+
+  private addTeamPoints(roomId: string, earned: { team?: Team; points: number }[], server: Server): void {
+    const scores = this.teamScores.get(roomId);
+    if (!scores) return;
+    for (const { team, points } of earned) if (team) scores[team] += points;
+    server.to(roomId).emit('teamScores', { ...scores });
+  }
+
   levelOf(playerId: string): StreakLevel {
     return levelForStreak(this.streaks.get(playerId) ?? 0);
   }
@@ -202,6 +226,7 @@ export class CombatService {
   stopRoom(roomId: string): void {
     this.stopRegen(roomId);
     this.kings.delete(roomId);
+    this.teamScores.delete(roomId);
     this.healing.delete(roomId);
   }
 
@@ -323,6 +348,7 @@ export class CombatService {
    *   reached them).
    * - A raised shield facing the blast absorbs both damage and knockback and
    *   tells its owner with `hitBlocked`.
+   * - The caster's teammates are neither hurt nor pushed.
    * - An invincible player is pushed but takes no damage and isn't poisoned.
    * - A damaging hit from someone with the poison potion poisons the target.
    * - `directTargetId` is the player the fireball itself struck; they take the
@@ -362,6 +388,7 @@ export class CombatService {
     for (const [playerId, player] of Object.entries(players)) {
       if (player.isDead) continue;
       if (params.sparesCaster && playerId === caster.id) continue;
+      if (playerId !== caster.id && sameTeam(caster.team, player.team)) continue;
 
       const targetCenter = new Vector3(
         player.position.x,
@@ -559,6 +586,14 @@ export class CombatService {
         if (!room[id].isBot) server.to(id).emit('scored', { reasons: ['assist'], points: POINTS.assist });
       }
 
+      this.addTeamPoints(
+        roomId,
+        [
+          { team: shooter.team, points: killPoints },
+          ...assisters.map((id) => ({ team: room[id].team, points: POINTS.assist })),
+        ],
+        server,
+      );
       this.recordKill(roomId, shooter, playerId, player.username, server);
       this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
       await this.updateKing(roomId, server);
@@ -580,7 +615,11 @@ export class CombatService {
         const currentIsDead = await this.redisService.hGet(key, 'isDead');
         if (currentIsDead !== 'true') return;
 
-        const newPos = await this.physicsService.getSpawnPosition(roomId);
+        const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
+        // The player's own client stands them there too ('playerRespawned').
+        const newPos = player?.isBot && !player.team
+          ? await this.physicsService.getSpawnPosition(roomId)
+          : await this.physicsService.getRespawnPosition(roomId, playerId, player?.team);
 
         await this.redisService.hSet(key, {
           isDead: 'false',

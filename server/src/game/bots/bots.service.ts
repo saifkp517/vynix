@@ -1,3 +1,4 @@
+import { countTeams, sameTeam, TEAMS, type Team } from '../../../../shared/teams';
 import { PotionsService } from '../combat/potions.service';
 import type { PotionType } from '../../../../shared/potions';
 
@@ -89,6 +90,7 @@ import {
   BOT_EDGE_MARGIN,
   BOT_RETREAT_SHIELD_MIN_MS,
   BOT_VENGEANCE_RATE,
+  BOT_TEAM_FILL_TARGET,
 } from './bots.constants';
 
 /** Mana one attack costs a bot, by its role. */
@@ -132,6 +134,8 @@ interface BotState {
   // Stompers only: a slam under way, and when it left the ground. See tickSlam.
   slam: { phase: 'up' | 'down'; startedAt: number } | null;
   targetAcquiredAt: number;
+  /** Making room for a real player: gone on the next tick. */
+  leaving?: boolean;
   velocity: Vector3;
   // Horizontal speed (units per second) left over from fireball knockback;
   // decays every tick, see applyKnockback.
@@ -170,6 +174,8 @@ export class BotsService implements OnModuleDestroy {
   private readonly botTargets = new Map<string, string>();
   // Per-bot traits + independent think-timer state — see BotState.
   private readonly botStates = new Map<string, BotState>();
+  // Matches whose teams are being filled (keyed by their tick loop); true: look again when done.
+  private readonly balancing = new Map<NodeJS.Timeout, boolean>();
 
   constructor(
     private readonly playersService: PlayersService,
@@ -209,6 +215,82 @@ export class BotsService implements OnModuleDestroy {
     }
   }
 
+  /** Fills both sides of a match in teams with bots, and starts them playing. */
+  fillTeams(roomId: string, server: Server): void {
+    this.startTicking(roomId, server);
+    void this.balanceTeams(roomId, server);
+  }
+
+  /**
+   * Keeps the sides even: a side with a bot too many loses one at once, a side
+   * short of players gets bots one at a time, like trickleBots. Call when a
+   * real player joins or leaves; does nothing in a room without bots.
+   */
+  async balanceTeams(roomId: string, server: Server): Promise<void> {
+    const match = this.roomIntervals.get(roomId);
+    if (!match) return;
+    try {
+      if (this.balancing.has(match)) {
+        this.balancing.set(match, true);
+        await this.settleTeams(roomId);
+        return;
+      }
+      this.balancing.set(match, true);
+      while (this.balancing.get(match)) {
+        this.balancing.set(match, false);
+        while (await this.settleTeams(roomId)) {
+          await delay(randomJoinDelay());
+          // Over, or the room number is already someone else's.
+          if (this.roomIntervals.get(roomId) !== match) return;
+          const team = await this.settleTeams(roomId);
+          if (team) await this.spawnBot(roomId, server, team);
+        }
+      }
+      this.balancing.delete(match);
+    } catch (err) {
+      this.balancing.delete(match);
+      console.error(`[Bots] Could not balance the teams in room ${roomId}:`, err);
+    }
+  }
+
+  /** Sends surplus bots away and returns the side that needs one more, if any. */
+  private async settleTeams(roomId: string): Promise<Team | null> {
+    const players = Object.entries(await this.playersService.getAllPlayersFromRoom(roomId))
+      .filter(([id]) => !this.botStates.get(id)?.leaving);
+    const real = countTeams(players.map(([, p]) => p).filter((p) => !p.isBot));
+    const seats = Math.max(BOT_TEAM_FILL_TARGET, real.blue, real.orange);
+
+    const short = { blue: 0, orange: 0 };
+    for (const team of TEAMS) {
+      const side = players.filter(([, p]) => p.team === team);
+      short[team] = seats - side.length;
+      if (short[team] >= 0) continue;
+      // Dead ones first: nobody sees those vanish.
+      const bots = side.filter(([, p]) => p.isBot).sort(([, a], [, b]) => Number(b.isDead) - Number(a.isDead));
+      for (const [id] of bots.slice(0, -short[team])) {
+        const state = this.botStates.get(id);
+        if (state) state.leaving = true;
+      }
+    }
+    if (short.blue <= 0 && short.orange <= 0) return null;
+    return short.blue > short.orange ? 'blue' : 'orange';
+  }
+
+  /** Takes one bot out of a running match, as if it had quit. */
+  private async removeBot(roomId: string, botId: string, username: string, server: Server): Promise<void> {
+    this.botStates.delete(botId);
+    this.botTargets.delete(botId);
+    this.physicsService.removeFromGrid(botId);
+    this.fireballService.forgetCaster(botId);
+    this.stompService.forgetPlayer(botId);
+    this.combatService.forgetPlayer(botId, server);
+    this.potionsService.forgetPlayer(botId, server);
+    this.manaService.forgetPlayer(botId);
+    await this.playersService.deletePlayer(roomId, botId);
+    server.to(roomId).emit('playerLeft', { id: botId });
+    server.to(roomId).emit('playerDisconnected', botId, username);
+  }
+
   stopRoom(roomId: string): void {
     const interval = this.roomIntervals.get(roomId);
     if (interval) {
@@ -237,9 +319,11 @@ export class BotsService implements OnModuleDestroy {
     this.stopRoom(roomId);
   }
 
-  private async spawnBot(roomId: string, server: Server): Promise<void> {
+  private async spawnBot(roomId: string, server: Server, team?: Team): Promise<void> {
     const botId = `${BOT_ID_PREFIX}${uuidv4()}`;
-    let spawnPoint = await this.physicsService.getSpawnPosition(roomId);
+    let spawnPoint = team
+      ? await this.physicsService.getRespawnPosition(roomId, botId, team)
+      : await this.physicsService.getSpawnPosition(roomId);
     spawnPoint.y = this.terrainService.getHeight(spawnPoint.x, spawnPoint.z) + PLAYER_HEIGHT;
     spawnPoint = this.physicsService.resolveGroundObstacles(spawnPoint, PLAYER_RADIUS);
 
@@ -249,6 +333,7 @@ export class BotsService implements OnModuleDestroy {
     const bot: Player = {
       socketId: botId,
       role,
+      team,
       room: roomId,
       username: `${BOT_ID_PREFIX}${botId.slice(BOT_ID_PREFIX.length, BOT_ID_PREFIX.length + 6)}`,
       position: spawnPoint,
@@ -316,6 +401,7 @@ export class BotsService implements OnModuleDestroy {
       id: botId,
       username: bot.username,
       role,
+      team,
       position: spawnPoint,
       velocity: bot.velocity,
       health: bot.health,
@@ -337,6 +423,12 @@ export class BotsService implements OnModuleDestroy {
 
   private async tickRoom(roomId: string, server: Server): Promise<void> {
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    // Here, so that a bot is never removed while it is making its move.
+    for (const [id, { username }] of Object.entries(players)) {
+      if (!this.botStates.get(id)?.leaving) continue;
+      delete players[id];
+      await this.removeBot(roomId, id, username, server);
+    }
     const entities = Object.entries(players);
 
     if (entities.length === 0) {
@@ -361,11 +453,13 @@ export class BotsService implements OnModuleDestroy {
     if (bots.length === 0) return;
 
     // Cluster and engagement targets are treated identically for players and
-    // bots per-tick, so bots can end up chasing or shooting other bots.
+    // bots per-tick, so bots can end up chasing or shooting other bots. A bot
+    // only ever hears about its enemies: without teams, that is everyone.
     const cluster = this.computeClusterCentroid(entities.map(([, p]) => p));
 
     for (const [botId, bot] of bots) {
-      await this.tickBot(roomId, botId, bot, entities, cluster, server);
+      const enemies = entities.filter(([, p]) => !sameTeam(bot.team, p.team));
+      await this.tickBot(roomId, botId, bot, enemies, cluster, server);
     }
   }
 

@@ -4,6 +4,9 @@ import { useIsTouch } from "@/hooks/useIsTouch";
 import { radarPositions } from "@/lib/radar";
 import { closeness, pickShown } from "@/lib/radarDots";
 import { useStatusStore } from "@/lib/status";
+import { useRoomStore } from "@/hooks/useRoomStore";
+import { useMyTeam } from "@/lib/teams";
+import { sameTeam } from "../../../../shared/teams";
 
 
 interface RadarUIProps {
@@ -94,6 +97,8 @@ export const RadarUI: React.FC<RadarUIProps> = ({
     return { x, y };
   };
 
+  const myTeam = useMyTeam();
+  const roster = useRoomStore((s) => s.players);
   const kingId = useStatusStore((s) => s.kingId);
   const [radarPlayers, setRadarPlayers] = useState<dot[]>([]);
 
@@ -259,6 +264,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
           // Big and bright up close, small but still easy to see far away.
           const near = closeness(distance);
           const king = playerId === kingId;
+          const teammate = sameTeam(myTeam, roster.find((p) => p.socketId === playerId)?.team);
           const size = isTouch ? 3.5 + 3 * near : 5 + 6 * near;
           const glow = isTouch ? 4 + 4 * near : 7 + 9 * near;
           return (
@@ -267,7 +273,9 @@ export const RadarUI: React.FC<RadarUIProps> = ({
               className={`absolute rounded-full border before:absolute before:inset-0 before:rounded-full before:animate-ping ${
                 king
                   ? 'z-10 bg-amber-400 border-amber-200 before:bg-amber-400'
-                  : 'bg-red-500 border-red-300 before:bg-red-500'
+                  : teammate
+                    ? 'bg-green-400 border-green-200 before:bg-green-400'
+                    : 'bg-red-500 border-red-300 before:bg-red-500'
               }`}
               style={{
                 width: size,
@@ -276,7 +284,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
                 left: radius - 2 + x - size / 2,
                 top: radius - 2 + y - size / 2,
                 opacity: alpha * (0.85 + 0.15 * near),
-                boxShadow: `0 0 ${glow}px ${glow / 3}px ${king ? 'rgba(251,191,36,0.9)' : 'rgba(255,0,0,0.8)'}`,
+                boxShadow: `0 0 ${glow}px ${glow / 3}px ${king ? 'rgba(251,191,36,0.9)' : teammate ? 'rgba(74,222,128,0.8)' : 'rgba(255,0,0,0.8)'}`,
               }}
             />
           );

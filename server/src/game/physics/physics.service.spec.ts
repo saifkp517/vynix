@@ -248,3 +248,47 @@ describe('spawn limits', () => {
     }
   });
 });
+
+describe('respawning and team starts', () => {
+  const flat = (a: Vector3, b: Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
+  const real = { getHeight: terrainHeight } as unknown as TerrainService;
+  const withPlayers = (players: Record<string, object>) =>
+    new PhysicsService({ getAllPlayersFromRoom: async () => players } as unknown as PlayersService, real);
+  const at = (x: number, z: number, team?: string, isDead = false) => ({ position: new Vector3(x, 0, z), team, isDead });
+
+  it('brings a player back beside a living teammate, away from enemies', async () => {
+    const mate = at(0, 0, 'blue');
+    const enemy = at(60, 0, 'orange');
+    const physics = withPlayers({ me: at(50, 0, 'blue', true), mate, fallen: at(-300, 0, 'blue', true), enemy });
+    for (let i = 0; i < 40; i++) {
+      const p = await physics.getRespawnPosition('r', 'me', 'blue');
+      expect(flat(p, mate.position)).toBeLessThanOrEqual(35);
+      expect(flat(p, enemy.position)).toBeGreaterThanOrEqual(70);
+      expect(isGentleGround(p.x, p.z, 4)).toBe(true);
+    }
+  });
+
+  it('without a teammate alive, or without teams, keeps 100 units from everyone', async () => {
+    const others = { a: at(0, 0), b: at(80, 40) };
+    const physics = withPlayers({ me: at(5, 5), ...others });
+    for (let i = 0; i < 40; i++) {
+      const p = await physics.getRespawnPosition('r', 'me');
+      const gaps = Object.values(others).map((o) => flat(p, o.position));
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(100);
+      expect(Math.min(...gaps)).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it('starts the teams on opposite sides, each together', () => {
+    const teams = Array.from({ length: 20 }, (_, i) => (i % 2 ? 'orange' : 'blue') as 'blue' | 'orange');
+    for (let i = 0; i < 20; i++) {
+      const places = withPlayers({}).teamStartPositions(teams);
+      for (let a = 0; a < places.length; a++) {
+        expect(isInsideMap(places[a].x, places[a].z)).toBe(true);
+        for (let b = 0; b < a; b++) {
+          if (teams[a] !== teams[b]) expect(flat(places[a], places[b])).toBeGreaterThan(90);
+        }
+      }
+    }
+  });
+});

@@ -19,10 +19,12 @@ import { HealGlow } from "../status/HealGlow";
 import { KingCrown } from "../status/KingCrown";
 import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
+import { useIsTeammate } from "@/lib/teams";
 
 
-// Always red, whatever their health: bodies all look alike, so this marks an enemy.
-const HEALTH_BAR_COLOR = "#ff0000";
+// Whatever their health: bodies all look alike, so the bar's colour tells friend from enemy.
+const ENEMY_COLOR = "#ff0000";
+const TEAMMATE_COLOR = "#22e06b";
 const MOVEMENT_THRESHOLD = 0.001; // Minimum speed to consider as moving
 // How hard we pull the dead-reckoned position back toward the server's
 // authoritative position each second. Motion itself is driven by
@@ -82,6 +84,8 @@ export const Opponent = ({
   const [blockSeq, setBlockSeq] = useState(0); // bumped to flash their shield
   const healing = useStatusStore((s) => !!s.healing[userId]);
   const stomper = useRoomStore((s) => s.players.find((p) => p.socketId === userId)?.role === 'stomper');
+  const teammate = useIsTeammate(userId);
+  const username = useRoomStore((s) => s.players.find((p) => p.socketId === userId)?.username);
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
   // Defaults to full — matches spawn health, and a fresh mount is exactly
@@ -234,9 +238,10 @@ export const Opponent = ({
     }
 
     // Expose the rendered (dead-reckoned) transform to touch aim assist; the
-    // vectors are shared by reference, so this is a Map lookup per frame.
+    // vectors are shared by reference, so this is a Map lookup per frame. Never
+    // teammates: fireballs fly through them, so nothing should aim at them.
     if (initializedRef.current) {
-      if (dead) aimTargets.delete(userId);
+      if (dead || teammate) aimTargets.delete(userId);
       else if (!aimTargets.has(userId)) {
         aimTargets.set(userId, { position: currentPosition.current, velocity: currentVelocity.current });
       }
@@ -304,6 +309,24 @@ export const Opponent = ({
             padding: "2px 6px",
           }}
         >
+          {/* Above the bar, and out of the layout so the bar stays where an enemy's is. */}
+          {teammate && (
+            <div
+              style={{
+                position: "absolute",
+                bottom: "100%",
+                left: "50%",
+                transform: "translateX(-50%)",
+                whiteSpace: "nowrap",
+                fontSize: "12px",
+                fontWeight: 600,
+                color: TEAMMATE_COLOR,
+                textShadow: "0 1px 3px rgba(0,0,0,0.9)",
+              }}
+            >
+              {username}
+            </div>
+          )}
           <div
             style={{
               width: "48px",
@@ -317,7 +340,7 @@ export const Opponent = ({
               style={{
                 height: "100%",
                 width: `${Math.max(0, Math.min(100, health))}%`,
-                background: HEALTH_BAR_COLOR,
+                background: teammate ? TEAMMATE_COLOR : ENEMY_COLOR,
                 transition: "width 150ms",
               }}
             />

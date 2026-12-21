@@ -4,6 +4,7 @@
 //   3.8s  the title lifts away and the standings menu fades in
 import React, { useEffect, useState } from 'react';
 import GameOverScreen from './GameOverScreen';
+import { TeamScore } from './TeamScore';
 
 const LAST_MINUTE_MS = 60_000;
 const TITLE_AT_MS = 1200;
@@ -14,12 +15,13 @@ function fmt(ms: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** Top-centre match clock. In the last minute it grows and glows red; the last 10s pulse. */
+/** Top-centre match clock, between the two teams' points if there are teams. In the last minute it grows and glows red; the last 10s pulse. */
 export function MatchTimer({ remainingMs }: { remainingMs: number }) {
   const urgent = remainingMs <= LAST_MINUTE_MS;
   const final = remainingMs <= 10_000;
   return (
-    <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+    <div className="fixed top-2 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex items-center gap-2">
+      <TeamScore team="blue" />
       <div
         className={`rounded-full transition-all duration-500 ${
           urgent ? 'bg-black/60 px-5 py-1.5 border border-red-500/50' : 'bg-black/50 px-3 py-1'
@@ -35,6 +37,7 @@ export function MatchTimer({ remainingMs }: { remainingMs: number }) {
           {fmt(remainingMs)}
         </span>
       </div>
+      <TeamScore team="orange" />
     </div>
   );
 }

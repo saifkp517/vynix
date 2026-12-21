@@ -5,6 +5,7 @@ import { create } from "zustand";
 import { Vector3 } from "three";
 import type { KillBonus } from "../../shared/scoring";
 import type { Role } from "../../shared/roles";
+import type { Team, TeamScores } from "../../shared/teams";
 
 export interface Player {
     socketId: string;
@@ -14,6 +15,8 @@ export interface Player {
     cameraDirection: Vector3;
     username: string;
     role?: Role;
+    /** Only in a room played in teams. */
+    team?: Team;
     isDead: boolean;
     kills: number;
     deaths: number;
@@ -65,6 +68,9 @@ interface RoomStore {
     // /forest/[id] — stash it here so it survives the route change.
     matchTiming: MatchTiming | null;
     setMatchTiming: (matchTiming: MatchTiming) => void;
+    /** Points per team; null unless the match is played in teams. */
+    teamScores: TeamScores | null;
+    setTeamScores: (scores: TeamScores | null) => void;
     // Server-pushed target for the drifting forest mesh ('updateForest').
     // Low-frequency; Ground lerps toward it.
     forestTarget: [number, number, number];
@@ -86,6 +92,8 @@ export const useRoomStore = create<RoomStore>((set) => ({
     setSpawnPoint: (spawnPoint) => set({ spawnPoint }),
     matchTiming: null,
     setMatchTiming: (matchTiming) => set({ matchTiming }),
+    teamScores: null,
+    setTeamScores: (teamScores) => set({ teamScores }),
     forestTarget: [0, 0, 0],
     setForestTarget: (pos) => set({ forestTarget: pos }),
     killFeed: [] as KillFeedItem[],

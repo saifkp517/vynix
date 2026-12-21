@@ -6,8 +6,10 @@ import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { Player } from '../players/players.types';
 import { DEFAULT_ROLE, type Role } from '../../../../shared/roles';
+import { ROOM_MODES, type RoomMode, type Team } from '../../../../shared/teams';
 
-const WAITING_POOL_KEY = 'waitPool';
+/** One pool per mode, so nobody is put in a match they didn't pick. */
+const poolKey = (mode: RoomMode) => `waitPool:${mode}`;
 
 @Injectable()
 export class MatchmakingService {
@@ -19,27 +21,27 @@ export class MatchmakingService {
 
   // ---- Wait pool management ----
 
-  async addToWaitPool(socketId: string): Promise<number> {
-    await this.redisService.sAdd(WAITING_POOL_KEY, socketId);
-    return this.redisService.sCard(WAITING_POOL_KEY);
+  async addToWaitPool(socketId: string, mode: RoomMode = 'ffa'): Promise<number> {
+    await this.redisService.sAdd(poolKey(mode), socketId);
+    return this.redisService.sCard(poolKey(mode));
   }
 
   async removeFromWaitPool(socketId: string): Promise<void> {
-    await this.redisService.sRem(WAITING_POOL_KEY, socketId);
+    for (const mode of ROOM_MODES) await this.redisService.sRem(poolKey(mode), socketId);
   }
 
-  async getPoolCount(): Promise<number> {
-    return this.redisService.sCard(WAITING_POOL_KEY);
+  async getPoolCount(mode: RoomMode = 'ffa'): Promise<number> {
+    return this.redisService.sCard(poolKey(mode));
   }
 
   /**
    * Atomically removes all current pool members in one Redis SPOP call.
    * Reduces (but does not eliminate) the BUG-12 race window between sCard and pop.
    */
-  async drainPool(): Promise<string[]> {
-    const count = await this.redisService.sCard(WAITING_POOL_KEY);
+  async drainPool(mode: RoomMode = 'ffa'): Promise<string[]> {
+    const count = await this.redisService.sCard(poolKey(mode));
     if (count === 0) return [];
-    return this.redisService.sPopCount(WAITING_POOL_KEY, count);
+    return this.redisService.sPopCount(poolKey(mode), count);
   }
 
   // ---- Player enrollment ----
@@ -54,8 +56,11 @@ export class MatchmakingService {
     roomId: string,
     accountId?: number,
     role: Role = DEFAULT_ROLE,
+    team?: Team,
   ): Promise<{ player: Player; spawnPoint: Vector3 }> {
-    const spawnPoint = await this.physicsService.getSpawnPosition(roomId);
+    const spawnPoint = team
+      ? await this.physicsService.getRespawnPosition(roomId, socketId, team)
+      : await this.physicsService.getSpawnPosition(roomId);
 
     const player: Player = {
       socketId,
@@ -66,6 +71,7 @@ export class MatchmakingService {
       username,
       accountId,
       role,
+      team,
       isDead: false,
       kills: 0,
       deaths: 0,

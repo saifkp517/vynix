@@ -1,6 +1,7 @@
 // Lobby requests to the game server (server/src/game/social): each one gets a
 // reply through socket.io's ack, `{ error }` or a result.
 import socket from "@/lib/socket";
+import type { RoomMode } from "../../shared/teams";
 
 export interface RoomInfo {
   /** 4 digits; reused once the room is gone. */
@@ -16,6 +17,7 @@ export interface RoomInfo {
   /** Bots among `playerCount`; set only for quick matches. */
   botCount?: number;
   maxPlayers: number;
+  mode: RoomMode;
 }
 
 export interface Person {

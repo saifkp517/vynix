@@ -1,3 +1,4 @@
+import { sameTeam } from '../../../../shared/teams';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Vector3 } from 'three';
 import { Server } from 'socket.io';
@@ -173,7 +174,7 @@ export class FireballService implements OnModuleDestroy {
       id,
       clientId: typeof request.clientId === 'string' ? request.clientId.slice(0, 40) : null,
       roomId: request.roomId,
-      caster: { id: caster.id, username: caster.username, isBot: caster.isBot, rttMs: caster.rttMs },
+      caster: { id: caster.id, username: caster.username, isBot: caster.isBot, rttMs: caster.rttMs, team: player.team },
       origin,
       v0: direction.clone().multiplyScalar(FIREBALL_SPEED),
       startedAt: now,
@@ -266,6 +267,7 @@ export class FireballService implements OnModuleDestroy {
       const rewind = fireball.rewindMs * Math.max(0, 1 - ageNow / FIREBALL_REWIND_FADE_S);
       for (const [playerId, player] of Object.entries(players)) {
         if (playerId === fireball.caster.id || player.isDead) continue;
+        if (sameTeam(fireball.caster.team, player.team)) continue; // flies through teammates
         const where =
           (rewind > 0 && this.physicsService.getPositionAt(playerId, now - rewind)) || player.position;
         const center = new Vector3(where.x, where.y - PLAYER_HITBOX_Y_OFFSET, where.z);

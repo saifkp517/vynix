@@ -7,7 +7,9 @@ import { styleTier } from '../../../../shared/scoring';
 import { Vector3 } from 'three';
 
 import { useRoomStore } from '@/hooks/useRoomStore';
-import { sortByScore } from './sortByScore';
+import { standings } from './sortByScore';
+import { TeamHeading } from './TeamHeading';
+import { useMyTeam } from '@/lib/teams';
 import { useIsTouch } from '@/hooks/useIsTouch';
 
 interface ScoreboardProps {
@@ -40,6 +42,8 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 }) => {
   const isTouch = useIsTouch();
   const killFeed = useRoomStore((s) => s.killFeed);
+  const teamScores = useRoomStore((s) => s.teamScores);
+  const myTeam = useMyTeam();
 
   const handleToggle = () => {
     onToggle();
@@ -66,7 +70,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 
   // Sort players by kills (descending), then by deaths (ascending)
   const players = useRoomStore.getState().players;
-  const sortedPlayers = sortByScore(players);
+  const groups = standings(players, myTeam);
 
   // Calculate K/D ratio
   const getKDRatio = (kills: number, deaths: number): string => {
@@ -163,7 +167,10 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 
             {/* Player List */}
             <div className="space-y-1 max-h-[calc(100vh-160px)] overflow-y-auto">
-              {sortedPlayers.map((player, index) => {
+              {groups.map(({ team, players: ranked }) => (
+              <React.Fragment key={team ?? 'all'}>
+              {team && <TeamHeading team={team} mine={team === myTeam} points={teamScores?.[team] ?? 0} />}
+              {ranked.map((player, index) => {
                 const isCurrentPlayer = player.socketId === currentUserId;
                 const kdRatio = getKDRatio(player.kills, player.deaths);
 
@@ -258,6 +265,8 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                   </div>
                 );
               })}
+              </React.Fragment>
+              ))}
             </div>
 
             {/* Footer Stats */}

@@ -1,3 +1,4 @@
+import { sameTeam, type Team } from '../../../../shared/teams';
 import { Injectable, Logger } from '@nestjs/common';
 import { Vector3 } from 'three';
 import { readFileSync } from 'fs';
@@ -89,6 +90,11 @@ const POSITION_HISTORY_MAX_AGE_MS = 400;
 
 // Spacing of the terrain samples along one fireball step (see firstBlockerDistance).
 const TERRAIN_SEGMENT_STEP = 0.75;
+
+/** Someone rejoining their team lands at least this far from every enemy. */
+const TEAM_RESPAWN_ENEMY_DISTANCE = 70;
+/** Each team starts this far from the middle of the map. */
+const TEAM_START_DISTANCE = 120;
 
 @Injectable()
 export class PhysicsService {
@@ -789,6 +795,63 @@ export class PhysicsService {
       if (isInsideMap(x, z) && isGentleGround(x, z, 4)) return this.groundPoint(x, z);
     }
     return this.groundPoint(0, 0);
+  }
+
+  /**
+   * Where a real player comes back. With teammates alive: beside one of them,
+   * away from every enemy. Otherwise 100 to 200 units from some other player
+   * and at least 100 from all of them.
+   */
+  async getRespawnPosition(roomId: string, playerId: string, team?: Team): Promise<Vector3> {
+    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    const others = Object.entries(players)
+      .filter(([id, p]) => id !== playerId && !p.isDead)
+      .map(([, p]) => p);
+    const mates = others.filter((p) => sameTeam(team, p.team)).map((p) => p.position);
+    const enemies = others.filter((p) => !sameTeam(team, p.team)).map((p) => p.position);
+
+    return (
+      this.spawnNear(mates, 8, 35, enemies, TEAM_RESPAWN_ENEMY_DISTANCE) ??
+      this.spawnNear(enemies, 100, 200, enemies, 100) ??
+      this.getSpawnPosition(roomId)
+    );
+  }
+
+  /**
+   * Starting places for a match in teams: one side of the map each, around a
+   * point TEAM_START_DISTANCE from the middle, in a random direction.
+   */
+  teamStartPositions(teams: Team[]): Vector3[] {
+    const angle = Math.random() * Math.PI * 2;
+    const taken: Vector3[] = [];
+    return teams.map((team) => {
+      const side = team === 'blue' ? 1 : -1;
+      const base = new Vector3(
+        Math.cos(angle) * TEAM_START_DISTANCE * side,
+        0,
+        Math.sin(angle) * TEAM_START_DISTANCE * side,
+      );
+      // Preferably not on top of a teammate.
+      const spot =
+        this.spawnNear([base], 0, 30, taken, 4) ?? this.spawnNear([base], 0, 70, [], 0) ?? this.randomSpawnPoint();
+      taken.push(spot);
+      return spot;
+    });
+  }
+
+  /** Gentle ground `min` to `max` units from one of `bases` and `clearance` from all of `avoid`, or null. */
+  private spawnNear(bases: Vector3[], min: number, max: number, avoid: Vector3[], clearance: number): Vector3 | null {
+    if (!bases.length) return null;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const base = bases[Math.floor(Math.random() * bases.length)];
+      const angle = Math.random() * Math.PI * 2;
+      const distance = min + Math.random() * (max - min);
+      const x = base.x + Math.cos(angle) * distance;
+      const z = base.z + Math.sin(angle) * distance;
+      if (!isInsideMap(x, z) || !isGentleGround(x, z, 4)) continue;
+      if (avoid.every((p) => Math.hypot(p.x - x, p.z - z) >= clearance)) return this.groundPoint(x, z);
+    }
+    return null;
   }
 
   /** Eye-level position standing on the ground at (x, z). */

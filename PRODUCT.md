@@ -69,6 +69,9 @@ FSM as real players) is a supporting differentiator.
 - **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
   are listed for everyone, along with running quick matches (bots counted separately); private ones admit only the host's friends. No bots, so 2 players are needed to
   start. Limits: 20 players a room, 10 open rooms, 30 players across player-made rooms (server CPU).
+- **Teams**, picked next to Find Match or by the host of a room: Blue against Orange, up to 10 each. Quick matches are
+  3 v 3 or more, with bots keeping the sides even. In player-made rooms, players switch sides in the waiting room; uneven sides are allowed. Teammates can't hurt each other and show a green bar with their name;
+  enemies keep the nameless red bar. The team with the most points wins, and equal points are a draw.
 - A guest's **callsign** is not persisted: a page reload picks a new default. Names that belong to an
   account can't be used by guests.
 

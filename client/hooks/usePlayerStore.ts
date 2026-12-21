@@ -1,8 +1,10 @@
 import { create } from "zustand";
 
 import { DEFAULT_ROLE, isRole, type Role } from "../../shared/roles";
+import { isRoomMode, type RoomMode } from "../../shared/teams";
 
 const ROLE_KEY = "zentra.role";
+const MODE_KEY = "zentra.mode";
 
 interface PlayerStore {
   /**
@@ -21,8 +23,11 @@ interface PlayerStore {
   /** Picked in the menu and remembered in this browser; sent when joining a match, fixed until the next one. */
   role: Role;
   setRole: (role: Role) => void;
-  /** Reads the remembered role. Call in an effect: the server render can't know it. */
-  restoreRole: () => void;
+  /** What Find Match looks for. Remembered like the role. */
+  mode: RoomMode;
+  setMode: (mode: RoomMode) => void;
+  /** Reads the remembered role and mode. Call in an effect: the server render can't know them. */
+  restoreChoices: () => void;
 
   /**
    * The socket connection id — the local player's identity inside a match
@@ -45,10 +50,17 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
     set({ role });
     try { localStorage.setItem(ROLE_KEY, role); } catch { /* storage blocked: just not remembered */ }
   },
-  restoreRole: () => {
+  mode: "ffa",
+  setMode: (mode) => {
+    set({ mode });
+    try { localStorage.setItem(MODE_KEY, mode); } catch { /* as above */ }
+  },
+  restoreChoices: () => {
     try {
       const saved = localStorage.getItem(ROLE_KEY);
       if (isRole(saved)) set({ role: saved });
+      const mode = localStorage.getItem(MODE_KEY);
+      if (isRoomMode(mode)) set({ mode });
     } catch { /* storage blocked */ }
   },
 

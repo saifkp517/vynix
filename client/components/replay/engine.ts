@@ -11,6 +11,7 @@ import { useStatusStore } from "@/lib/status";
 import { queueStomp, resetStomps } from "@/lib/stomps";
 import type { OrbLevel } from "../../../shared/mana";
 import { EFFECT_NAMES } from "../../../shared/potions";
+import type { TeamScores } from "../../../shared/teams";
 import { FIREBALL_MAX_LIFE_S } from "../../../shared/fireball";
 
 interface ReplayStore {
@@ -20,9 +21,10 @@ interface ReplayStore {
   speed: number;
   players: Record<string, PlayerState>;
   kills: Kill[];
+  teamScores: TeamScores | null;
 }
 
-export const useReplayStore = create<ReplayStore>(() => ({ time: 0, playing: true, speed: 1, players: {}, kills: [] }));
+export const useReplayStore = create<ReplayStore>(() => ({ time: 0, playing: true, speed: 1, players: {}, kills: [], teamScores: null }));
 
 const CLOCK_MS = 100;
 
@@ -104,7 +106,7 @@ export class ReplayEngine {
 
   private publish(): void {
     const s = this.state;
-    useReplayStore.setState({ players: { ...s.players }, kills: [...s.kills] });
+    useReplayStore.setState({ players: { ...s.players }, kills: [...s.kills], teamScores: s.teamScores });
     useLevelsStore.setState({ levels: { ...s.levels } });
     useStatusStore.setState({ healing: { ...s.healing }, kingId: s.kingId });
     resetOrbLevels();

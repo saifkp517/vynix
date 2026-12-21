@@ -80,7 +80,7 @@ export class StompService {
 
     await this.combatService.resolveExplosion({
       roomId,
-      caster: stomper,
+      caster: { ...stomper, team: self.team },
       center: self.position.clone().setY(y - PLAYER_HITBOX_Y_OFFSET),
       directTargetId: null,
       server,

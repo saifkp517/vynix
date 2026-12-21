@@ -6,6 +6,7 @@ import { Vector3 } from 'three';
 import { RedisService } from '../redis/redis.service';
 import { Player } from './players.types';
 import { DEFAULT_ROLE, isRole } from '../../../../shared/roles';
+import { isTeam } from '../../../../shared/teams';
 
 /**
  * This service converts player types to redis strings
@@ -87,6 +88,7 @@ export class PlayersService {
       health: Number(data.health),
       isBot: data.isBot === 'true',
       role: isRole(data.role) ? data.role : DEFAULT_ROLE,
+      team: isTeam(data.team) ? data.team : undefined,
       accountId: data.accountId ? Number(data.accountId) : undefined,
       // Players persisted before this field existed won't have it in Redis —
       // default to "just hit" so they don't instantly start regenerating.

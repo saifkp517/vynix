@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 
 import { RedisService } from '../redis/redis.service';
+import { isRoomMode, type RoomMode } from '../../../../shared/teams';
 
 import {
     MAX_PLAYERS,
@@ -21,6 +22,7 @@ export interface CustomRoomOptions {
 
 export interface RoomMeta extends Partial<CustomRoomOptions> {
     kind: 'quick' | 'custom';
+    mode: RoomMode;
     /** Permanent id for saved results: room numbers get reused. */
     matchId: string;
     startTime?: number;
@@ -79,7 +81,7 @@ export class RoomsService {
     }
 
     /** Creates a room under a free 4-digit number: a quick match, or a player-made room. */
-    async createRoom(custom?: CustomRoomOptions): Promise<string> {
+    async createRoom(mode: RoomMode = 'ffa', custom?: CustomRoomOptions): Promise<string> {
         for (let attempt = 0; attempt < 500; attempt++) {
             const roomId = String(randomInt(1000, 10000));
             // SADD answers 0 if the number is already in use.
@@ -87,6 +89,7 @@ export class RoomsService {
 
             await this.redisService.hSet(this.getRoomMetaKey(roomId), {
                 kind: custom ? 'custom' : 'quick',
+                mode,
                 matchId: randomUUID(),
                 ...(custom && {
                     hostAccountId: String(custom.hostAccountId),
@@ -107,6 +110,7 @@ export class RoomsService {
 
         return {
             kind: meta.kind as RoomMeta['kind'],
+            mode: isRoomMode(meta.mode) ? meta.mode : 'ffa',
             matchId: meta.matchId,
             startTime: meta.startTime ? Number(meta.startTime) : undefined,
             ...(meta.kind === 'custom' && {
@@ -150,11 +154,12 @@ export class RoomsService {
         return rooms;
     }
 
-    /** A quick match with space. Never a player-made room: those are joined by choice. */
-    async findAvailableRoom(): Promise<string | null> {
+    /** A quick match in this mode with space. Never a player-made room: those are joined by choice. */
+    async findAvailableRoom(mode: RoomMode = 'ffa'): Promise<string | null> {
         for (const { roomId, playerCount } of await this.getAllRooms()) {
             if (playerCount >= MAX_PLAYERS) continue;
-            if ((await this.getMeta(roomId))?.kind === 'quick') return roomId;
+            const meta = await this.getMeta(roomId);
+            if (meta?.kind === 'quick' && meta.mode === mode) return roomId;
         }
 
         return null;

@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { Socket } from 'socket.io';
 
 import { type Role } from '../../../../shared/roles';
+import { type Team } from '../../../../shared/teams';
 
 export interface Player {
     socketId: string;
@@ -20,6 +21,8 @@ export interface Player {
     isBot?: boolean;
     // Picked in the menu; missing (bots, older Redis rows) = wizard.
     role?: Role;
+    // Only in a room played in teams. Fixed once the match starts.
+    team?: Team;
     // Row id in the accounts database; missing for guests and bots.
     accountId?: number;
     // ms timestamp of the last time this player took damage — drives
@@ -38,6 +41,8 @@ export interface ShooterIdentity {
     // Bots cast from their own same-tick position, so their fireballs get no
     // latency fast-forward or lag-compensation rewind.
     isBot?: boolean;
+    // Their side when they attacked: they may have left before it lands.
+    team?: Team;
     // Caster's round-trip time, used to size the fireball's latency fast-forward
     // and the lag-compensation rewind of its direct-hit test.
     rttMs?: number;

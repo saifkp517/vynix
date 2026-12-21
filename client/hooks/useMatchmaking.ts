@@ -1,3 +1,4 @@
+import type { RoomMode, Team, TeamScores } from "../../shared/teams";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import socket from "@/lib/socket";
@@ -62,6 +63,7 @@ export function useMatchmaking() {
     // waits for the player count to hit MATCH_SIZE.
     const handleRoomAssigned = ({ roomId, room }: { roomId: string; room?: RoomInfo }) => {
       setRoom(room ?? null);
+      useRoomStore.getState().setTeamScores(null); // the server sends them if there are teams
       setRoomStarted(false);
       if (room) {
         setRoomId(roomId);
@@ -82,6 +84,7 @@ export function useMatchmaking() {
           cameraDirection: player.cameraDirection,
           username: player.username,
           role: player.role,
+          team: player.team,
           isDead: player.isDead ?? false,
           kills: player.kills ?? 0,
           deaths: player.deaths ?? 0,
@@ -110,6 +113,9 @@ export function useMatchmaking() {
       setRoomStarted(true);
     };
 
+    // Either side of the match page opening: the first scores can come before it does.
+    const handleTeamScores = (scores: TeamScores) => useRoomStore.getState().setTeamScores(scores);
+    const handleTeamChanged = ({ id, team }: { id: string; team: Team }) => useRoomStore.getState().updatePlayer(id, { team });
     const handleRoomUpdated = ({ room }: { room: RoomInfo }) => setRoom(room);
     const handleRoomClosed = ({ message }: { message: string }) => reset(message);
     const handlePlayerLeft = ({ id }: { id: string }) => useRoomStore.getState().removePlayer(id);
@@ -126,6 +132,8 @@ export function useMatchmaking() {
     socket.on("matchmakingRejected", handleMatchmakingRejected);
     socket.on("spawnPoint", handleSpawnPoint);
     socket.on("gameStarted", handleGameStarted);
+    socket.on("teamScores", handleTeamScores);
+    socket.on("teamChanged", handleTeamChanged);
     socket.on("roomUpdated", handleRoomUpdated);
     socket.on("roomClosed", handleRoomClosed);
     socket.on("playerLeft", handlePlayerLeft);
@@ -140,6 +148,8 @@ export function useMatchmaking() {
       socket.off("matchmakingRejected", handleMatchmakingRejected);
       socket.off("spawnPoint", handleSpawnPoint);
       socket.off("gameStarted", handleGameStarted);
+      socket.off("teamScores", handleTeamScores);
+      socket.off("teamChanged", handleTeamChanged);
       socket.off("roomUpdated", handleRoomUpdated);
       socket.off("roomClosed", handleRoomClosed);
       socket.off("playerLeft", handlePlayerLeft);
@@ -171,9 +181,9 @@ export function useMatchmaking() {
 
   // These throw an Error with a message to show. The server's `roomAssigned`
   // event, not the reply, is what puts us in the room.
-  const createRoom = useCallback(async (minutes: number, visibility: "public" | "private") => {
+  const createRoom = useCallback(async (minutes: number, visibility: "public" | "private", mode: RoomMode) => {
     sendRole();
-    await lobbyRequest("rooms:create", { minutes, visibility });
+    await lobbyRequest("rooms:create", { minutes, visibility, mode });
   }, []);
   const joinRoom = useCallback(async (roomId: string, username: string) => {
     sendRole();
@@ -188,6 +198,9 @@ export function useMatchmaking() {
   const startRoom = useCallback(async () => {
     await lobbyRequest("rooms:start");
   }, []);
+  const setTeam = useCallback(async (team: Team) => {
+    await lobbyRequest("rooms:setTeam", { team });
+  }, []);
   const leaveRoom = useCallback(() => {
     reset();
     void lobbyRequest("rooms:leave").catch(() => {});
@@ -199,7 +212,7 @@ export function useMatchmaking() {
     setRoomId(null);
     setJoinedQuick(false);
     setError(null);
-    socket.emit("requestMatchmaking", username);
+    socket.emit("requestMatchmaking", { username, mode: usePlayerStore.getState().mode });
     setIsMatchmaking(true);
     setStatus("Searching...");
     // Only if still searching: a rejection or a found room may have come first.
@@ -216,6 +229,6 @@ export function useMatchmaking() {
 
   return {
     status, isMatchmaking, roomId, players, error, clearError, findMatch, cancelMatch,
-    room, roomStarted, isHost, createRoom, joinRoom, startRoom, leaveRoom,
+    room, roomStarted, isHost, createRoom, joinRoom, startRoom, setTeam, leaveRoom,
   };
 }
