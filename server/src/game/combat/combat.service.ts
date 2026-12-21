@@ -39,13 +39,14 @@ export interface ExplosionResult {
   blocked: string[];
 }
 
-// Regen: once a real player has gone this long without taking a hit, heal
+// Regen: once a player or bot has gone this long without taking a hit, heal
 // them 1hp/100ms (10hp/sec) until back to full health, so it reads as a
 // smooth climb rather than a stepped one. Reset by any hit (see `lastHitAt`
 // stamp in resolveExplosion). Each tick emits twice: a targeted `healthRegen`
-// (server.to a single socket, drives that player's own HUD) plus a roomwide
+// (server.to a single socket, drives that player's own HUD; bots have no
+// socket so they get none) plus a roomwide
 // `playerHealthChanged` (drives everyone else's health-bar overlay for that
-// player). Cost is bounded by how many real players are actively mid-heal
+// player). Cost is bounded by how many players and bots are actively mid-heal
 // at once, not room size — but at 10 ticks/sec per healer, each now fanned
 // out to every socket in the room, this is the priciest event in the
 // codebase; if that ever matters (many concurrent healers), switch to one
@@ -128,7 +129,7 @@ export class CombatService {
 
   forgetPlayer(playerId: string, server?: Server): void {
     this.streaks.delete(playerId);
-    for (const healing of [...this.healing.values(), ...this.botHealing.values()]) healing.delete(playerId);
+    for (const healing of this.healing.values()) healing.delete(playerId);
     if (server) {
       for (const [roomId, kingId] of this.kings) {
         if (kingId === playerId) void this.updateKing(roomId, server, playerId);
@@ -172,20 +173,6 @@ export class CombatService {
   // Players regenerating right now, per room; drives everyone's heal glow.
   private readonly healing = new Map<string, Set<string>>();
 
-  // Bots heal on their own tick (BotsService), so they're tracked apart from
-  // the players the regen tick watches.
-  private readonly botHealing = new Map<string, Set<string>>();
-
-  /** Turns a bot's heal glow on or off for the room; only changes are sent. */
-  setBotHealing(roomId: string, botId: string, on: boolean, server: Server): void {
-    let healing = this.botHealing.get(roomId);
-    if (!healing) this.botHealing.set(roomId, (healing = new Set()));
-    if (healing.has(botId) === on) return;
-    if (on) healing.add(botId);
-    else healing.delete(botId);
-    server.to(roomId).emit('playerRegen', { id: botId, on });
-  }
-
   private playerKey(roomId: string, socketId: string) {
     return `player:${roomId}:${socketId}`;
   }
@@ -216,7 +203,6 @@ export class CombatService {
     this.stopRegen(roomId);
     this.kings.delete(roomId);
     this.healing.delete(roomId);
-    this.botHealing.delete(roomId);
   }
 
   private async tickRegen(roomId: string, server: Server): Promise<void> {
@@ -228,8 +214,8 @@ export class CombatService {
     const healingNow = new Set<string>();
 
     for (const [playerId, player] of Object.entries(players)) {
-      // Bots don't regen — only real players should visibly heal over time.
-      if (player.isBot || player.isDead) continue;
+      // Bots heal like players: same delay, rate and level scaling.
+      if (player.isDead) continue;
       if (player.health >= MAX_HEALTH) continue;
       const regen = LEVEL_REGEN[this.levelOf(playerId)];
       // Higher levels also start healing sooner after a hit.
@@ -238,17 +224,27 @@ export class CombatService {
       // 1.5x heals 2 and 1 on alternate ticks; 2x heals 2 every tick.
       const amount = Math.floor(REGEN_AMOUNT * regen + (tick % 2 === 0 ? 0.5 : 0));
 
-      const key = this.playerKey(roomId, playerId);
-      const newHealth = Math.min(
-        MAX_HEALTH,
-        await this.redisService.hIncrBy(key, 'health', amount),
-      );
+      // One atomic step in Redis: a hit that lands after the read above, a
+      // death or a respawn is never overwritten, a dead player gets nothing
+      // and health never goes past MAX_HEALTH.
+      const newHealth = await this.redisService.healIfAlive(this.playerKey(roomId, playerId), amount, MAX_HEALTH);
+      if (newHealth < 0) {
+        healingNow.delete(playerId);
+        continue;
+      }
 
-      server.to(playerId).emit('healthRegen', { id: playerId, health: newHealth });
+      if (!player.isBot) server.to(playerId).emit('healthRegen', { id: playerId, health: newHealth });
       // Roomwide copy so everyone's health-bar overlay for this player
       // ticks up too, not just their own HUD.
       server.to(roomId).emit('playerHealthChanged', { id: playerId, health: newHealth });
       if (newHealth >= MAX_HEALTH) healingNow.delete(playerId);
+    }
+
+    // The room was removed while this tick was running: leave nothing behind
+    // (room numbers are reused, a stale glow would show in the next match).
+    if (!this.regenIntervals.has(roomId)) {
+      this.healing.delete(roomId);
+      return;
     }
 
     // Tell everyone when a player starts or stops regenerating (glow on/off).
@@ -259,7 +255,7 @@ export class CombatService {
 
   /** Players regenerating right now, for someone joining mid-match. */
   healingIn(roomId: string): string[] {
-    return [...(this.healing.get(roomId) ?? []), ...(this.botHealing.get(roomId) ?? [])];
+    return [...(this.healing.get(roomId) ?? [])];
   }
 
   /**

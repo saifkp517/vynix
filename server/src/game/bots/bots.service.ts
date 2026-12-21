@@ -1,10 +1,8 @@
 import { PotionsService } from '../combat/potions.service';
 import type { PotionType } from '../../../../shared/potions';
 
-// Bots go for a flask within this distance while roaming, and for a healing
-// draught within the larger one while fleeing.
+// Bots go for a flask within this distance while roaming.
 const BOT_POTION_SEEK_RADIUS = 20;
-const BOT_POTION_FLEE_RADIUS = 70;
 // A bot below BOT_LOW_MANA looks for a mana flask this far while roaming, and
 // this far even in the middle of a duel (it can't cast anyway).
 const BOT_LOW_MANA = 20;
@@ -21,7 +19,6 @@ const BOT_SHIELD_FACING_DOT = 0.9;
 // is certain: blocking is the only way to earn it back.
 const BOT_SHIELD_CHANCE_CLOSE = 0.15;
 const BOT_SHIELD_CHANCE_FAR = 0.05;
-const BOT_SHIELD_CHANCE_RECOVERING = 0.5;
 // Out of mana = can't afford this many fireballs.
 const BOT_SHIELD_LOW_MANA_SHOTS = 2;
 // Held for a random time in this range (longer when out of mana), never
@@ -48,7 +45,7 @@ import { ManaService } from '../combat/mana.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
-import { climbStep } from '../../../../shared/terrain';
+import { climbStep, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
 import {
@@ -73,12 +70,17 @@ import {
   BOT_AIM_ERROR_MAX_RAD,
   BOT_ROAM_OFFSET_RADIUS,
   BOT_MAX_ENGAGERS_PER_TARGET,
-  BOT_LOW_HEALTH_THRESHOLD_MIN,
-  BOT_LOW_HEALTH_THRESHOLD_MAX,
-  BOT_LOW_HEALTH_THRESHOLD_ABS_MAX,
+  BOT_FIGHT_HEALTH,
+  BOT_FIGHT_BACK_HEALTH,
+  BOT_RECOVERED_HEALTH,
+  BOT_DANGER_RADIUS,
   BOT_FLEE_SAFE_DISTANCE,
-  BOT_HEAL_AMOUNT_PER_TICK,
-  BOT_HEAL_START_DELAY_MS,
+  BOT_RETREAT_AWARE_RADIUS,
+  BOT_CALM_SPEED_FACTOR,
+  BOT_CALM_TURN_MAX_RAD,
+  BOT_CALM_TURN_MS,
+  BOT_EDGE_MARGIN,
+  BOT_RETREAT_SHIELD_MIN_MS,
   BOT_VENGEANCE_RATE,
 } from './bots.constants';
 
@@ -94,7 +96,13 @@ const randomThinkInterval = () =>
 // room tick regardless of state (so bots are always visibly moving); only
 // fresh target *acquisition* while ROAMING is gated by the slower per-bot
 // think cadence — see tickBot.
-type BotFsmState = 'ROAMING' | 'HUNTING' | 'ENGAGED' | 'FLEEING' | 'HEALING';
+//
+// RECOVERING is a bot at or below BOT_FIGHT_HEALTH (or healing back up to
+// BOT_RECOVERED_HEALTH): it keeps away from fights while the regen tick heals
+// it, and never stands still. It stays RECOVERING even while it turns on
+// someone who comes at it (state.fightingBack), so it doesn't go back to
+// hunting on its own before it is healthy.
+type BotFsmState = 'ROAMING' | 'HUNTING' | 'ENGAGED' | 'RECOVERING';
 
 // Per-bot personality/reaction traits, seeded once at spawn (scaled by
 // BOT_VENGEANCE_RATE), plus the mutable bookkeeping needed to keep each bot
@@ -107,7 +115,6 @@ interface BotState {
   holdDistance: number;
   reactionDelayMs: number;
   fireCooldownMs: number;
-  lowHealthThreshold: number;
   aimErrorMaxRad: number;
   roamOffset: Vector3;
   nextThinkAt: number;
@@ -117,10 +124,13 @@ interface BotState {
   // Horizontal speed (units per second) left over from fireball knockback;
   // decays every tick, see applyKnockback.
   knockback: Vector3;
-  // Direction a FLEEING bot runs along — captured once when the flee
-  // triggers so it's a straight line out, not re-aimed every tick as the
-  // cluster centroid drifts.
-  fleeDirection: Vector3 | null;
+  // RECOVERING only: healed enough (BOT_FIGHT_BACK_HEALTH) to fight whoever
+  // comes at it. Stays set until health falls back to BOT_FIGHT_HEALTH.
+  fightingBack: boolean;
+  // RECOVERING only: heading (radians) of the calm walk while nobody is near,
+  // and when it next turns.
+  calmHeading: number;
+  nextCalmTurnAt: number;
   // Set when a cliff stops the bot: a different heading to follow until
   // detourUntil, after which it goes back to heading for its goal.
   detourDir: Vector3 | null;
@@ -231,7 +241,7 @@ export class BotsService implements OnModuleDestroy {
       deaths: 0,
       cameraDirection: new Vector3(0, 0, -1),
       isBot: true,
-      lastHitAt: Date.now(), // unused — bots heal via their own FLEEING/HEALING states, not the regen loop
+      lastHitAt: Date.now(), // a fresh bot heals only after the usual quiet spell, like a player
       shieldUp: false,
     };
 
@@ -250,11 +260,6 @@ export class BotsService implements OnModuleDestroy {
       // per-bot extra so they do not all cast on the same beat.
       fireCooldownMs:
         FIREBALL_COOLDOWN_MS + randomBetween(0, BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS) / BOT_VENGEANCE_RATE,
-      lowHealthThreshold: Math.min(
-        randomBetween(BOT_LOW_HEALTH_THRESHOLD_MIN, BOT_LOW_HEALTH_THRESHOLD_MAX) /
-          BOT_VENGEANCE_RATE,
-        BOT_LOW_HEALTH_THRESHOLD_ABS_MAX,
-      ),
       // Higher vengeance = tighter aim cone (more accurate); lower = wider
       // spread. Clamped so a very low vengeance rate can't make bots
       // literally unable to hit anything.
@@ -274,7 +279,9 @@ export class BotsService implements OnModuleDestroy {
       targetAcquiredAt: 0,
       velocity: new Vector3(0, 0, 0),
       knockback: new Vector3(0, 0, 0),
-      fleeDirection: null,
+      fightingBack: false,
+      calmHeading: Math.random() * Math.PI * 2,
+      nextCalmTurnAt: 0,
       detourDir: null,
       detourUntil: 0,
       shieldUntil: 0,
@@ -374,29 +381,27 @@ export class BotsService implements OnModuleDestroy {
     // Health check runs every tick, independent of think cadence, so a bot
     // never keeps fighting a tick past its threshold just because it wasn't
     // its turn to "think" — the instant it's low, it breaks off.
-    if (
-      state.fsmState !== 'FLEEING' &&
-      state.fsmState !== 'HEALING' &&
-      bot.health > 0 &&
-      bot.health <= state.lowHealthThreshold
-    ) {
-      state.fsmState = 'FLEEING';
-      state.fleeDirection = this.computeFleeDirection(bot.position, cluster);
-      this.botTargets.delete(botId);
-    }
+    this.updateRecovering(botId, bot, state);
 
-    if (state.fsmState === 'FLEEING' || state.fsmState === 'HEALING') {
-      await this.tickRecovery(roomId, botId, bot, state, cluster, entities, server);
+    // Retreating (not healed enough to fight back): no target scan, no
+    // chasing, just get away. See tickRecovery.
+    if (state.fsmState === 'RECOVERING' && !state.fightingBack) {
+      await this.tickRecovery(roomId, botId, bot, state, entities, server);
       return;
     }
+    const recovering = state.fsmState === 'RECOVERING';
 
     // ---- ROAMING / HUNTING / ENGAGED ----
 
+    // A recovering bot only takes on someone who has come close (the same
+    // distance that makes a retreating bot raise its shield), not anyone in
+    // its wider hunting range.
+    const engageRadius = recovering ? BOT_DANGER_RADIUS : state.engagementRadius;
     const isEngageable = (id: string, entity: Player): number | null => {
       if (id === botId || entity.isDead) return null;
 
       const distance = bot.position.distanceTo(entity.position);
-      if (distance > state.engagementRadius) return null;
+      if (distance > engageRadius) return null;
 
       const aimPoint = entity.position.clone().setY(entity.position.y - PLAYER_HITBOX_Y_OFFSET);
       const direction = aimPoint.clone().sub(bot.position).normalize();
@@ -461,6 +466,12 @@ export class BotsService implements OnModuleDestroy {
       }
     }
 
+    // Healed enough to fight but nobody in front of it: keep away from fights.
+    if (recovering && !nearestTarget) {
+      await this.tickRecovery(roomId, botId, bot, state, entities, server);
+      return;
+    }
+
     let newPosition = bot.position.clone();
     let velocity = new Vector3(0, 0, 0);
     const lowMana = !this.manaService.canSpend(botId, BOT_LOW_MANA, now);
@@ -469,7 +480,7 @@ export class BotsService implements OnModuleDestroy {
       // Locked on someone — chase them if they drift back out past hold
       // distance, otherwise hold and just shoot. Never gives up until dead,
       // out of range, or terrain breaks line of sight (handled above).
-      state.fsmState = nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
+      if (!recovering) state.fsmState = nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
 
       // Out of mana and a mana flask close by: go for it (it can't cast anyway).
       const manaFlask = lowMana
@@ -482,7 +493,8 @@ export class BotsService implements OnModuleDestroy {
           newPosition = this.moveOnTerrain(bot, state, toFlask.normalize(), state.moveSpeed, now);
           velocity = newPosition.clone().sub(bot.position).setY(0);
         }
-      } else if (nearestTarget.distance > state.holdDistance) {
+      } else if (nearestTarget.distance > state.holdDistance && !recovering) {
+        // (A recovering bot holds its ground: it fights what comes at it, it doesn't chase.)
         const toTarget = nearestTarget.player.position.clone().sub(bot.position);
         toTarget.y = 0;
         if (toTarget.length() > 0.1) {
@@ -612,104 +624,170 @@ export class BotsService implements OnModuleDestroy {
     );
   }
 
-  // Runs the FLEEING and HEALING states: sprint straight out along the
-  // captured flee direction until clear of the fight, then sit and heal to
-  // full before tickBot lets the bot resume hunting on the next tick.
+  /**
+   * Moves a bot in or out of RECOVERING, from its health alone. In at or below
+   * BOT_FIGHT_HEALTH (it drops its target); out once healed to
+   * BOT_RECOVERED_HEALTH. In between, it turns on whoever comes at it from
+   * BOT_FIGHT_BACK_HEALTH up, and is a retreater again as soon as a hit takes it
+   * back under BOT_FIGHT_HEALTH. Dead bots are not ticked, and a bot that
+   * respawned at 100 leaves the state on its first tick.
+   */
+  private updateRecovering(botId: string, bot: Player, state: BotState): void {
+    if (bot.health <= 0) return;
+    if (state.fsmState !== 'RECOVERING') {
+      if (bot.health > BOT_FIGHT_HEALTH) return;
+      state.fsmState = 'RECOVERING';
+      state.fightingBack = false;
+      this.botTargets.delete(botId);
+      return;
+    }
+    if (bot.health >= BOT_RECOVERED_HEALTH) {
+      state.fsmState = 'ROAMING';
+      state.fightingBack = false;
+    } else if (bot.health <= BOT_FIGHT_HEALTH) {
+      state.fightingBack = false;
+    } else if (bot.health >= BOT_FIGHT_BACK_HEALTH) {
+      state.fightingBack = true;
+    }
+  }
+
+  /**
+   * One tick of a RECOVERING bot that is not fighting. The health itself comes
+   * back by CombatService.tickRegen, the same as for a player; this only keeps
+   * the bot out of trouble meanwhile, and always moving.
+   *  - Someone within BOT_DANGER_RADIUS and health at or below BOT_FIGHT_HEALTH:
+   *    shield up, facing the closest one (re-aimed every tick as it changes),
+   *    backing away at full speed. It lets the shield go once nobody is within
+   *    BOT_FLEE_SAFE_DISTANCE.
+   *  - Anyone within BOT_FLEE_SAFE_DISTANCE: sprint away, no shield.
+   *  - Everyone farther: a calm walk, away from them if any are in range,
+   *    otherwise a slow wander.
+   * Which way is "away" is worked out fresh each tick from everyone near, the
+   * closer ones weighing more, bent back from the mountain wall.
+   */
   private async tickRecovery(
     roomId: string,
     botId: string,
     bot: Player,
     state: BotState,
-    cluster: Vector3,
     entities: [string, Player][],
     server: Server,
   ): Promise<void> {
-    if (state.fsmState === 'FLEEING') {
-      // A healing draught nearby beats running away.
-      const heal = this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, ['heal'], BOT_POTION_FLEE_RADIUS);
-      const direction = heal
-        ? new Vector3(heal.x - bot.position.x, 0, heal.z - bot.position.z).normalize()
-        : state.fleeDirection ?? this.computeFleeDirection(bot.position, cluster);
-      let newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, Date.now());
-      const velocity = newPosition.clone().sub(bot.position).setY(0);
-      // A cliff turned the runner aside: keep that heading for the rest of the flight.
-      if (state.detourDir && Date.now() < state.detourUntil) state.fleeDirection = state.detourDir.clone();
-      newPosition = this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS);
-      newPosition.y = this.terrainService.getHeight(newPosition.x, newPosition.z) + PLAYER_HEIGHT;
-      state.velocity = velocity;
+    const now = Date.now();
+    const closest = this.findClosestEnemy(botId, bot.position, entities);
+    const shielding =
+      !state.fightingBack &&
+      !!closest &&
+      closest.distance <= (bot.shieldUp ? BOT_FLEE_SAFE_DISTANCE : BOT_DANGER_RADIUS);
 
-      // Run with the shield up and facing the chaser when one is on the bot's tail.
-      const now = Date.now();
-      const shieldFacing = await this.updateShield(
-        roomId,
-        botId,
-        bot,
-        newPosition,
-        state,
-        entities,
-        now,
-        false,
-        BOT_SHIELD_CHANCE_RECOVERING,
-        server,
-      );
-      const cameraDirection = shieldFacing ?? bot.cameraDirection;
+    const sprint = !!closest && closest.distance < BOT_FLEE_SAFE_DISTANCE;
+    const direction = this.retreatDirection(bot.position, botId, entities, state, now);
+    const speed = state.moveSpeed * (sprint ? 1 : BOT_CALM_SPEED_FACTOR);
 
-      await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+    let newPosition = this.moveOnTerrain(bot, state, direction, speed, now);
+    const velocity = newPosition.clone().sub(bot.position).setY(0);
+    newPosition = this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS);
+    newPosition.y = this.terrainService.getHeight(newPosition.x, newPosition.z) + PLAYER_HEIGHT;
+    state.velocity = velocity;
 
-      const nearestDistance = entities.reduce((min, [id, entity]) => {
-        if (id === botId || entity.isDead) return min;
-        return Math.min(min, newPosition.distanceTo(entity.position));
-      }, Infinity);
-
-      if (nearestDistance >= BOT_FLEE_SAFE_DISTANCE) {
-        state.fsmState = 'HEALING';
+    // The shield's arc is centred on cameraDirection, which is independent of
+    // where the bot walks, so it can face the enemy and back away from it.
+    let cameraDirection: Vector3;
+    if (shielding && closest) {
+      cameraDirection = closest.player.position.clone().sub(newPosition).normalize();
+      if (!bot.shieldUp) {
+        state.shieldMinUntil = now + BOT_RETREAT_SHIELD_MIN_MS;
+        // No hold timer of its own: the retreat lowers it, and once it is over
+        // updateShield sees an expired shield and drops it so the bot can cast.
+        state.shieldUntil = 0;
+        await this.combatService.setShield(roomId, botId, true, server);
       }
-      return;
+    } else {
+      cameraDirection = direction.clone();
+      if (bot.shieldUp && now >= state.shieldMinUntil) {
+        state.nextShieldAt = now;
+        await this.combatService.setShield(roomId, botId, false, server);
+      } else if (bot.shieldUp) {
+        cameraDirection = closest
+          ? closest.player.position.clone().sub(newPosition).normalize()
+          : bot.cameraDirection;
+      }
     }
 
-    // HEALING — hold position and climb back to full health before
-    // resuming the hunt. No socket to target (bots don't get healthRegen
-    // emits), so this writes the new health straight to Redis and tells the room. Health
-    // only starts climbing once the bot hasn't been shot for
-    // BOT_HEAL_START_DELAY_MS — stands in for the invincibility bots no
-    // longer get, so staying on a fleeing bot's tail still denies its heal.
-    // Someone still coming for the resting bot: shield up, facing them.
-    const restFacing = await this.updateShield(
-      roomId,
-      botId,
-      bot,
-      bot.position,
-      state,
-      entities,
-      Date.now(),
-      false,
-      BOT_SHIELD_CHANCE_RECOVERING,
-      server,
-    );
-    if (restFacing) {
-      const still = new Vector3(0, 0, 0);
-      await this.movementService.move(server, roomId, { id: botId, username: bot.username }, bot.position, still, restFacing);
+    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+  }
+
+  /** The nearest living enemy (player or bot) to `from`, whatever it is looking at, or null. */
+  private findClosestEnemy(
+    botId: string,
+    from: Vector3,
+    entities: [string, Player][],
+  ): { id: string; player: Player; distance: number } | null {
+    let best: { id: string; player: Player; distance: number } | null = null;
+    for (const [id, entity] of entities) {
+      if (id === botId || entity.isDead) continue;
+      const distance = from.distanceTo(entity.position);
+      if (!best || distance < best.distance) best = { id, player: entity, distance };
+    }
+    return best;
+  }
+
+  /**
+   * Unit horizontal heading for a recovering bot: away from everyone within
+   * BOT_RETREAT_AWARE_RADIUS (each pushing with the inverse of its distance, so
+   * the nearest one decides), bent toward the middle of the map near the
+   * mountain wall. With nobody in range it follows a slowly turning wander
+   * heading instead.
+   */
+  private retreatDirection(position: Vector3, botId: string, entities: [string, Player][], state: BotState, now: number): Vector3 {
+    const away = new Vector3();
+    for (const [id, entity] of entities) {
+      if (id === botId || entity.isDead) continue;
+      const dx = position.x - entity.position.x;
+      const dz = position.z - entity.position.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance > BOT_RETREAT_AWARE_RADIUS) continue;
+      if (distance < 0.5) {
+        // On top of each other: any way is away.
+        away.x += Math.random() - 0.5;
+        away.z += Math.random() - 0.5;
+        continue;
+      }
+      away.x += dx / distance / distance;
+      away.z += dz / distance / distance;
     }
 
-    if (Date.now() - bot.lastHitAt < BOT_HEAL_START_DELAY_MS) {
-      this.combatService.setBotHealing(roomId, botId, false, server);
-      return;
+    let heading: Vector3;
+    if (away.lengthSq() > 1e-12) {
+      heading = away.normalize();
+    } else {
+      if (now >= state.nextCalmTurnAt) {
+        state.nextCalmTurnAt = now + BOT_CALM_TURN_MS;
+        state.calmHeading += randomBetween(-BOT_CALM_TURN_MAX_RAD, BOT_CALM_TURN_MAX_RAD);
+      }
+      heading = new Vector3(Math.sin(state.calmHeading), 0, Math.cos(state.calmHeading));
     }
 
-    let healing = false;
-    if (bot.health < 100) {
-      const newHealth = Math.min(100, bot.health + BOT_HEAL_AMOUNT_PER_TICK);
-      await this.playersService.updatePlayerInRoom(roomId, botId, { health: newHealth });
-      // Stream it, as for players: everyone's health bar climbs and the glow shows.
-      server.to(roomId).emit('playerHealthChanged', { id: botId, health: newHealth });
-      healing = newHealth < 100;
+    // Near the mountain wall: the part of the heading that runs into it is
+    // taken out, more of it the closer the bot is, and a little pull toward
+    // the middle is added. If that leaves nothing pointing away from the
+    // enemy (it is straight between the bot and the wall), slide along the
+    // wall instead of turning back toward the enemy.
+    const wall = MAP_HALF_EXTENT - SPAWN_WALL_MARGIN;
+    const wanted = heading.clone();
+    for (const axis of ['x', 'z'] as const) {
+      const into = Math.abs(position[axis]) - (wall - BOT_EDGE_MARGIN);
+      if (into <= 0) continue;
+      const side = Math.sign(position[axis]);
+      const closeness = Math.min(1, into / BOT_EDGE_MARGIN);
+      heading[axis] -= side * Math.max(0, side * heading[axis]) * closeness;
+      heading[axis] -= side * 0.2 * closeness;
     }
-    this.combatService.setBotHealing(roomId, botId, healing, server);
-
-    if (bot.health >= 100) {
-      state.fsmState = 'ROAMING';
-      state.fleeDirection = null;
+    if (heading.lengthSq() < 1e-6 || heading.clone().normalize().dot(wanted) < 0.2) {
+      const along = new Vector3(-wanted.z, 0, wanted.x);
+      heading = along.dot(new Vector3(-position.x, 0, -position.z)) >= 0 ? along : along.negate();
     }
+    return heading.setY(0).normalize();
   }
 
   // ── Shield ───────────────────────────────────────────────────────────────────
@@ -904,20 +982,6 @@ export class BotsService implements OnModuleDestroy {
       }
     }
     return null;
-  }
-
-  // Straight-line direction pointing away from the fight (the player
-  // cluster), with a random fallback for the edge case where a bot IS the
-  // cluster centroid (e.g. it's alone in the room).
-  private computeFleeDirection(position: Vector3, cluster: Vector3): Vector3 {
-    const direction = position.clone().sub(cluster);
-    direction.y = 0;
-
-    if (direction.lengthSq() < 0.01) {
-      direction.set(Math.random() - 0.5, 0, Math.random() - 0.5);
-    }
-
-    return direction.normalize();
   }
 
   // Perturbs an aim direction by a small random cone so bots don't land

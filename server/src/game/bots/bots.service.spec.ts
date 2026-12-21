@@ -108,26 +108,250 @@ describe('bot shield', () => {
   });
 });
 
-describe('bot healing', () => {
-  it('streams its health and glow to the room, and turns the glow off when full', async () => {
-    const combat = { setShield: jest.fn(async () => {}), setBotHealing: jest.fn() };
-    const players = { updatePlayerInRoom: jest.fn(async () => {}) };
-    const emit = jest.fn();
-    const io = { to: jest.fn(() => ({ emit })) };
-    const svc = new BotsService(
-      players as never, {} as never, {} as never, combat as never, {} as never,
-      {} as never, {} as never, {} as never, { canSpend: () => true } as never,
-    ) as any;
-    const state = { fsmState: 'HEALING', shieldUntil: 0, shieldMinUntil: 0, nextShieldAt: 0 };
-    const hurt = player('bot', 0, 0, new Vector3(0, 0, 1), { health: 60 });
+// ── Low-health recovery ──────────────────────────────────────────────────────
+// A tiny world on flat ground: the mocks keep each player's position, look
+// direction and shield in `world`, so a bot can be ticked and watched.
 
-    await svc.tickRecovery(room, 'bot', hurt, state, new Vector3(), [['bot', hurt]], io);
-    expect(io.to).toHaveBeenCalledWith(room);
-    expect(emit).toHaveBeenCalledWith('playerHealthChanged', { id: 'bot', health: 62 });
-    expect(combat.setBotHealing).toHaveBeenLastCalledWith(room, 'bot', true, io);
+function world(entities: Player[]) {
+  const all = new Map(entities.map((p) => [p.socketId, p]));
+  const combat = {
+    takeKnockback: () => null,
+    setShield: jest.fn(async (_room: string, id: string, up: boolean) => {
+      all.get(id)!.shieldUp = up;
+    }),
+  };
+  const movement = {
+    move: jest.fn(async (_s: unknown, _r: string, mover: { id: string }, position: Vector3, velocity: Vector3, look: Vector3) => {
+      const p = all.get(mover.id)!;
+      p.position = position;
+      p.velocity = velocity;
+      p.cameraDirection = look;
+    }),
+  };
+  const fireballs = { castFireball: jest.fn(async () => {}) };
+  const physics = {
+    isPathOccluded: jest.fn(() => false),
+    resolveGroundObstacles: (p: Vector3) => p,
+    getVelocityEstimate: () => null,
+  };
+  const potions = { nearestSpot: () => null, speedMultiplier: () => 1 };
+  const mana = { canSpend: () => true };
+  const terrain = { getHeight: () => 0 };
+  const svc = new BotsService(
+    {} as never, movement as never, physics as never, combat as never, fireballs as never,
+    terrain as never, potions as never, {} as never, mana as never,
+  ) as any;
+  // Flat, open ground: every step is walkable.
+  svc.walkOnTerrain = (from: Vector3, delta: Vector3) => ({
+    position: from.clone().add(new Vector3(delta.x, 0, delta.z)),
+    moved: Math.hypot(delta.x, delta.z),
+  });
 
-    const nearly = { ...hurt, health: 99 } as Player;
-    await svc.tickRecovery(room, 'bot', nearly, state, new Vector3(), [['bot', nearly]], io);
-    expect(combat.setBotHealing).toHaveBeenLastCalledWith(room, 'bot', false, io);
+  const baseState = (extra: Record<string, unknown> = {}) => ({
+    fsmState: 'ROAMING',
+    moveSpeed: 4,
+    engagementRadius: 100,
+    holdDistance: 15,
+    reactionDelayMs: 0,
+    fireCooldownMs: 0,
+    aimErrorMaxRad: 0,
+    roamOffset: new Vector3(),
+    nextThinkAt: 0,
+    lastFiredAt: 0,
+    targetAcquiredAt: 0,
+    velocity: new Vector3(),
+    knockback: new Vector3(),
+    fightingBack: false,
+    calmHeading: 0,
+    nextCalmTurnAt: 0,
+    detourDir: null,
+    detourUntil: 0,
+    shieldUntil: 0,
+    shieldMinUntil: 0,
+    nextShieldAt: 0,
+    ...extra,
+  });
+  const states = new Map<string, any>();
+  svc.botStates = states;
+
+  const tick = async (id: string) => {
+    const entries = [...all.entries()] as [string, Player][];
+    await svc.tickBot(room, id, all.get(id)!, entries, new Vector3(), server);
+  };
+  const dist = (a: string, b: string) => all.get(a)!.position.distanceTo(all.get(b)!.position);
+  return { svc, all, states, baseState, tick, dist, combat, fireballs, movement };
+}
+
+const at = (id: string, x: number, z: number, extra: Partial<Player> = {}, look = new Vector3(0, 0, 1)) =>
+  player(id, x, z, look, extra);
+
+describe('bot recovery', () => {
+  it('enters at 50 and not above, and does not flicker around the fight line', async () => {
+    const w = world([at('bot', 0, 0), at('far', 400, 400)]);
+    w.states.set('bot', w.baseState());
+    const bot = w.all.get('bot')!;
+    const step = async (health: number) => {
+      bot.health = health;
+      await w.tick('bot');
+      const s = w.states.get('bot');
+      return [s.fsmState, s.fightingBack];
+    };
+    expect(await step(51)).toEqual(['ROAMING', false]);
+    expect(await step(50)).toEqual(['RECOVERING', false]);
+    // Regen creeping over the line is not yet enough to turn and fight...
+    expect(await step(51)).toEqual(['RECOVERING', false]);
+    expect(await step(54)).toEqual(['RECOVERING', false]);
+    // ...5 points over it is, and then it keeps fighting while above 50.
+    expect(await step(55)).toEqual(['RECOVERING', true]);
+    expect(await step(51)).toEqual(['RECOVERING', true]);
+    expect(await step(50)).toEqual(['RECOVERING', false]);
+    expect(await step(79)).toEqual(['RECOVERING', true]);
+    expect(await step(80)).toEqual(['ROAMING', false]);
+    expect(await step(79)).toEqual(['ROAMING', false]);
+  });
+
+  it('does not depend on the vengeance rate: every bot retreats at 50', async () => {
+    const w = world([at('bot', 0, 0), at('e', 400, 400)]);
+    w.states.set('bot', w.baseState());
+    expect(Object.keys(w.states.get('bot'))).not.toContain('lowHealthThreshold');
+    w.all.get('bot')!.health = 50;
+    await w.tick('bot');
+    expect(w.states.get('bot').fsmState).toBe('RECOVERING');
+  });
+
+  it('with an enemy close: shield up facing it, backing away', async () => {
+    const w = world([at('bot', 0, 0, { health: 30 }), at('enemy', 0, 25, {}, new Vector3(0, 0, -1))]);
+    w.states.set('bot', w.baseState());
+    const before = w.dist('bot', 'enemy');
+    for (let i = 0; i < 4; i++) await w.tick('bot');
+    const bot = w.all.get('bot')!;
+    expect(bot.shieldUp).toBe(true);
+    expect(w.combat.setShield).toHaveBeenCalledWith(room, 'bot', true, server);
+    // Facing the enemy (along +z) while its position moved the other way.
+    expect(bot.cameraDirection.z).toBeGreaterThan(0.99);
+    expect(bot.position.z).toBeLessThan(-10);
+    expect(w.dist('bot', 'enemy')).toBeGreaterThan(before + 10);
+    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+  });
+
+  it('turns the shield to whoever is closest as that changes', async () => {
+    const w = world([
+      at('bot', 0, 0, { health: 30 }),
+      at('a', 0, 25), // ahead
+      at('b', 38, 0), // to the side, farther
+    ]);
+    w.states.set('bot', w.baseState({ moveSpeed: 0.01 }));
+    await w.tick('bot');
+    expect(w.all.get('bot')!.cameraDirection.z).toBeGreaterThan(0.95);
+    // b closes in, a steps back: now b is the closest.
+    w.all.get('b')!.position.set(20, 2, 0);
+    w.all.get('a')!.position.set(0, 2, 36);
+    await w.tick('bot');
+    expect(w.all.get('bot')!.cameraDirection.x).toBeGreaterThan(0.95);
+    expect(w.all.get('bot')!.shieldUp).toBe(true);
+  });
+
+  it('drops the shield once nobody is close any more, and never stands still', async () => {
+    const w = world([at('bot', 0, 0, { health: 30 }), at('enemy', 0, 20)]);
+    w.states.set('bot', w.baseState());
+    const bot = w.all.get('bot')!;
+    await w.tick('bot');
+    expect(bot.shieldUp).toBe(true);
+    // The enemy goes away (kept off the map's centre so it never gets near again).
+    w.all.get('enemy')!.position.set(300, 2, 300);
+    w.states.get('bot').shieldMinUntil = 0;
+    let still = 0;
+    for (let i = 0; i < 40; i++) {
+      const was = bot.position.clone();
+      await w.tick('bot');
+      if (bot.position.distanceTo(was) < 0.5) still++;
+    }
+    expect(bot.shieldUp).toBe(false);
+    expect(still).toBe(0);
+  });
+
+  it('keeps the shield up between the danger radius and the safe distance', async () => {
+    const w = world([at('bot', 0, 0, { health: 30 }), at('enemy', 0, 39)]);
+    w.states.set('bot', w.baseState({ moveSpeed: 0.01 }));
+    await w.tick('bot');
+    expect(w.all.get('bot')!.shieldUp).toBe(true);
+    w.all.get('enemy')!.position.set(0, 2, 47); // past 40, inside 50
+    w.states.get('bot').shieldMinUntil = 0;
+    await w.tick('bot');
+    expect(w.all.get('bot')!.shieldUp).toBe(true);
+    w.all.get('enemy')!.position.set(0, 2, 52);
+    await w.tick('bot');
+    expect(w.all.get('bot')!.shieldUp).toBe(false);
+  });
+
+  it('runs from the nearest enemy, weighing the others, and not only from one captured direction', async () => {
+    // One close enemy to the east and a far one to the north: runs west-ish, then re-aims as they move.
+    const w = world([at('bot', 0, 0, { health: 30 }), at('near', 45, 0), at('far', 0, 120)]);
+    w.states.set('bot', w.baseState());
+    await w.tick('bot');
+    const bot = w.all.get('bot')!;
+    expect(bot.position.x).toBeLessThan(-1);
+    expect(bot.position.z).toBeLessThan(0.5);
+    // The enemy swings round to the south-west: the next steps bend away from it.
+    w.all.get('near')!.position.set(-30, 2, -30);
+    for (let i = 0; i < 6; i++) await w.tick('bot');
+    expect(bot.position.x).toBeGreaterThan(-20);
+    expect(bot.position.z).toBeGreaterThan(-5);
+  });
+
+  it('stays on the map when backing toward the mountain wall', async () => {
+    const w = world([at('bot', 470, 0, { health: 30 }), at('enemy', 440, 0)]);
+    w.states.set('bot', w.baseState());
+    const bot = w.all.get('bot')!;
+    for (let i = 0; i < 60; i++) {
+      await w.tick('bot');
+      expect(Math.abs(bot.position.x)).toBeLessThan(485);
+    }
+    // It slid along the wall instead of walking into the enemy.
+    expect(w.dist('bot', 'enemy')).toBeGreaterThan(30);
+  });
+
+  it('above 50 and approached, it fights back instead of retreating', async () => {
+    const w = world([at('bot', 0, 0, { health: 62 }), at('enemy', 0, 30, {}, new Vector3(0, 0, 1))]);
+    w.states.set('bot', w.baseState({ fsmState: 'RECOVERING', fightingBack: true }));
+    await w.tick('bot');
+    expect(w.fireballs.castFireball).toHaveBeenCalledTimes(1);
+    expect(w.states.get('bot').fsmState).toBe('RECOVERING'); // still healing, not hunting
+    expect(w.all.get('bot')!.shieldUp).toBe(false);
+    // It holds its ground rather than chasing the enemy it is shooting at.
+    expect(w.all.get('bot')!.position.z).toBeCloseTo(0, 5);
+  });
+
+  it('above 50 with nobody near, it keeps away from fights and does not hunt', async () => {
+    const w = world([at('bot', 0, 0, { health: 62 }), at('enemy', 0, 90)]);
+    w.states.set('bot', w.baseState({ fsmState: 'RECOVERING', fightingBack: true }));
+    await w.tick('bot');
+    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+    expect(w.all.get('bot')!.position.z).toBeLessThan(0);
+  });
+
+  it('at or below 50 it never fires, even with someone right in front of it', async () => {
+    const w = world([at('bot', 0, 0, { health: 50 }), at('enemy', 0, 12)]);
+    w.states.set('bot', w.baseState());
+    for (let i = 0; i < 5; i++) await w.tick('bot');
+    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+  });
+
+  it('is back to roaming once healed to 80', async () => {
+    const w = world([at('bot', 0, 0, { health: 85 }), at('enemy', 300, 300)]);
+    w.states.set('bot', w.baseState({ fsmState: 'RECOVERING', fightingBack: true }));
+    await w.tick('bot');
+    expect(w.states.get('bot').fsmState).not.toBe('RECOVERING');
+  });
+
+  it('lowers the shield after recovering so the bot can cast again', async () => {
+    const w = world([at('bot', 0, 0, { health: 30 }), at('enemy', 0, 20)]);
+    w.states.set('bot', w.baseState());
+    await w.tick('bot');
+    expect(w.all.get('bot')!.shieldUp).toBe(true);
+    w.all.get('bot')!.health = 90;
+    w.all.get('enemy')!.position.set(0, 2, 200);
+    await w.tick('bot');
+    expect(w.all.get('bot')!.shieldUp).toBe(false);
   });
 });

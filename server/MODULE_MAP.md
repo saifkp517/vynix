@@ -31,7 +31,7 @@ flowchart TB
   canopy/trunk occlusion · abilities"]
   Bots["BotsService
   per-bot FSM: ROAMING/HUNTING/
-  ENGAGED/FLEEING/HEALING
+  ENGAGED/RECOVERING
   250ms room loop"]
 
   Players["PlayersService
@@ -125,7 +125,7 @@ RoomsService.scheduleEnd (match length after the start)
 
 BotsService (no socket — driven by its own setInterval, not GameGateway)
   → started by GameGateway.handleRequestMatchmaking via BotsService.fillRoom
-  → per tick, per bot: runs a 5-state FSM (ROAMING/HUNTING/ENGAGED/FLEEING/HEALING),
+  → per tick, per bot: runs a 4-state FSM (ROAMING/HUNTING/ENGAGED/RECOVERING),
     calling the exact same MovementService.process / CombatService.handleShoot a real
     client's socket events would call
   → TerrainService.getHeight — bot y-position snapped to terrain every tick
@@ -332,9 +332,10 @@ Shooter is excluded from self-damage by comparing **socket IDs**. Shooter argume
 `ShooterIdentity { id, username, isBot? }`, not a live socket — lets `BotsService` call
 `handleShoot` without a real socket; victims are always read straight from `PlayersService`.
 
-**Bots do not use `startRegen`** — `tickRegen` explicitly skips `isBot` players. Bots heal via
-their own FSM `HEALING` state in `BotsService` instead (see below) — a deliberate, separate
-mechanism, not a bug.
+**Bots heal in `tickRegen` like players** — same idle delay, rate and level scaling, same roomwide
+`playerHealthChanged` and heal glow (`healingIn` includes them for late joiners). Only the targeted
+`healthRegen` is skipped for them (no socket). The health write is `RedisService.healIfAlive`, one
+atomic Lua step (no heal for a dead or removed player, capped at 100, never overwrites a concurrent hit).
 
 ---
 
@@ -347,10 +348,11 @@ works because `PlayersService`/`CombatService` never assumed a live socket.
 
 **States (`BotFsmState`):** `ROAMING` (no target — drifts toward the player cluster + a persistent
 per-bot offset) → `HUNTING` (target locked but outside hold distance — closing in) → `ENGAGED`
-(within hold distance — stands and fires) → `FLEEING` (health dropped at/below the bot's
-`lowHealthThreshold` — sprints away from the cluster along a direction captured once, not
-re-aimed) → `HEALING` (safely clear of the fight — sits still and climbs back to 100 before
-returning to `ROAMING`).
+(within hold distance — stands and fires) → `RECOVERING` (health at or below `BOT_FIGHT_HEALTH`
+= 50, until `BOT_RECOVERED_HEALTH` = 80; never stands still: with an enemy within
+`BOT_DANGER_RADIUS` it shields facing the closest one while backing away, otherwise it sprints or
+walks calmly away from everyone near; from `BOT_FIGHT_BACK_HEALTH` = 55 it fights anyone who comes
+within 40 units, without chasing). Healing itself is `CombatService.tickRegen`.
 
 Movement and state transitions run **every tick** regardless of state, so bots always read as
 alive/moving; only fresh target *acquisition* while idle is gated by a slower per-bot think
@@ -368,9 +370,9 @@ canopy/trunk breaking line of sight drops the lock.
 | `destroyRoom(roomId)`                                | `stopRoom` + forgets every bot's in-memory state (`botStates`, `botTargets`) for that room — called when no real player remains                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `tickRoom` (private, every `BOT_TICK_MS`)          | Self-healing backstop: if a room has bots but zero real players (missed disconnect, restart, dev reload), tears the room down itself rather than grinding bot-vs-bot forever. Otherwise computes the cluster centroid and calls `tickBot` for each live bot                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `computeClusterCentroid` (private)                  | Density-bucketed (`BOT_CLUSTER_CELL_SIZE` = 50-unit cells) — averages positions in the most populated bucket, recomputed fresh every tick                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `tickBot` (private)                                 | Runs the FSM for one bot. Health check (flee threshold) runs every tick regardless of think cadence, so a bot breaks off the instant it's low rather than waiting its "turn." Target acquisition is occlusion-aware (`PhysicsService.isPathOccluded`) and species-agnostic — bots and real players are equally valid targets, nearest-engageable wins, capped by `BOT_MAX_ENGAGERS_PER_TARGET` (1 — every fight is a strict 1-on-1 duel). Fires via `CombatService.handleShoot` after a per-bot reaction delay, then on a tight per-bot cooldown, with a small per-bot aim-error cone |
-| `tickRecovery` (private)                            | Runs `FLEEING`/`HEALING`. Flees in a straight line away from the cluster until `BOT_FLEE_SAFE_DISTANCE`, then holds and heals `BOT_HEAL_AMOUNT_PER_TICK`/tick straight to Redis (no socket to target with `healthRegen`) once `BOT_HEAL_START_DELAY_MS` has passed since last hit — this delay stands in for the invincibility bots no longer auto-pop on flee, so staying on a fleeing bot's tail still denies its heal |
-| `computeFleeDirection` / `applyAimError` (private) | Straight-line-away-from-cluster vector (random fallback if the bot IS the centroid); small random rotation applied to a locked aim direction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `tickBot` (private)                                 | Runs the FSM for one bot. Health check (retreat at 50) runs every tick regardless of think cadence, so a bot breaks off the instant it's low rather than waiting its "turn." Target acquisition is occlusion-aware (`PhysicsService.isPathOccluded`) and species-agnostic — bots and real players are equally valid targets, nearest-engageable wins, capped by `BOT_MAX_ENGAGERS_PER_TARGET` (1 — every fight is a strict 1-on-1 duel). Fires via `CombatService.handleShoot` after a per-bot reaction delay, then on a tight per-bot cooldown, with a small per-bot aim-error cone |
+| `updateRecovering` / `tickRecovery` (private)      | Enter/leave `RECOVERING` from health alone (with a fight-back hysteresis), and one tick of it: shield facing the closest enemy while backing away, sprint, or calm walk; the direction is recomputed every tick from everyone near (`retreatDirection`) and bent off the map edge |
+| `applyAimError` (private)                           | Small random rotation applied to a locked aim direction                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **`BOT_VENGEANCE_RATE`** is a single "aggression" dial (constants file) scaling fire cadence, aim
 accuracy, and flee-health-threshold — but deliberately **not** engagement radius, so raising it
@@ -464,15 +466,12 @@ Kills and deaths live only in these hashes and are wiped by `removeRoom` at game
   (only set if `fillRoom` spawned ≥1 bot); if the interval exists but bots are idle, check which
   FSM state they're in — `ROAMING` bots without a nearby cluster barely move (centroid collapses to
   their own position in an empty/self-only room).
-- **"Bots never flee / always flee immediately"** → `BOT_LOW_HEALTH_THRESHOLD_MIN/MAX` scaled by
-  `BOT_VENGEANCE_RATE`, clamped by `BOT_LOW_HEALTH_THRESHOLD_ABS_MAX` — a very low vengeance rate
-  can otherwise push the scaled threshold above 100, which means a bot considers itself "low health"
-  at full HP and never actually fights.
+- **"Bots never retreat / retreat too early"** → `BOT_FIGHT_HEALTH` (50, the same for every bot,
+  not scaled by `BOT_VENGEANCE_RATE`), `BOT_FIGHT_BACK_HEALTH` and `BOT_RECOVERED_HEALTH`.
 - **"Player's health isn't regenerating"** → check `CombatService.regenIntervals` has an entry for
   that room (set by `startRegen`, wired in `GameGateway.handleRequestMatchmaking` alongside
   `botsService.fillRoom`); then check `lastHitAt` on the player's Redis hash — regen only kicks in
-  `REGEN_IDLE_MS` (10s) after the *last* hit. Bots never regen this way — see `BotsService`'s
-  `HEALING` state instead.
+  `REGEN_IDLE_MS` (10s) after the *last* hit. Bots heal through the same tick.
 - **"Someone's floating health bar isn't updating / is stale"** → that's client state driven by
   the roomwide `playerHealthChanged` event (see `CombatService.handleShoot`/`tickRegen` above);
   confirm the emit is actually reaching `server.to(roomId)` (not just the targeted `hit`/

@@ -86,43 +86,65 @@ export const BOT_MAX_ENGAGERS_PER_TARGET = 1;
 export const BOT_JOIN_DELAY_MIN_MS = botNodeEnv === 'dev' ? 500 : 2000;
 export const BOT_JOIN_DELAY_MAX_MS = botNodeEnv === 'dev' ? 500 : 8000;
 
-// Bots get the same invincibility ability real players do, gated by the same
-// server-side cooldown state — but unlike a coin-flip mid-fight, it's now
-// popped deterministically the instant a bot breaks off to flee (see
-// BOT_LOW_HEALTH_THRESHOLD_* below), so it always covers the escape window
-// when it isn't on cooldown.
+// ── Low health: recovering ──
+// Bots heal exactly like players do (CombatService.tickRegen: nothing for the
+// first 10 s after a hit, then 10 hp/s, in any state), so recovering only means
+// staying out of trouble while that happens. Nothing here depends on
+// BOT_VENGEANCE_RATE: the 50% line is the same for every bot at every setting.
 
-// Health (out of 100) at or below which a bot abandons its fight, pops
-// invincibility, and flees — randomized per bot so a group doesn't all break
-// off at the exact same HP, then scaled by BOT_VENGEANCE_RATE (more vengeful
-// bots fight down to a lower health before running).
-export const BOT_LOW_HEALTH_THRESHOLD_MIN = 35;
-export const BOT_LOW_HEALTH_THRESHOLD_MAX = 50;
+// Health (out of 100) at or below which a bot stops fighting and retreats, and
+// above which it is willing to fight. Entering is exactly this line; going
+// back to fighting needs BOT_FIGHT_BACK_HEALTH, so the two don't flip on a
+// single point of regen.
+export const BOT_FIGHT_HEALTH = 50;
 
-// Hard ceiling on the scaled low-health threshold. Without this, a low
-// BOT_VENGEANCE_RATE (e.g. 0.1) divides the threshold up past 100 — a bot
-// spawns at full health already "below" its flee threshold and enters
-// FLEEING forever, never fighting at all. Keeping this comfortably under 100
-// guarantees a bot always fights for at least a stretch before running.
-export const BOT_LOW_HEALTH_THRESHOLD_ABS_MAX = 70;
+// A retreating bot turns on someone who comes at it only once it has healed
+// this far. The 5 points of gap stop a bot sitting right on the line from
+// swapping between fighting and backing away with every health change; a
+// bot that was hit back under BOT_FIGHT_HEALTH is a retreater again at once.
+export const BOT_FIGHT_BACK_HEALTH = 55;
 
-// Minimum distance from the player cluster centroid a fleeing bot must reach before it considers itself safe
+// Health at which a recovering bot is done and goes back to roaming and
+// hunting. Well above the fight line (30 points, 3 s of regen) so a bot that
+// just got away is not back in a duel with half a health bar.
+export const BOT_RECOVERED_HEALTH = 80;
+
+// An enemy this close makes a retreating bot put its shield up (facing the
+// closest one) and back away from it; the shield comes down only once nobody
+// is within BOT_FLEE_SAFE_DISTANCE, so a bot sitting on the edge of this
+// radius doesn't raise and drop it every tick. A bot above the fight line
+// fights anyone this close that it can see.
+export const BOT_DANGER_RADIUS = 40;
+
+// A recovering bot sprints from anyone nearer than this and, once everyone is
+// farther, keeps moving at BOT_CALM_SPEED_FACTOR of its speed. Also the
+// distance the shield stays up until.
 export const BOT_FLEE_SAFE_DISTANCE = 50;
 
-// Health regenerated per room tick while HEALING (bots have no idle-timer
-// regen like real players — once safely clear of the fight they heal
-// immediately and continuously back to full before returning).
-export const BOT_HEAL_AMOUNT_PER_TICK = 2;
+// Only enemies within this distance steer the retreat (nearer ones count for
+// more); with nobody that near the bot wanders instead of heading anywhere.
+export const BOT_RETREAT_AWARE_RADIUS = 150;
 
-// How long a bot must go without being shot before HEALING actually starts
-// ticking health back up. Stands in for the invincibility we're removing
-// from bots — without it, a shooter who stays in range (or re-acquires the
-// bot) during the flee-out window would otherwise get outraced by instant
-// regen the moment BOT_FLEE_SAFE_DISTANCE is reached.
-export const BOT_HEAL_START_DELAY_MS = 5000;
+// Share of its normal speed a bot moves at while recovering and nobody is
+// within BOT_FLEE_SAFE_DISTANCE: a calm walk away from the fights, never a
+// stop.
+export const BOT_CALM_SPEED_FACTOR = 0.5;
+
+// A wandering recovering bot changes heading by up to this many radians every
+// BOT_CALM_TURN_MS, so it drifts about instead of walking into a wall.
+export const BOT_CALM_TURN_MAX_RAD = 1;
+export const BOT_CALM_TURN_MS = 4000;
+
+// The retreat bends back toward the middle of the map once a bot is this
+// close to the mountain wall (MAP_HALF_EXTENT in shared/terrain.ts), so it never backs into it.
+export const BOT_EDGE_MARGIN = 80;
+
+// A shield raised for a retreat stays up at least this long, so a bot at the
+// edge of BOT_DANGER_RADIUS can't flick it on and off.
+export const BOT_RETREAT_SHIELD_MIN_MS = 500;
 
 // Single tunable "aggression" dial for the whole bot roster — scales fire
-// cadence, aim accuracy, and how low a bot's health drops before it flees.
+// cadence and aim accuracy (when to retreat is the fixed BOT_FIGHT_HEALTH).
 // Deliberately does NOT scale engagement radius (see BOT_ENGAGEMENT_RADIUS_*)
 // — that stays constant so raising vengeance makes fights harder, not more
 // crowded. Hardcoded for now; the intent is to eventually set this per-room
