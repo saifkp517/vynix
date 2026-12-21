@@ -5,10 +5,12 @@
 // Frame loops read with getState(); HUD pieces use hooks.
 import { create } from 'zustand';
 
-import { FIREBALL_MANA_COST, MANA_MAX } from '../../shared/mana';
+import { FIREBALL_MANA_COST, MANA_MAX, orbLevelOf, type OrbLevel } from '../../shared/mana';
 
 interface ManaState {
   mana: number;
+  /** Goes up each time a cast is refused for lack of mana; the HUD reacts to the change. */
+  refused: number;
   set: (mana: number) => void;
   spend: (amount: number) => void;
   reset: () => void;
@@ -16,6 +18,7 @@ interface ManaState {
 
 export const useManaStore = create<ManaState>((set) => ({
   mana: MANA_MAX,
+  refused: 0,
   set: (mana) => set({ mana }),
   spend: (amount) => set((s) => ({ mana: Math.max(0, s.mana - amount) })),
   reset: () => set({ mana: MANA_MAX }),
@@ -24,6 +27,20 @@ export const useManaStore = create<ManaState>((set) => ({
 export const hasMana = (cost: number): boolean => useManaStore.getState().mana >= cost;
 export const canAffordFireball = () => hasMana(FIREBALL_MANA_COST);
 export const spendMana = (amount: number) => useManaStore.getState().spend(amount);
+
+// Other wizards' orb levels, from the server's 'orbLevel'. Only frame loops read them.
+const orbLevels = new Map<string, OrbLevel>();
+export const setOrbLevel = (id: string, level: OrbLevel) => void orbLevels.set(id, level);
+export const orbLevelFor = (id: string): OrbLevel => orbLevels.get(id) ?? 3;
+export const resetOrbLevels = () => orbLevels.clear();
+/** Our own, from the mana we already know. */
+export const myOrbLevel = (): OrbLevel => orbLevelOf(useManaStore.getState().mana);
+
+/** Tells the player their click registered but there's no mana for it: HUD shake, plus a buzz on phones that can. */
+export function signalNoMana() {
+  useManaStore.setState((s) => ({ refused: s.refused + 1 }));
+  navigator.vibrate?.(40);
+}
 
 /** For HUD pieces: false while we can't cast (out of mana). Re-renders when that flips. */
 export function useCanFire(): boolean {

@@ -5,7 +5,7 @@ subgraph CLIENT["🖥️ Client — Next.js + React Three Fiber"]
   direction TB
   SOCK["Find Match:\nopen socket"]
   LOOP["Game loop\n(read input, render frame)"]
-  SEND["Send player actions\n(move, shoot, ability,\nchat, find match)"]
+  SEND["Send player actions\n(move, shoot, ability,\nfind match)"]
   RECV["Apply server updates\n(positions, hits, room state)\nto local scene"]
   LOOP --> SEND
   RECV --> LOOP
@@ -62,7 +62,7 @@ subgraph GW["🖧 Server — real-time game logic"]
     SHOT --> REWIND --> CAPSULE --> OCCL --> INVINC --> DMG --> KILL
   end
 
-  H4["⑤ Ability use, chat,\nping — same pattern"]
+  H4["⑤ Ability use,\nping — same pattern"]
 
   subgraph H5["⑥ Match ends"]
     direction TB
@@ -74,7 +74,7 @@ subgraph GW["🖧 Server — real-time game logic"]
   H0 ~~~ H1 ~~~ H2 ~~~ H3 ~~~ H4 ~~~ H5
 end
 
-CONN -->|"move, shoot, chat,\nfind match ..."| GW
+CONN -->|"move, shoot,\nfind match ..."| GW
 GW -->|"match started, player moved,\nyou got hit, someone died ..."| CONN
 
 %% ============================ DATA STORES ============================

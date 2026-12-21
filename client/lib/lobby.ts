@@ -13,6 +13,8 @@ export interface RoomInfo {
   status: "waiting" | "playing";
   startTime?: number;
   playerCount: number;
+  /** Bots among `playerCount`; set only for quick matches. */
+  botCount?: number;
   maxPlayers: number;
 }
 

@@ -2,7 +2,7 @@ import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from
 
 import { FriendsService } from '../../accounts/friends.service';
 import { corsOrigins } from '../../cors-origins';
-import { GameGateway } from '../gateway/game.gateway';
+import { GameGateway, type RoomInfo } from '../gateway/game.gateway';
 import { PlayersService } from '../players/players.service';
 import { type PlayerSocket } from '../players/players.types';
 import {
@@ -19,7 +19,8 @@ const SERVER_FULL = 'All rooms are in use right now. Try again in a few minutes.
 
 /**
  * Player-made rooms: create, list, join, start, leave. Every handler replies
- * through the ack: `{ error }` or a result. No bots are ever added here.
+ * through the ack: `{ error }` or a result. No bots are ever added to them.
+ * Running quick matches are public too: listed and joined here, bots included.
  */
 @WebSocketGateway({ cors: { origin: corsOrigins, credentials: true } })
 export class RoomsGateway {
@@ -33,9 +34,33 @@ export class RoomsGateway {
   @SubscribeMessage('rooms:list')
   async list() {
     const rooms = await Promise.all(
-      (await this.rooms.getAllRooms()).map(({ roomId }) => this.game.describeRoom(roomId)),
+      (await this.rooms.getAllRooms()).map(
+        async ({ roomId }) => (await this.game.describeRoom(roomId)) ?? this.describeQuickMatch(roomId),
+      ),
     );
     return { rooms: rooms.filter((r) => r?.visibility === 'public') };
+  }
+
+  /** A running quick match, for the public list. Null once it's over, or if it's a player-made room. */
+  private async describeQuickMatch(roomId: string): Promise<RoomInfo | null> {
+    if ((await this.rooms.getMeta(roomId))?.kind !== 'quick') return null;
+    const start = await this.rooms.getRoomStart(roomId);
+    if (!start) return null;
+    const players = Object.values(await this.players.getAllPlayersFromRoom(roomId));
+    const botCount = players.filter((p) => p.isBot).length;
+    if (players.length === botCount) return null; // about to be removed
+    return {
+      roomId,
+      hostSocketId: '',
+      hostName: '',
+      visibility: 'public',
+      durationMs: start.duration,
+      status: 'playing',
+      startTime: start.startTime,
+      playerCount: players.length,
+      botCount,
+      maxPlayers: MAX_PLAYERS,
+    };
   }
 
   @SubscribeMessage('rooms:create')
@@ -91,7 +116,8 @@ export class RoomsGateway {
 
     return this.rooms.exclusive(async () => {
       const meta = await this.rooms.getMeta(roomId);
-      if (meta?.kind !== 'custom') return { error: 'That room has closed.' };
+      // A quick match is joinable only while it runs: anyone may, just as Find Match would put them there.
+      if (!meta || (meta.kind === 'quick' && !meta.startTime)) return { error: 'That room has closed.' };
       if (socket.data.roomId === roomId) return { room: await this.game.describeRoom(roomId) };
 
       const me = socket.accountId;
@@ -103,7 +129,7 @@ export class RoomsGateway {
       }
       const inRoom = Object.values(await this.players.getAllPlayersFromRoom(roomId));
       if (inRoom.length >= MAX_PLAYERS) return { error: 'That room is full.' };
-      if ((await this.seatsTaken(socket)) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
+      if (meta.kind === 'custom' && (await this.seatsTaken(socket)) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
       if (me && inRoom.some((p) => p.accountId === me)) {
         return { error: 'You’re already in this room in another tab.' };
       }
@@ -115,6 +141,15 @@ export class RoomsGateway {
       await this.game.joinSocketToRoom(socket, roomId);
       return { room: await this.game.describeRoom(roomId) };
     });
+  }
+
+  /** For a match page that may have been refreshed: is this socket still in the match? */
+  @SubscribeMessage('match:status')
+  async status(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { roomId?: unknown }) {
+    const roomId = body?.roomId;
+    const meta = typeof roomId === 'string' ? await this.rooms.getMeta(roomId) : null;
+    if (!meta?.startTime) return { status: 'ended' };
+    return { status: socket.data.roomId === roomId ? 'in' : 'running' };
   }
 
   // Players across all player-made rooms, not counting `socket`, who is about to move.

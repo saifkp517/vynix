@@ -58,27 +58,26 @@ const MAX_HEALTH = 100;
 
 // Shield: held up for as long as the player wants, no timer or cooldown, and
 // free to hold. Each blast it blocks EARNS mana (shared/mana.ts, see absorbBlock).
-// It covers an arc in front of the player — blasts arriving from within
+// It covers a dome in front of where the player aims, up and down included — blasts arriving from within
 // SHIELD_HALF_ARC_RAD of their facing direction are blocked, anything from
 // the sides or behind still lands. The cost is that a shielded player can't
 // cast; FireballService enforces that, not just the client.
-const SHIELD_HALF_ARC_RAD = Math.PI / 3; // 120° total
+const SHIELD_HALF_ARC_RAD = Math.PI / 3; // 120° across, every way
 const SHIELD_MIN_DOT = Math.cos(SHIELD_HALF_ARC_RAD);
 
 /**
  * Whether a blast (or shot) from `shotOrigin` hits the front of a shield held by a
- * player at `targetPos` facing `facing`. Compared on the ground plane, so
- * looking up or down doesn't shrink the arc.
+ * player at `targetPos` (eye level) facing `facing`. Measured in 3D from the body's
+ * centre: a level shield doesn't stop a blast from overhead, aiming up at it does.
  */
 export function shieldBlocks(targetPos: Vector3, facing: Vector3, shotOrigin: Vector3): boolean {
-  const fx = facing.x;
-  const fz = facing.z;
-  const fLen = Math.hypot(fx, fz);
   const tx = shotOrigin.x - targetPos.x;
+  const ty = shotOrigin.y - (targetPos.y - PLAYER_HITBOX_Y_OFFSET);
   const tz = shotOrigin.z - targetPos.z;
-  const tLen = Math.hypot(tx, tz);
+  const fLen = facing.length();
+  const tLen = Math.hypot(tx, ty, tz);
   if (fLen < 1e-6 || tLen < 1e-6) return true; // no usable direction — give the shield the benefit
-  return (fx * tx + fz * tz) / (fLen * tLen) >= SHIELD_MIN_DOT;
+  return (facing.x * tx + facing.y * ty + facing.z * tz) / (fLen * tLen) >= SHIELD_MIN_DOT;
 }
 
 @Injectable()

@@ -107,7 +107,9 @@ export function volumeAt(x: number, y: number, z: number, max = 1): number {
 let castReadyAt = 0;
 
 /** True when the local player may cast now: cooldown over and mana for a fireball. */
-export const isCastReady = (now = performance.now()) => now >= castReadyAt && canAffordFireball();
+/** The cooldown alone, whatever the mana. */
+export const isCooldownOver = (now = performance.now()) => now >= castReadyAt;
+export const isCastReady = (now = performance.now()) => isCooldownOver(now) && canAffordFireball();
 
 /** Starts the local cooldown (the server enforces its own). */
 export function startCastCooldown(now = performance.now()) {

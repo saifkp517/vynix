@@ -15,7 +15,8 @@
  */
 
 import { playSound } from '@/lib/sound';
-import { useManaStore } from '@/lib/mana';
+import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
+import type { OrbLevel } from '../../shared/mana';
 import { useStatusStore } from '@/lib/status';
 import { usePotionsStore, type EffectName } from '@/lib/potions';
 import type { PotionSpot, PotionType } from '../../shared/potions';
@@ -118,6 +119,7 @@ export interface UseArenaSocket {
 /** Mana and status belong to one match: clear them when it ends or the page unmounts. */
 function resetMatchState() {
   useManaStore.getState().reset();
+  resetOrbLevels();
   useStatusStore.getState().reset();
 }
 
@@ -295,6 +297,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().addPlayers([player]);
     };
 
+    // roomNotice — a real player joined or left; RoomNotices shows it.
+    const handleRoomNotice = ({ name, joined }: { name: string; joined: boolean }) => {
+      useRoomStore.getState().addNotice(name, joined);
+    };
+
     // --- gameOver: stop sounds and leave the room, which the server is wiping.
     // The page shows the final scores until the player exits, and its nav guards
     // stand down once `gameOver` is set.
@@ -368,16 +375,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useGameInfoStore.getState().bumpBlockSeq();
     };
 
-    // receiveMessage — chat log; GameInfo renders the store's array directly.
-    const handleReceiveMessage = ({ userId, message }: { userId: string; message: string }) => {
-      useGameInfoStore.getState().addChatMessage({
-        id: `${userId}-${Date.now()}`,
-        playerName: userId,
-        message,
-        timestamp: new Date(),
-      });
-    };
-
     // youHit — server-authoritative hit marker for a fireball blast we fired:
     // one per player damaged, with the damage done and whether it killed them
     // (a kill gets the bigger red marker). crosshairRef is page.tsx's.
@@ -429,6 +426,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // manaChanged — our own mana, after a spend and while it regenerates
     // (the server tells nobody else).
     const handleManaChanged = ({ mana }: { mana: number }) => useManaStore.getState().set(mana);
+    // orbLevel — how full another wizard's mana looks; drives their orb.
+    const handleOrbLevel = ({ id, level }: { id: string; level: OrbLevel }) => setOrbLevel(id, level);
     // playerRegen / kingChanged — roomwide status: who is healing, who is king.
     const handlePlayerRegen = ({ id, on }: { id: string; on: boolean }) => useStatusStore.getState().setHealing(id, on);
     const handleKingChanged = ({ id }: { id: string | null }) => useStatusStore.getState().setKing(id ?? null);
@@ -506,6 +505,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('playerDead', handlePlayerDead);
     socket.on('scored', handleScored);
     socket.on('playerJoined', handlePlayerJoined);
+    socket.on('roomNotice', handleRoomNotice);
     socket.on('gameOver', handleGameOver);
     socket.on('hit', handleShotAnimation);
     socket.on('updateForest', handleUpdateForest);
@@ -513,7 +513,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('playerRespawned', handlePlayerRespawned);
     socket.on('shieldChanged', handleShieldChanged);
     socket.on('hitBlocked', handleHitBlocked);
-    socket.on('receiveMessage', handleReceiveMessage);
     socket.on('youHit', handleYouHit);
     socket.on('playerMoved', handlePlayerMoved);
     socket.on('playerDisconnected', handlePlayerDisconnected);
@@ -527,6 +526,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('potionRespawned', handlePotionRespawned);
     socket.on('playerEffect', handlePlayerEffect);
     socket.on('manaChanged', handleManaChanged);
+    socket.on('orbLevel', handleOrbLevel);
     socket.on('playerRegen', handlePlayerRegen);
     socket.on('kingChanged', handleKingChanged);
     // Ask for the flasks now that we're listening (the room-start broadcast may have come before).
@@ -544,6 +544,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerDead', handlePlayerDead);
       socket.off('scored', handleScored);
       socket.off('playerJoined', handlePlayerJoined);
+      socket.off('roomNotice', handleRoomNotice);
       socket.off('gameOver', handleGameOver);
       socket.off('hit', handleShotAnimation);
       socket.off('updateForest', handleUpdateForest);
@@ -551,7 +552,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerRespawned', handlePlayerRespawned);
       socket.off('shieldChanged', handleShieldChanged);
       socket.off('hitBlocked', handleHitBlocked);
-      socket.off('receiveMessage', handleReceiveMessage);
       socket.off('youHit', handleYouHit);
       socket.off('playerMoved', handlePlayerMoved);
       socket.off('playerDisconnected', handlePlayerDisconnected);
@@ -564,6 +564,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('potionRespawned', handlePotionRespawned);
       socket.off('playerEffect', handlePlayerEffect);
       socket.off('manaChanged', handleManaChanged);
+      socket.off('orbLevel', handleOrbLevel);
       socket.off('playerRegen', handlePlayerRegen);
       socket.off('kingChanged', handleKingChanged);
       resetMatchState();
@@ -597,7 +598,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 31 events, all owned by this hook (the old `playerShot` is gone with the
+ * 32 events, all owned by this hook (the old `playerShot` is gone with the
  * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
@@ -611,7 +612,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * gameOver            | —                                               | useArenaSocket → gameOver (+ disconnect)
  * hit                 | { health, rayOrigin, ... }                      | useArenaSocket → gameInfoStore.health
  *                     |                                                 |   + hitTriggerRef (particles)
- * receiveMessage      | chat message                                    | useArenaSocket → gameInfoStore.chatMessages
  * playerRespawned     | { id, position, health }                        | useArenaSocket → gameInfoStore (local half)
  *                     |                                                 |   + remoteHealthEvent (remote half, B5)
  * playerHealthChanged | { id, health }                                  | useArenaSocket → remoteHealthEvent (B5) —
@@ -620,6 +620,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * healthRegen         | { health }                                      | useArenaSocket → gameInfoStore.health
  * shieldChanged       | { id, up }                                      | useArenaSocket → remoteAbilityEvent (remote players only)
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players
+ * roomNotice          | { name, joined }                                | useArenaSocket → useRoomStore.notices (real players only)
  * playerMoved         | { id, position, velocity, cameraDirection }     | useArenaSocket → playerDataRef / remoteSnapshotRef
  * playerDisconnected  | { id }                                         | useArenaSocket → removeRemotePlayer
  * fireballSpawned     | { id, clientId, casterId, origin, velocity,     | useArenaSocket → lib/fireballs (pooled fireballs,
@@ -635,6 +636,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * updateForest        | { id, position }                               | useArenaSocket → useRoomStore.forestTarget
  * youHit              | { targetId, damage, killed }                    | useArenaSocket → crosshairRef.triggerHit(damage, killed)
  * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast gating)
+ * orbLevel            | { id, level: 0-3 }                              | useArenaSocket → lib/mana (opponents' orbs)
  * playerRegen         | { id, on }                                      | useArenaSocket → lib/status.healing
  * kingChanged         | { id: string | null, username? }               | useArenaSocket → lib/status.kingId
  */

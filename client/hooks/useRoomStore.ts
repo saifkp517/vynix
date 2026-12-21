@@ -36,7 +36,17 @@ export interface KillFeedItem {
     assisterNames?: string[];
 }
 
+/** A real player joined or left the match. */
+export interface RoomNotice {
+    id: number;
+    name: string;
+    joined: boolean;
+}
+
 const MAX_KILL_FEED_ITEMS = 8;
+const MAX_NOTICES = 3;
+const NOTICE_MS = 4000;
+let nextNoticeId = 1;
 
 interface RoomStore {
     roomId: string;
@@ -62,6 +72,9 @@ interface RoomStore {
     killFeed: KillFeedItem[];
     addKillFeedItem: (item: KillFeedItem) => void;
     pruneKillFeed: (maxAgeMs: number) => void;
+    /** On screen now, oldest first; each removes itself after NOTICE_MS. */
+    notices: RoomNotice[];
+    addNotice: (name: string, joined: boolean) => void;
 }
 
 export const useRoomStore = create<RoomStore>((set) => ({
@@ -80,6 +93,12 @@ export const useRoomStore = create<RoomStore>((set) => ({
         set((state) => ({
             killFeed: state.killFeed.filter((item) => Date.now() - item.timestamp < maxAgeMs),
         })),
+    notices: [],
+    addNotice: (name, joined) => {
+        const id = nextNoticeId++;
+        set((state) => ({ notices: [...state.notices, { id, name, joined }].slice(-MAX_NOTICES) }));
+        setTimeout(() => set((state) => ({ notices: state.notices.filter((n) => n.id !== id) })), NOTICE_MS);
+    },
     players: [] as Player[],
     getPlayer: (id: string): Player | undefined => {
         return useRoomStore.getState().players.find((p: Player) => p.socketId === id);

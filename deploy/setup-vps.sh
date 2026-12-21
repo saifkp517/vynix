@@ -66,6 +66,8 @@ After=network.target redis-server.service
 User=vynix
 WorkingDirectory=$base/current/server
 Environment=NODE_ENV=production PORT=$port REDIS_URL=redis://127.0.0.1:6379/1 ACCOUNTS_DB=/var/lib/vynix/accounts.sqlite
+# Optional secrets (such as STATS_KEY) live in /etc/vynix.env, which this script never writes.
+EnvironmentFile=-/etc/vynix.env
 # Accounts live here, outside the releases that deploys delete.
 StateDirectory=vynix
 StateDirectoryMode=0700

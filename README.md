@@ -112,6 +112,27 @@ until then the game runs for guests only. Nothing backs this file up automatical
 sqlite3 /var/lib/vynix/accounts.sqlite ".backup '/root/accounts-backup.sqlite'"
 ```
 
+## Stats dashboard
+
+`/stats` on the client shows average time a player spends in a match, average match length and data per
+match. It is for the operator only: it needs a secret, `STATS_KEY`, and the game server refuses all stats requests
+while it is unset. The page isn't linked from the game.
+
+On the VPS, create the key in an environment file that `deploy/setup-vps.sh` already tells the service to read
+(the script never writes it), then restart:
+
+```bash
+install -m 600 /dev/null /etc/vynix.env
+echo "STATS_KEY=$(openssl rand -hex 24)" >> /etc/vynix.env
+cat /etc/vynix.env            # the key to type into the page
+systemctl restart vynix
+```
+
+A server set up before this existed needs `deploy/setup-vps.sh` run once more so the service reads the file.
+Locally, put `STATS_KEY=...` in `server/.env`, run the server and client, and open `http://localhost:3000/stats`.
+Wrong keys are rate limited (10 per address per 15 minutes). The browser remembers the key until you use
+"Forget key"; to change it, edit the file and restart.
+
 ## Operating it
 
 ```bash

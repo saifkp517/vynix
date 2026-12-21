@@ -29,6 +29,15 @@ function statusOf(room: RoomInfo) {
   return `Playing · ${Math.min(left, minutes)} min left`;
 }
 
+const isQuick = (room: RoomInfo) => room.botCount !== undefined;
+const peopleIn = (room: RoomInfo) => room.playerCount - (room.botCount ?? 0);
+
+function countOf(room: RoomInfo) {
+  const people = peopleIn(room);
+  if (!room.botCount) return `${room.playerCount}/${room.maxPlayers}`;
+  return `${people} ${people === 1 ? "player" : "players"} + ${room.botCount} ${room.botCount === 1 ? "bot" : "bots"}`;
+}
+
 function RoomList({ onJoin }: { onJoin: (roomId: string) => Promise<void> }) {
   const [rooms, setRooms] = useState<RoomInfo[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -69,9 +78,9 @@ function RoomList({ onJoin }: { onJoin: (roomId: string) => Promise<void> }) {
     }
   };
 
-  // Waiting rooms first, fullest first.
+  // Waiting rooms first, most real players first.
   const sorted = [...(rooms ?? [])].sort(
-    (a, b) => Number(a.status === "playing") - Number(b.status === "playing") || b.playerCount - a.playerCount,
+    (a, b) => Number(a.status === "playing") - Number(b.status === "playing") || peopleIn(b) - peopleIn(a),
   );
   const error = joinError ?? listError;
 
@@ -86,12 +95,12 @@ function RoomList({ onJoin }: { onJoin: (roomId: string) => Promise<void> }) {
           <div key={room.roomId} className="flex items-center gap-3 rounded-xl border border-white/[0.08] px-3 py-2.5">
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm text-white">
-                {room.hostName ? `${room.hostName}’s room` : "Open room"}
+                {isQuick(room) ? "Quick match" : room.hostName ? `${room.hostName}’s room` : "Open room"}
                 <span className="ml-2 text-xs tabular-nums text-neutral-400">{room.roomId}</span>
               </p>
               <p className="text-[11px] text-neutral-400">{statusOf(room)}</p>
             </div>
-            <span className="text-xs tabular-nums text-neutral-300">{room.playerCount}/{room.maxPlayers}</span>
+            <span className="text-xs tabular-nums text-neutral-300">{countOf(room)}</span>
             <button type="button" disabled={busy || full} onClick={() => join(room.roomId)} className={SMALL}>
               {full ? "Full" : "Join"}
             </button>

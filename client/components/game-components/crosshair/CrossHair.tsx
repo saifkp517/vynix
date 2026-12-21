@@ -1,6 +1,7 @@
 import { CastCooldownRing } from "../hud/CastCooldownRing";
-import { useGameInfoStore } from "@/hooks/useGameInfoStore";
-import { useCanFire } from "@/lib/mana";
+import { useNoManaPulse } from "@/hooks/useNoManaPulse";
+import { Droplet } from "lucide-react";
+import { MANA_COLOR } from "../../../../shared/mana";
 import React, {
   useImperativeHandle,
   forwardRef,
@@ -14,12 +15,15 @@ interface CrosshairRef {
   triggerHit: (damage?: number, killed?: boolean) => void;
 }
 
+// Feedback at the aim point: recharge ring, hit and kill markers, damage numbers
+// and the no-mana drop. There is deliberately no crosshair drawn here.
 export const Crosshair = React.memo(
-  forwardRef<CrosshairRef, { hidden?: boolean }>(({ hidden }, ref) => {
+  forwardRef<CrosshairRef>((_props, ref) => {
     const animationRef = useRef<HTMLDivElement>(null);
-    // Can't cast while shielding: the crosshair dims to blue with a slash through it.
-    const shieldUp = useGameInfoStore((st) => st.shieldUp);
-    const canFire = useCanFire();
+    const shakeRef = useRef<HTMLDivElement>(null);
+    const dropRef = useRef<HTMLDivElement>(null);
+    useNoManaPulse(shakeRef, "shake");
+    useNoManaPulse(dropRef, "flash");
     const [damageTexts, setDamageTexts] = useState<
       { id: number; value: number; x: number; y: number; killed: boolean }[]
     >([]);
@@ -76,39 +80,6 @@ export const Crosshair = React.memo(
               transform: translate(-50%, -50%);
               z-index: 1000;
               pointer-events: none;
-            }
-
-            .crosshair-line {
-              position: absolute;
-              background-color: #ffffff;
-              box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
-            }
-
-            .horizontal-line {
-              width: 20px;
-              height: 2px;
-              top: 50%;
-              left: 50%;
-              transform: translate(-50%, -50%);
-            }
-
-            .vertical-line {
-              width: 2px;
-              height: 20px;
-              top: 50%;
-              left: 50%;
-              transform: translate(-50%, -50%);
-            }
-
-            .center-dot {
-              width: 2px;
-              height: 2px;
-              top: 50%;
-              left: 50%;
-              transform: translate(-50%, -50%);
-              background-color: #ffffff;
-              box-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
-              position: absolute;
             }
 
             /* Floating damage numbers */
@@ -191,27 +162,19 @@ export const Crosshair = React.memo(
           className="crosshair-container"
           ref={animationRef}
         >
-          {/* Fireball recharge: a ring around the crosshair, visible only while recharging */}
+          {/* Fireball recharge: a ring around the aim point, visible only while recharging */}
           <CastCooldownRing
             size={46}
             stroke={3}
             style={{ position: "absolute", left: -23, top: -23 }}
           />
 
-          {/* Main crosshair — hit markers below stay visible even when it is hidden */}
-          {!hidden && (
-            <div style={{ opacity: shieldUp ? 0.45 : canFire ? 1 : 0.3, transition: "opacity 120ms" }}>
-              <div className="crosshair-line horizontal-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
-              <div className="crosshair-line vertical-line" style={shieldUp ? { backgroundColor: "#7dd3fc" } : undefined}></div>
-              <div className="center-dot"></div>
-              {shieldUp && (
-                <div
-                  className="crosshair-line"
-                  style={{ width: 28, height: 2, top: "50%", left: "50%", backgroundColor: "#ff5a5a", transform: "translate(-50%, -50%) rotate(-45deg)" }}
-                />
-              )}
+          {/* Clicked with no mana: an empty-mana drop flashes and shakes just below the centre */}
+          <div ref={shakeRef} aria-hidden style={{ position: "absolute", left: -11, top: 16 }}>
+            <div ref={dropRef} style={{ opacity: 0, filter: "drop-shadow(0 0 3px rgba(0,0,0,0.9))" }}>
+              <Droplet size={22} strokeWidth={2.5} color={MANA_COLOR} />
             </div>
-          )}
+          </div>
 
           {/* Floating numbers */}
           {damageTexts.map((t) => (

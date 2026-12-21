@@ -12,7 +12,7 @@ export const MANA_REGEN_IDLE_PER_S = 2;
 export const MANA_IDLE_AFTER_MS = 4_000;
 
 /** One fireball. */
-export const FIREBALL_MANA_COST = 5;
+export const FIREBALL_MANA_COST = 10;
 
 /** Mana a shield earns for blocking a normal direct hit... */
 export const SHIELD_HIT_MANA_GAIN = 15;
@@ -24,6 +24,17 @@ export const SHIELD_HIT_MANA_GAIN = 15;
 export const SHIELD_REFERENCE_DAMAGE = 45;
 
 export const MANA_COLOR = '#3b82f6';
+
+/** What everyone can see of a wizard's mana, as the look of their orb: 0 gone (can't cast) to 3 bright. */
+export type OrbLevel = 0 | 1 | 2 | 3;
+export const ORB_MEDIUM_FROM = 35;
+export const ORB_BRIGHT_FROM = 70;
+
+export function orbLevelOf(mana: number): OrbLevel {
+  if (mana < FIREBALL_MANA_COST) return 0;
+  if (mana < ORB_MEDIUM_FROM) return 1;
+  return mana < ORB_BRIGHT_FROM ? 2 : 3;
+}
 
 /** Mana a shield EARNS by blocking a hit that would have dealt `damage` (holding it is free). */
 export function shieldBlockGain(damage: number): number {

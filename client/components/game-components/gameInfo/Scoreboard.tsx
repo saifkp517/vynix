@@ -84,11 +84,13 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
 
   return (
     <>
-      {/* Toggle Button - Left Side */}
-      <div className="fixed left-0 top-1/2 transform -translate-y-1/2 z-30">
+      {/* Toggle Button - Left Side. Above TouchControls (z-32), whose joystick area would take the taps. */}
+      <div className="fixed left-0 top-1/2 transform -translate-y-1/2 z-[33]">
         <button
+          type="button"
+          aria-label="Scoreboard"
           onClick={handleToggle}
-          className="bg-black/50 p-2 rounded-r-lg border-r border-white/10 hover:bg-black/50 transition-colors"
+          className="bg-black/50 p-2 pointer-coarse:px-3 pointer-coarse:py-3.5 rounded-r-lg border-r border-white/10 hover:bg-black/50 transition-colors"
         >
           <Users size={16} className="text-white/70" />
         </button>
@@ -139,8 +141,10 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                 <span className="text-gray-400 text-sm">({players.length})</span>
               </div>
               <button
+                type="button"
+                aria-label="Close scoreboard"
                 onClick={handleClose}
-                className="text-gray-500 hover:text-gray-300 transition-colors"
+                className="p-3 -m-3 text-gray-500 hover:text-gray-300 transition-colors"
               >
                 <X size={16} />
               </button>

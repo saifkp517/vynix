@@ -3,7 +3,7 @@
 // resolution is a separate setting (below).
 export const MIN_GRAPHICS_LEVEL = 1;
 export const MAX_GRAPHICS_LEVEL = 5;
-export const DEFAULT_GRAPHICS_LEVEL = 3;
+export const DEFAULT_GRAPHICS_LEVEL = 5;
 
 const STORAGE_KEY = "graphicsQuality";
 
@@ -26,7 +26,7 @@ export function setGraphicsLevel(level: number): void {
 
 // Render resolution: a fraction of the device pixel ratio, stored on its own.
 export const RESOLUTION_STEPS = [0.2, 0.4, 0.6, 0.8, 1];
-export const DEFAULT_RESOLUTION = 0.6;
+export const DEFAULT_RESOLUTION = 1;
 const RESOLUTION_KEY = "renderResolution";
 
 function snapResolution(r: number): number {

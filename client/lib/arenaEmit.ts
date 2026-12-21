@@ -7,7 +7,6 @@
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
 //                                      direction (already lifted for drop); clientId is echoed in 'fireballSpawned'
 //   setShield                TPP       { roomId, up }
-//   sendMessage              GameInfo  { roomId, message }  -- the server adds the name
 //   ping-check               page.tsx  { t: startTime, rtt }
 
 import type { Vector3 } from 'three';
@@ -64,12 +63,6 @@ export function emitSetShield(up: boolean) {
   const roomId = currentRoomId('setShield');
   if (!roomId) return;
   send('setShield', { roomId, up });
-}
-
-export function emitSendMessage(message: string) {
-  const roomId = currentRoomId('sendMessage');
-  if (!roomId) return;
-  send('sendMessage', { roomId, message });
 }
 
 export function emitPing(startTime: number, rtt: number) {

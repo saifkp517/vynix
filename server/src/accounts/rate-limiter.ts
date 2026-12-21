@@ -7,6 +7,12 @@ export class RateLimiter {
     private readonly windowMs: number,
   ) {}
 
+  /** True once `key` has used up its attempts, without counting another. */
+  blocked(key: string, now = Date.now()): boolean {
+    const current = this.windows.get(key);
+    return !!current && current.resetAt > now && current.count >= this.max;
+  }
+
   /** Counts one attempt; false once the key is over its limit. */
   allow(key: string, now = Date.now()): boolean {
     const current = this.windows.get(key);

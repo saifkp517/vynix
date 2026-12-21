@@ -91,7 +91,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
   // mouse rotates the camera — that facing update happens every rendered
   // frame in TPP.tsx (via refs, not React state), so this has to read those
   // refs on its own rAF loop rather than wait for a parent re-render. A
-  // parent re-render only happens on unrelated state changes (ping, chat,
+  // parent re-render only happens on unrelated state changes (ping,
   // hits, ...), which is what caused the old useEffect-based version to
   // jump in straight lines between stale snapshots instead of sweeping
   // smoothly around the center as you look around.

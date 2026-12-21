@@ -18,7 +18,7 @@ It shows the old Supabase login and Postgres, so ignore its auth, profile and RE
 traces the causal chain covered in §3–§9b below: the socket.io connection, every `GameGateway` handler's internal call chain, and the data stores
 each path writes to.
 
-**Everything** between client and server (position, shooting, health, chat, room state) goes over one
+**Everything** between client and server (position, shooting, health, room state) goes over one
 `socket.io` connection. Redis is scratch space for *the current match only* and is wiped when a room
 ends. Optional accounts, and logged-in players' match results, live in SQLite behind a small REST API (§3).
 
@@ -79,13 +79,14 @@ Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceServ
 | `friends:list` | — | friends with `online`, `playing` and the `room` they host; incoming and outgoing requests |
 | `friends:add` | `{ username }` | accepts instead if they already asked you |
 | `friends:accept` / `friends:remove` | `{ accountId }` | remove also declines and cancels |
-| `rooms:list` | — | public rooms; the client polls every 3 s while the list is open |
+| `rooms:list` | — | public player-made rooms and running quick matches (these carry `botCount`); the client polls every 3 s while the list is open |
 | `rooms:create` | `{ minutes, visibility }` | logged-in only, one hosted room per account |
-| `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests |
+| `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests. For a quick match the reply's `room` is null and the client goes straight in |
+| `match:status` | `{ roomId }` | `in`, `running` (without you) or `ended`; the match page asks on load and, if you're out, says so and returns to the lobby (`useMatchLost`) |
 | `rooms:start` / `rooms:leave` | — | start: host only, 2+ players |
 
 **Pushed by the server:** `friends:changed` (reload the list), `roomUpdated { room }` (new host),
-`roomClosed { message }`. `roomAssigned` carries `room` for player-made rooms only; the client then shows
+`roomClosed { message }`, `roomNotice { name, joined }` (a real player joined or left; never bots). `roomAssigned` carries `room` for player-made rooms only; the client then shows
 a waiting room and goes to the match on `gameStarted`.
 
 - Logged-in players stay connected in the lobby (`useLobbyConnection`); guests connect when needed.
@@ -118,7 +119,6 @@ shape) is the single most common way client and server silently stop talking to 
 | `playerStopped`           | `{ userId }`                                                                                   | `player/TPP.tsx`                            | `GameGateway.handlePlayerStopped` (pure relay)                            |
 | `shoot`                   | `{ userId, shootObject: { rayOrigin, rayDirection, muzzleOrigin }, roomId }`                   | `player/Gun.tsx`                            | `GameGateway.handleShoot` → `CombatService.handleShoot`                |
 | `useAbility`              | `{ roomId }`                                                                                   | `gameInfo/GameInfo.tsx` (key `Q`)         | `GameGateway.handleUseAbility` → `CombatService.activateInvincibility` |
-| `sendMessage`             | `{ roomId, message }` (the server adds the name)                                                                  | `gameInfo/GameInfo.tsx` (chat box)          | `GameGateway.handleSendMessage`                                           |
 | `ping-check`              | `clientTime: number`                                                                           | `app/forest/[id]/page.tsx`                  | `GameGateway.handlePing` → echoes `pong-check`                         |
 | `debug:connections`       | —                                                                                               | (dev tooling)                                 | `GameGateway.handleDebugConnections`                                      |
 
@@ -147,11 +147,11 @@ shape) is the single most common way client and server silently stop talking to 
 | `playerDead`                        | `{ killerSocketId, victimSocketId, killerName, victimName }`          | room                            | `app/forest/[id]/page.tsx`, `opponents/RemoteOpponents.tsx`, `gameInfo/Scoreboard.tsx` |
 | `playerRespawned`                   | `{ id, position }`                                                    | room                            | `gameInfo/GameInfo.tsx`                                                                    |
 | `healthRegen`                       | `{ id, health }`                                                      | healing player only             | `gameInfo/GameInfo.tsx`                                                                    |
+| `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a wizard's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
 | `abilityOnCooldown`                 | `{ remainingMs }`                                                     | caller only                     | (ability UI feedback)                                                                        |
 | `gameOver`                          | —                                                                      | room                            | `app/forest/[id]/page.tsx`                                                                 |
 | `playerWalking` / `playerStopped` | `{ userId }`                                                          | broadcast (relay)               | `opponents/RemoteOpponents.tsx` (footstep audio/anim)                                      |
-| `receiveMessage`                    | `{ userId, message }`                                                 | room                            | `gameInfo/GameInfo.tsx` (chat)                                                             |
 | `updateForest`                      | `{ id, position }`                                                    | (server-pushed world event)     | `ground/Ground.tsx`                                                                        |
 | `pong-check`                        | `clientTime: number`                                                  | caller only                     | `app/forest/[id]/page.tsx` (ping display)                                                  |
 
@@ -173,6 +173,7 @@ if you add a listener for it, don't destructure it like the others.
 | `POST /accounts/login`  | none   | Log in; returns `{ token, account }`. 20 per 15 min per IP    |
 | `POST /accounts/logout` | Bearer | End that session                                              |
 | `GET /accounts/me`      | Bearer | The logged-in account                                         |
+| `GET /stats?period=24h\|7d\|30d` | Bearer `STATS_KEY` | Operator dashboard data (§5e). 503 if `STATS_KEY` is unset; 10 wrong keys per IP per 15 min, then 429 |
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
 `@WebSocketGateway({ cors: ... })`) independently allow-list the same three origins
@@ -299,6 +300,43 @@ Results are also saved, marked unfinished, when a logged-in player leaves early 
 finds players left over from a restart. Guests' and bots' scores are not saved. `RoomsService.scheduleEnd` is an in-process `setTimeout`, not a persisted
 job; a restart forgets it entirely (see §9, known gaps).
 
+### 5e. Match stats (operator dashboard)
+
+Code: `server/src/stats/` (`StatsService` collects, `stats.queries.ts` aggregates in SQL, `StatsController`
+serves, `WireMeter` counts bytes), `client/app/stats/page.tsx` and `client/components/stats/`. The page is
+not linked from the lobby and is marked noindex; it asks for the key once, keeps it in `localStorage`
+(`Forget key` removes it), and calls `GET /stats` with it as a Bearer header every 30 s. Only the NestJS
+server opens the database.
+
+`GameGateway` calls `StatsService` at: `afterInit` (start counting bytes), `startMatch`, `joinSocketToRoom`,
+`leaveCurrentRoom`, the end-of-time callback, and `clearRoom`. Per-room memory is dropped in `clearRoom` and
+keyed by room number, with `roomMeta.matchId` as the permanent id. Nothing is written until the room is
+removed, in one transaction, so a server crash loses the matches running at that moment. Stats errors are
+caught inside the service; without a database it does nothing.
+
+| Table | One row per | Holds |
+| --- | --- | --- |
+| `stat_matches` | match that started | kind (`quick`/`custom`), start, end, actual and planned length, `full_time`, stays, bytes sent/received (all real players) |
+| `stat_stays` | stay of a real player in a running match | guest/account flag, start, end, bytes sent/received |
+
+No names, addresses or socket ids are stored. Definitions:
+
+- **Player stay:** from match start (or a later join) until the player leaves or the match ends. Guests count;
+  bots and waiting-room time never do. Leaving and rejoining is two stays.
+- **Match duration:** real time from start to removal of the room, including matches that ended early because
+  everyone left (`full_time = 0`). A waiting room that never starts is not a match.
+- **Bandwidth:** bytes over real players' sockets during their stays, read from counters at join and at
+  leave/end, so the 60 Hz movement path pays nothing. WebSocket: Node's `bytesRead`/`bytesWritten` on the TCP
+  socket (frame headers included). Polling: request and response headers plus bodies, once per HTTP request. A
+  player who upgrades is counted on both. Not counted: TLS and TCP/IP overhead (the real figure is a few percent
+  higher behind nginx), the WebSocket upgrade handshake, a poll still pending at leave. If the counters can't be
+  found, bandwidth is stored as NULL rather than a wrong number.
+
+Matches and their stays belong to the period their match ended in; the endpoint also returns the previous
+period of the same length, medians, a guest/account split, a quick/player-made split, trend bars and the latest matches.
+`live` is the number of matches running now, their players and the longest time so far, read from memory and never
+part of the averages.
+
 ---
 
 ## 6. Shared code: `shared/treeConstants.ts`
@@ -333,7 +371,7 @@ stops working (a startup warning logs why, nothing else breaks).
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (kind, match id, start time/duration; host, visibility and length for player-made rooms), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
-| **SQLite** | `accounts`, `sessions`, `match_results`, `friendships` | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
+| **SQLite** | `accounts`, `sessions`, `match_results`, `friendships`, `stat_matches`, `stat_stays` (§5e) | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
 

@@ -4,6 +4,7 @@ import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react'
 import { Canvas } from '@react-three/fiber';
 import { Vector3, Mesh, SRGBColorSpace, AudioListener } from 'three';
 import { PointerLockControls, Stats } from '@react-three/drei';
+import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 
 import type { Vegetation } from '../../types/types';
@@ -13,6 +14,8 @@ import { useWhyDidYouUpdate } from '@/lib/utils';
 import socket from '@/lib/socket';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { useArenaSocket } from '@/hooks/useArenaSocket';
+import { useMatchLost } from '@/hooks/useMatchLost';
+import MatchLostScreen from '@/components/game-components/gameInfo/MatchLostScreen';
 
 
 import Player from '@/components/game-components/player/TPP';
@@ -116,6 +119,13 @@ const Game: React.FC = () => {
     onKillCredited: showKillToast,
   });
 
+  // Not in this match any more (refresh, old link, dropped connection). The
+  // final scores win if the match simply finished.
+  const matchLost = useMatchLost(roomId);
+  const showLost = !!matchLost && !gameOver;
+  const matchOver = gameOver || showLost;
+  const handleLostExit = useCallback(() => router.replace('/'), [router]);
+
   // Publish roomId to the store so lib/arenaEmit can read it without it being
   // prop-drilled through the scene.
   useEffect(() => {
@@ -202,8 +212,10 @@ const Game: React.FC = () => {
 
     return () => {
       stopAllSounds();
+      // Only this connection: the lobby may have opened a new one by then.
+      const leavingId = socket.id;
       disconnectTimeoutRef.current = setTimeout(() => {
-        if (socket.connected) socket.disconnect();
+        if (socket.connected && socket.id === leavingId) socket.disconnect();
       }, 100);
     };
   }, []);
@@ -213,7 +225,7 @@ const Game: React.FC = () => {
   // their own generic "leave site?" wording; the returnValue assignment is
   // what actually triggers the prompt.
   useEffect(() => {
-    if (gameOver) return;
+    if (matchOver) return;
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -222,7 +234,7 @@ const Game: React.FC = () => {
 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [gameOver]);
+  }, [matchOver]);
 
   // Warns on the browser back button too. Next's router navigates this away
   // client-side (no unload), so beforeunload alone never fires for it — we
@@ -231,7 +243,7 @@ const Game: React.FC = () => {
   // back happen once, landing one entry before this page). Cancelled:
   // push the guard back so the user stays put.
   useEffect(() => {
-    if (gameOver) return;
+    if (matchOver) return;
 
     window.history.pushState(null, '', window.location.href);
 
@@ -246,7 +258,7 @@ const Game: React.FC = () => {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [gameOver]);
+  }, [matchOver]);
 
   useEffect(() => {
     const sound = getLoopingSound('breeze');
@@ -298,6 +310,8 @@ const Game: React.FC = () => {
   const scaleTransform = 1 / RESOLUTION_SCALE;
   const isReady = roomId && Array.isArray(vegetationPositions) && vegetationPositions.length > 0;
   const isGroundLoaded = loadedComponents.get('Ground') === 'loaded';
+
+  if (showLost) return <MatchLostScreen lost={matchLost} onExit={handleLostExit} />;
 
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
@@ -388,4 +402,6 @@ const Game: React.FC = () => {
   );
 };
 
-export default Game;
+// Browser only: audio and canvas setup need `window`, so rendering this on the
+// server (which a refresh does) failed with a 500.
+export default dynamic(() => Promise.resolve(Game), { ssr: false });

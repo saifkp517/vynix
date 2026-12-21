@@ -38,13 +38,13 @@ FSM as real players) is a supporting differentiator.
 - Played in a desktop browser with keyboard + mouse; pointer-lock is engaged during a match.
 - Two surfaces today: the lobby/loadout menu (`client/app/page.tsx`) and the in-match arena
   (`client/app/forest/[id]/page.tsx`), which renders a React Three Fiber scene with an HUD
-  overlay (health, ability cooldown, kill feed, chat, ping, scoreboard).
+  overlay (health, ability cooldown, kill feed, ping, scoreboard).
 - Match lifecycle: land → "Find Match" → lobby fills (real players + trickled-in bots) →
   10-minute match → game over. Results are saved for logged-in players only, and not shown anywhere yet.
 - Accounts are optional (username + password, no email, no password reset). Guests play with a callsign
   that defaults to a random `Guest_` name; a logged-in player's callsign is their username.
 - In-match key affordances players are taught via lobby tips: Q for invincibility ability,
-  C to chat, right-click for the red-dot / ADS scope, canopy-jumping for ambushes, health
+  right-click for the red-dot / ADS scope, canopy-jumping for ambushes, health
   regen when out of combat.
 
 ## Capabilities and Constraints
@@ -62,7 +62,7 @@ FSM as real players) is a supporting differentiator.
   damaging for other players today. Do not imply grenade multiplayer.
 - **Friends** (logged-in players): requests by username, online status, joining a room a friend hosts.
 - **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
-  are listed for everyone; private ones admit only the host's friends. No bots, so 2 players are needed to
+  are listed for everyone, along with running quick matches (bots counted separately); private ones admit only the host's friends. No bots, so 2 players are needed to
   start. Limits: 20 players a room, 10 open rooms, 30 players across player-made rooms (server CPU).
 - A guest's **callsign** is not persisted: a page reload picks a new default. Names that belong to an
   account can't be used by guests.

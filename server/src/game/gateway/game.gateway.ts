@@ -27,13 +27,13 @@ import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
 import { type Player, type PlayerSocket } from '../players/players.types';
 import { PresenceService } from '../social/presence.service';
+import { StatsService } from '../../stats/stats.service';
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
 const QUICK_MATCH_MS = 10 * 60_000;
-const MAX_CHAT_LENGTH = 300;
 
-/** What players see of a player-made room (lists, waiting room). */
+/** What players see of a room (lists, waiting room). Quick matches appear only in the public list. */
 export interface RoomInfo {
     roomId: string;
     hostSocketId: string;
@@ -43,6 +43,8 @@ export interface RoomInfo {
     status: 'waiting' | 'playing';
     startTime?: number;
     playerCount: number;
+    /** Bots among `playerCount`; only quick matches have them. */
+    botCount?: number;
     maxPlayers: number;
 }
 
@@ -88,12 +90,14 @@ export class GameGateway
         private readonly botsService: BotsService,
         private readonly accountsService: AccountsService,
         private readonly presence: PresenceService,
+        private readonly stats: StatsService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
     private readonly started = new Set<string>();
 
     afterInit() {
+        this.stats.watch(this.server);
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
 
@@ -227,6 +231,7 @@ export class GameGateway
         this.manaService.startRoom(roomId, this.server);
         const roomPlayers = await this.playersService.getAllPlayersFromRoom(roomId);
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
+        for (const orb of this.manaService.orbsIn(roomId)) socket.emit('orbLevel', orb);
     }
 
     // ─────────────────────── MATCHMAKING ───────────────────────
@@ -392,22 +397,6 @@ export class GameGateway
         socket.broadcast.emit('playerStopped', { userId: payload.userId });
     }
 
-    @SubscribeMessage('sendMessage')
-    handleSendMessage(
-        @ConnectedSocket() socket: PlayerSocket,
-        @MessageBody() payload: { roomId: string; message: string },
-    ) {
-        const roomId = this.matchOf(socket, payload?.roomId);
-        if (!roomId || typeof payload.message !== 'string') return;
-        // `userId` is the name shown in chat.
-        this.server
-            .to(roomId)
-            .emit('receiveMessage', {
-                userId: socket.username,
-                message: payload.message.slice(0, MAX_CHAT_LENGTH),
-            });
-    }
-
     // ─────────────────────── HELPERS ───────────────────────
 
     /**
@@ -456,9 +445,11 @@ export class GameGateway
         this.potionsService.startRoom(roomId, this.server);
         this.manaService.startRoom(roomId, this.server);
         this.server.to(roomId).emit('gameStarted', { startTime, duration: durationMs });
+        await this.stats.matchStarted(roomId, durationMs, this.socketsIn(roomId), () => this.roomsService.getMeta(roomId));
         this.notifyFriendsOf(roomId);
 
         this.roomsService.scheduleEnd(roomId, async () => {
+            this.stats.timeIsUp(roomId);
             // A problem saving must not stop the match from ending.
             try {
                 const meta = await this.roomsService.getMeta(roomId);
@@ -481,6 +472,7 @@ export class GameGateway
     /** Runs whenever a room is removed: empties it and drops all state kept under its number. */
     private clearRoom(roomId: string): void {
         this.started.delete(roomId);
+        this.stats.matchEnded(roomId);
         this.botsService.stopRoom(roomId);
         this.combatService.stopRoom(roomId);
         this.fireballService.stopRoom(roomId);
@@ -542,6 +534,7 @@ export class GameGateway
         const roomId = socket.data?.roomId as string | undefined;
         if (!roomId) return;
         socket.data.roomId = undefined;
+        this.stats.playerLeft(roomId, socket);
         await socket.leave(roomId);
         this.forgetInMatch(socket.id);
 
@@ -559,6 +552,7 @@ export class GameGateway
         }
         await this.playersService.deletePlayer(roomId, socket.id);
         this.server.to(roomId).emit('playerLeft', { id: socket.id });
+        this.server.to(roomId).emit('roomNotice', { name: socket.username, joined: false });
         // Match pages listen for this one; a real disconnect sends it to everyone.
         if (socket.connected) {
             this.server.to(roomId).emit('playerDisconnected', socket.id, socket.username);
@@ -608,6 +602,7 @@ export class GameGateway
         socket.join(roomId);
         socket.data.roomId = roomId; // the only record of which room this socket is in
         socket.data.joinedAt = Date.now();
+        this.stats.playerJoined(roomId, socket);
 
         socket.emit('spawnPoint', spawnPoint);
         // `room` only for player-made rooms, which show a waiting room instead of filling up.
@@ -642,6 +637,8 @@ export class GameGateway
             deaths: 0,
             isDead: false,
         });
+        // Shown on screen. Separate from playerJoined, which bots send too.
+        socket.to(roomId).emit('roomNotice', { name: socket.username, joined: true });
         this.presence.statusChanged(socket.accountId);
     }
 }

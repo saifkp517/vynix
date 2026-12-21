@@ -22,7 +22,7 @@ export interface Player {
     // CombatService's regen loop (heals once 60s have passed with no hit).
     lastHitAt: number;
     // True while the player holds their shield up. A raised shield blocks
-    // shots arriving within SHIELD_HALF_ARC_RAD of where the player faces
+    // shots arriving within SHIELD_HALF_ARC_RAD (in 3D) of where the player aims
     // (cameraDirection), and the player can't fire while it's up.
     // Set by CombatService.setShield; dropped on death.
     shieldUp: boolean;

@@ -13,6 +13,7 @@ import { MovementModule } from '../movement/movement.module';
 import { CombatModule } from '../combat/combat.module';
 import { PhysicsModule } from '../physics/physics.module';
 import { BotsModule } from '../bots/bots.module';
+import { StatsModule } from '../../stats/stats.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { BotsModule } from '../bots/bots.module';
     CombatModule,
     PhysicsModule,
     BotsModule,
+    StatsModule,
   ],
   providers: [GameGateway, PresenceService, FriendsGateway, RoomsGateway],
   exports: [GameGateway],

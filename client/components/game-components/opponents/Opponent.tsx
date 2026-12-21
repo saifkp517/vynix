@@ -1,13 +1,15 @@
+import { orbLevelFor } from '@/lib/mana';
+import { WizardOrb } from '../player/WizardOrb';
 import { RefObject, useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
-import { PositionalAudio, AudioListener, Group, Mesh, Vector3, Color, AdditiveBlending } from 'three';
+import { PositionalAudio, AudioListener, Group, Mesh, Vector3, Color } from 'three';
 import { EventEmitter } from "events";
 import { Html } from "@react-three/drei";
 
 import { PLAYER_RADIUS } from "@/types/types";
 import { createPositionalSound } from "@/lib/positionalSound";
 import { DeathExplosion } from "./DeathExplosion"
-import { ShieldArc } from "../shield/ShieldArc";
+import { aimShield, ShieldArc } from "../shield/ShieldArc";
 import { RuneAura } from "../levels/RuneAura";
 import { PotionAura } from "../potions/PotionAura";
 import { HealGlow } from "../status/HealGlow";
@@ -248,7 +250,7 @@ export const Opponent = ({
       const aim = snap?.cameraDirection;
       if (aim && (aim.x !== 0 || aim.z !== 0)) {
         const facing = Math.atan2(aim.x, aim.z) - group.current.rotation.y;
-        if (shieldGroupRef.current) shieldGroupRef.current.rotation.y = facing;
+        if (shieldGroupRef.current) aimShield(shieldGroupRef.current, aim, group.current.rotation.y);
         if (orbGroupRef.current) orbGroupRef.current.rotation.y = facing;
       }
     }
@@ -271,22 +273,17 @@ export const Opponent = ({
           <DeathExplosion radius={PLAYER_RADIUS} />
         </group>
       )}
-      {/* Own group so the arc follows the aim direction, not the body's
+      {/* Own group so the shield follows the aim (up and down too), not the body's
           move-facing rotation (the server blocks by camera direction). */}
-      <group ref={shieldGroupRef}>
+      <group ref={shieldGroupRef} position={[0, -1.5, 0]}>
         <ShieldArc up={shieldUp && !dead} />
       </group>
       {/* Their orb, hovering at the right shoulder of where they aim. */}
       {!dead && (
         <group ref={orbGroupRef}>
-          <mesh position={[-1.9, -0.5, 0]}>
-            <icosahedronGeometry args={[0.3, 1]} />
-            <meshBasicMaterial color="#ffd27a" toneMapped={false} fog={false} />
-          </mesh>
-          <mesh position={[-1.9, -0.5, 0]} scale={1.9}>
-            <icosahedronGeometry args={[0.3, 1]} />
-            <meshBasicMaterial color="#ff7a1a" transparent opacity={0.35} depthWrite={false} blending={AdditiveBlending} toneMapped={false} fog={false} />
-          </mesh>
+          <group position={[-1.9, -0.5, 0]}>
+            <WizardOrb getLevel={() => orbLevelFor(userId)} />
+          </group>
         </group>
       )}
       {visible && !dead && (

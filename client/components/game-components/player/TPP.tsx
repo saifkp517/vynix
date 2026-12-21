@@ -4,18 +4,20 @@ import React, { useRef, useState, useEffect, RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber'
 import { emitPositionAndCamera, emitPlayerWalking, emitPlayerStopped, emitSetShield } from '@/lib/arenaEmit';
 import { getLoopingSound, playSound } from '@/lib/sound';
-import { ShieldArc } from '../shield/ShieldArc';
+import { aimShield, ShieldArc } from '../shield/ShieldArc';
 import { RuneAura } from '../levels/RuneAura';
 import { KingCrown } from '../status/KingCrown';
 import { PotionAura } from '../potions/PotionAura';
 import { potionSpeedMultiplier } from '@/lib/potions';
-import { AdditiveBlending, Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
+import { Vector3, Quaternion, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
 import { collectContacts, ellipsoidTopHeightAt, findBoxSupport } from './checkCollision';
 import { castShotRay } from '@/lib/shotRay';
 import { castFireball } from './castFireball';
+import { canAffordFireball, myOrbLevel, signalNoMana } from '@/lib/mana';
+import { WizardOrb } from './WizardOrb';
 import {
     castCooldownRemaining,
-    isCastReady,
+    isCastReady, isCooldownOver,
     sampleCameraShake,
     setLocalPlayerPosition,
     takeKnockback,
@@ -32,6 +34,7 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { PLAYER_RADIUS } from '@/types/types';
 import {
     consumeJump,
+    consumeFirePress,
     isFiring,
     consumeLook,
     getLookSource,
@@ -94,6 +97,7 @@ const Player: React.FC<PlayerProps> = ({
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
     const blockSeq = useGameInfoStore((s) => s.blockSeq);
     const shieldGroupRef = useRef<Group>(null);
+    const shieldAim = useRef(new Vector3());
     const moveInput = useRef({ x: 0, y: 0 });
     const lookInput = useRef({ dx: 0, dy: 0 });
     const assistMove = useRef({ x: 0, y: 0 });
@@ -108,7 +112,7 @@ const Player: React.FC<PlayerProps> = ({
     // vectors the frame loop reuses.
     const ballRef = useRef<Mesh>(null);
     const orbRef = useRef<Group>(null);
-    const orbCoreRef = useRef<Mesh>(null);
+    const castThisHold = useRef(false);
     const orbWorld = useRef(new Vector3());
     const knockVelocity = useRef(new Vector3());
     const knockbackUntil = useRef(0);
@@ -290,7 +294,7 @@ const Player: React.FC<PlayerProps> = ({
 
         setInputDead(playerDeadRef.current);
 
-        // Shield follows the held input; dying, chat or the scoreboard drop
+        // Shield follows the held input; dying or opening settings drops
         // it. Set locally first so casting stops at once, then tell the
         // server (which broadcasts shieldChanged to everyone else).
         const wantShield = isShielding();
@@ -775,7 +779,8 @@ const Player: React.FC<PlayerProps> = ({
         }
 
         // The orb hovers at the player's right shoulder (right of the camera
-        // heading), bobbing gently; it shrinks while the spell recharges.
+        // heading), bobbing gently; it shrinks while the spell recharges (WizardOrb
+        // shrinks it further as mana runs low).
         {
             const h = cameraAngles.current.horizontal;
             const t = performance.now() / 1000;
@@ -790,24 +795,33 @@ const Player: React.FC<PlayerProps> = ({
                 orbRef.current.position.copy(orbWorld.current);
                 orbRef.current.scale.setScalar(0.55 + 0.45 * (1 - castCooldownRemaining()));
             }
-            if (orbCoreRef.current) orbCoreRef.current.rotation.y += delta * 2;
         }
         setLocalPlayerPosition(playerPosition.current.x, playerPosition.current.y, playerPosition.current.z);
 
         // Cast with the fire input: off cooldown, shield down. Runs after the
         // camera has settled this frame, so the aim ray is the one on screen.
-        if (isFiring() && !useGameInfoStore.getState().shieldUp && isCastReady()) {
-            castFireball(camera, obstacles, orbWorld.current, userId);
+        const firePressed = consumeFirePress();
+        if (!useGameInfoStore.getState().shieldUp) {
+            if (isFiring() && isCastReady()) {
+                castFireball(camera, obstacles, orbWorld.current, userId);
+                castThisHold.current = true;
+            } else if (!canAffordFireball() && (firePressed || (isFiring() && castThisHold.current && isCooldownOver()))) {
+                // Out of mana: once per click, and once when it runs out while holding.
+                signalNoMana();
+                castThisHold.current = false;
+            }
         }
+        if (!isFiring()) castThisHold.current = false;
 
-        // The shield arc follows the camera heading, not the body's
+        // Update player position for networking
+        // The shield follows the camera's aim, up and down too, not the body's
         // move-facing rotation: the server blocks by camera direction.
         if (shieldGroupRef.current) {
             shieldGroupRef.current.position.copy(playerPosition.current);
-            shieldGroupRef.current.rotation.y = cameraAngles.current.horizontal + Math.PI;
+            shieldGroupRef.current.position.y -= 1.5; // the body's centre
+            aimShield(shieldGroupRef.current, camera.getWorldDirection(shieldAim.current));
         }
 
-        // Update player position for networking
         const cameraDirection = new Vector3();
 
         const networkUpdateTime = performance.now();
@@ -880,14 +894,7 @@ const Player: React.FC<PlayerProps> = ({
             </group>
             {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here. */}
             <group ref={orbRef}>
-                <mesh ref={orbCoreRef}>
-                    <icosahedronGeometry args={[0.3, 1]} />
-                    <meshBasicMaterial color="#ffd27a" toneMapped={false} fog={false} />
-                </mesh>
-                <mesh scale={1.9}>
-                    <icosahedronGeometry args={[0.3, 1]} />
-                    <meshBasicMaterial color="#ff7a1a" transparent opacity={0.35} depthWrite={false} blending={AdditiveBlending} toneMapped={false} fog={false} />
-                </mesh>
+                <WizardOrb getLevel={myOrbLevel} />
             </group>
             <group ref={shieldGroupRef}>
                 <ShieldArc up={shieldUp} blockSeq={blockSeq} />

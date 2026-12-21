@@ -32,8 +32,8 @@ const LOBBY_TIPS = [
   "Staying away from fire for a while increases health over time.",
   "Try jumping on canopies to ambush enemies.",
   "Sometimes hits may not be detected on the system, due to network lag.",
-  "Press C to chat with players in the room.",
   "Hold right mouse (or the shield button on touch) to raise your shield. It blocks hits from the front, but you can't shoot and you move slower.",
+  "Enemy shield up? Attack from the sides, it only blocks the front.",
 ];
 
 // The forest key art + darkening scrim behind the menu and the desktop-only gate.

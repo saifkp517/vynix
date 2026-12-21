@@ -4,13 +4,14 @@
 // React state — it's polled in useFrame, so nothing should re-render.
 //
 // Everything the readers get back is neutral (zero / false) while input is
-// disabled (chat or scoreboard open, game over, player dead).
+// disabled (settings open, game over, player dead).
 
 interface InputState {
   keyMove: { x: number; y: number };
   touchMove: { x: number; y: number };
   look: { dx: number; dy: number };
   fire: boolean;
+  firePressed: boolean;
   shield: boolean;
   jump: boolean;
   uiBlocked: boolean;
@@ -26,6 +27,7 @@ const state: InputState = {
   touchMove: { x: 0, y: 0 },
   look: { dx: 0, dy: 0 },
   fire: false,
+  firePressed: false,
   shield: false,
   jump: false,
   uiBlocked: false,
@@ -41,7 +43,7 @@ const enabled = () => !state.uiBlocked && !state.dead;
 /** True when gameplay input should be honoured. */
 export const isInputEnabled = enabled;
 
-/** Chat / scoreboard / game-over screens set this. */
+/** Settings / game-over screens set this. */
 export function setInputUiBlocked(blocked: boolean) {
   state.uiBlocked = blocked;
   if (blocked) clearTransient();
@@ -58,6 +60,7 @@ function clearTransient() {
   state.look.dx = 0;
   state.look.dy = 0;
   state.jump = false;
+  state.firePressed = false;
 }
 
 /** Analog move in [-1, 1]; x = right, y = forward. Length is capped at 1. */
@@ -108,9 +111,17 @@ export function consumeLook(out: { dx: number; dy: number }) {
 }
 
 export function setFire(held: boolean) {
+  if (held && !state.fire) state.firePressed = true;
   state.fire = held;
 }
 export const isFiring = () => enabled() && state.fire;
+
+/** True once per press, even one released before the next frame. */
+export function consumeFirePress() {
+  const was = state.firePressed;
+  state.firePressed = false;
+  return was && enabled();
+}
 
 export function setShield(held: boolean) {
   state.shield = held;

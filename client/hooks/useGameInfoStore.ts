@@ -1,13 +1,6 @@
-// Local player's HUD/combat state (shield, health, chat, hit-flash trigger).
+// Local player's HUD/combat state (shield, health, hit-flash trigger).
 // Written by useArenaSocket and TPP; read by GameInfo.
 import { create } from 'zustand';
-
-export interface ChatMessage {
-    id: string;
-    playerName: string;
-    message: string;
-    timestamp: Date;
-}
 
 interface GameInfoStateType {
     roomId: string | null;
@@ -39,9 +32,6 @@ interface GameInfoStateType {
     hitSeq: number;
     lastHitRayOrigin: { x: number; y: number; z: number } | null;
     triggerHit: (rayOrigin: { x: number; y: number; z: number }) => void;
-
-    chatMessages: ChatMessage[];
-    addChatMessage: (message: ChatMessage) => void;
 }
 
 export const useGameInfoStore = create<GameInfoStateType>((set) => ({
@@ -63,8 +53,4 @@ export const useGameInfoStore = create<GameInfoStateType>((set) => ({
   lastHitRayOrigin: null,
   triggerHit: (rayOrigin) =>
     set((state) => ({ hitSeq: state.hitSeq + 1, lastHitRayOrigin: rayOrigin })),
-
-  chatMessages: [],
-  addChatMessage: (message) =>
-    set((state) => ({ chatMessages: [...state.chatMessages, message] })),
 }));

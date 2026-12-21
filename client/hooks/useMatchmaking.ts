@@ -25,6 +25,8 @@ export function useMatchmaking() {
   // The player-made room we're in; null for quick matches.
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [roomStarted, setRoomStarted] = useState(false);
+  // Joined a running quick match from the public list: nothing to wait for.
+  const [joinedQuick, setJoinedQuick] = useState(false);
   const players = useRoomStore((s) => s.players);
 
   const reset = useCallback((message: string | null = null) => {
@@ -33,6 +35,7 @@ export function useMatchmaking() {
     setRoomId(null);
     setRoom(null);
     setRoomStarted(false);
+    setJoinedQuick(false);
     setError(message);
     useRoomStore.getState().setPlayers([]);
   }, []);
@@ -140,7 +143,7 @@ export function useMatchmaking() {
   // hand off to the room route (roomAssigned already fired earlier).
   useEffect(() => {
     if (!isMatchmaking || !roomId) return;
-    if (players.length < MATCH_SIZE) return;
+    if (players.length < MATCH_SIZE && !joinedQuick) return;
 
     setStatus("Match starting...");
     const timeout = setTimeout(() => {
@@ -148,7 +151,7 @@ export function useMatchmaking() {
     }, 900);
 
     return () => clearTimeout(timeout);
-  }, [isMatchmaking, roomId, players.length, router]);
+  }, [isMatchmaking, roomId, players.length, joinedQuick, router]);
 
   // Player-made rooms go when the host starts, or at once when joining late.
   const customRoomId = room?.roomId;
@@ -164,7 +167,13 @@ export function useMatchmaking() {
     await lobbyRequest("rooms:create", { minutes, visibility });
   }, []);
   const joinRoom = useCallback(async (roomId: string, username: string) => {
-    await lobbyRequest("rooms:join", { roomId, username });
+    const { room } = await lobbyRequest<{ room: RoomInfo | null }>("rooms:join", { roomId, username });
+    if (room) return;
+    // Only player-made rooms are described: this is a quick match, already running.
+    setError(null);
+    setRoomId(roomId);
+    setJoinedQuick(true);
+    setIsMatchmaking(true);
   }, []);
   const startRoom = useCallback(async () => {
     await lobbyRequest("rooms:start");
@@ -178,6 +187,7 @@ export function useMatchmaking() {
     if (!socket.connected) socket.connect();
     useRoomStore.getState().setPlayers([]);
     setRoomId(null);
+    setJoinedQuick(false);
     setError(null);
     socket.emit("requestMatchmaking", username);
     setIsMatchmaking(true);

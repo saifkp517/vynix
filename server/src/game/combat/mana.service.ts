@@ -1,7 +1,8 @@
 // Mana (rules in shared/mana.ts), in memory like potions: a restart
 // refills everyone. Regeneration is computed lazily from timestamps whenever a
 // player's mana is read or changed, so the only periodic work is the room tick
-// that tells each real player their own mana (never the whole room).
+// that tells each real player their own mana. The room only learns a wizard's
+// orb level (four steps, bots included), and only when it changes.
 //
 // A player has no entry until something touches their mana; "no entry" means
 // full mana, which is also what clients assume until the first 'manaChanged'.
@@ -12,6 +13,8 @@ import { BOT_ID_PREFIX } from '../bots/bots.constants';
 import {
   MANA_MAX,
   manaAfterRegen,
+  orbLevelOf,
+  type OrbLevel,
 } from '../../../../shared/mana';
 
 /** While regenerating, a real player is sent their mana this often. */
@@ -27,6 +30,8 @@ interface ManaState {
   activityAt: number;
   /** What the owner was last told (whole mana + lock), to skip redundant sends. */
   sentMana: number;
+  /** The orb level the room was last told. */
+  orb: OrbLevel;
 }
 
 @Injectable()
@@ -67,6 +72,13 @@ export class ManaService implements OnModuleDestroy {
 
   canSpend(id: string, amount: number, now = Date.now()): boolean {
     return this.manaOf(id, now) >= amount;
+  }
+
+  /** Orbs that aren't full, for someone who has just arrived. */
+  orbsIn(roomId: string): { id: string; level: OrbLevel }[] {
+    return [...this.states]
+      .filter(([, s]) => s.roomId === roomId && s.orb !== 3)
+      .map(([id, s]) => ({ id, level: s.orb }));
   }
 
   // ── Changes ────────────────────────────────────────────────────────────────
@@ -123,7 +135,7 @@ export class ManaService implements OnModuleDestroy {
     this.send(id, s, server);
   }
 
-  /** Tells a player their own mana (no-op for bots). */
+  /** Tells a player their own mana, and the room their orb level if it changed. */
   resync(id: string, server: Server, now = Date.now()): void {
     const s = this.states.get(id);
     if (s) this.send(id, this.refresh(s, now), server);
@@ -141,6 +153,7 @@ export class ManaService implements OnModuleDestroy {
         at: now,
         activityAt: 0,
         sentMana: MANA_MAX,
+        orb: 3,
       };
       this.states.set(id, s);
     }
@@ -158,18 +171,28 @@ export class ManaService implements OnModuleDestroy {
   }
 
   private send(id: string, s: ManaState, server: Server): void {
-    if (s.isBot) return;
-    s.sentMana = Math.floor(s.mana);
-    // Whole mana, rounded down: the client never thinks it can afford what the server won't.
-    server.to(id).emit('manaChanged', { mana: s.sentMana });
+    if (!s.isBot) {
+      s.sentMana = Math.floor(s.mana);
+      // Whole mana, rounded down: the client never thinks it can afford what the server won't.
+      server.to(id).emit('manaChanged', { mana: s.sentMana });
+    }
+    this.shareOrb(id, s, server);
+  }
+
+  private shareOrb(id: string, s: ManaState, server: Server): void {
+    const level = orbLevelOf(Math.floor(s.mana));
+    if (level === s.orb) return;
+    s.orb = level;
+    server.to(s.roomId).emit('orbLevel', { id, level });
   }
 
   private tick(roomId: string, server: Server): void {
     const now = Date.now();
     for (const [id, s] of this.states) {
-      if (s.roomId !== roomId || s.isBot) continue;
+      if (s.roomId !== roomId) continue;
       this.refresh(s, now);
-      if (Math.floor(s.mana) !== s.sentMana) this.send(id, s, server);
+      if (s.isBot) this.shareOrb(id, s, server);
+      else if (Math.floor(s.mana) !== s.sentMana) this.send(id, s, server);
     }
   }
 }

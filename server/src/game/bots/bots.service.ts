@@ -788,7 +788,7 @@ export class BotsService implements OnModuleDestroy {
    * early, after the minimum hold, when the threat is gone or when the bot is
    * ready to cast (shielded players can't).
    *
-   * Returns the direction to face while the shield is up (the blocking arc is
+   * Returns the direction to face while the shield is up (the blocking dome is
    * centred on the player's cameraDirection), or null when it is down.
    */
   private async updateShield(
@@ -807,8 +807,8 @@ export class BotsService implements OnModuleDestroy {
     const lowMana = !this.manaService.canSpend(botId, FIREBALL_MANA_COST * BOT_SHIELD_LOW_MANA_SHOTS, now);
     const facingThreat = () =>
       threat
-        ? threat.position.clone().sub(position).setY(0).normalize()
-        : bot.cameraDirection.clone().setY(0).normalize();
+        ? threat.position.clone().sub(position).normalize()
+        : bot.cameraDirection.clone().normalize();
 
     if (bot.shieldUp) {
       const expired = now >= state.shieldUntil;

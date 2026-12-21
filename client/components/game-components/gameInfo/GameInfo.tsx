@@ -1,14 +1,14 @@
-// HUD + chat. Inbound state (health, ability, killer name, chat) is pushed
+// HUD. Inbound state (health, ability, killer name) is pushed
 // here by useArenaSocket via useGameInfoStore; outbound emits go through
 // lib/arenaEmit.ts. This file no longer touches the socket directly.
-import React, { RefObject, useEffect, useState, useRef } from 'react';
-import { Heart, MessageCircle, Shield, Users, Settings, X, Droplet } from 'lucide-react';
+import React, { RefObject, useEffect, useRef, useState } from 'react';
+import { Heart, Shield, Settings, X, Droplet } from 'lucide-react';
 import { Vector3 } from 'three';
 
-import { emitSendMessage } from '@/lib/arenaEmit';
 import { setInputUiBlocked } from '@/lib/input';
 import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
+import { RoomNotices } from './RoomNotices';
 import { GameOverSequence, MatchTimer } from './GameOverSequence';
 import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
@@ -17,6 +17,7 @@ import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 import { LevelBanner } from '../levels/LevelBanner';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { useManaStore } from '@/lib/mana';
+import { useNoManaPulse } from '@/hooks/useNoManaPulse';
 import { MANA_COLOR, MANA_MAX } from '../../../../shared/mana';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
@@ -66,13 +67,14 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
 
     // Server-pushed HUD state — useArenaSocket writes these into
     // useGameInfoStore on 'hit' / 'healthRegen' / 'playerRespawned' /
-    // 'playerDead' / 'receiveMessage'. Nothing here
+    // 'playerDead'. Nothing here
     // calls socket.on any more.
     const healthInfo = useGameInfoStore((s) => s.health);
     const killerName = useGameInfoStore((s) => s.killerName);
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
     const mana = useManaStore((s) => s.mana);
-    const chatMessages = useGameInfoStore((s) => s.chatMessages);
+    const manaRowRef = useRef<HTMLDivElement>(null);
+    useNoManaPulse(manaRowRef, 'shake');
     const hitSeq = useGameInfoStore((s) => s.hitSeq);
 
     // Spawn the screen-flash effect whenever the hook bumps hitSeq. A plain
@@ -87,7 +89,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
 
     const [pingInfo, setPingInfo] = useState(0);
     const [showScoreboard, setShowScoreboard] = useState(false);
-    const [showChat, setShowChat] = useState(false);
     const [showSettings, setShowSettings] = useState(false);
     // On desktop the mouse is pointer-locked; release it so the panel's
     // slider can be used. Clicking outside the panel to close it re-locks.
@@ -95,8 +96,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       if (document.pointerLockElement) document.exitPointerLock();
       setShowSettings(true);
     };
-    const [chatMessage, setChatMessage] = useState('');
-    const chatInputRef = useRef<HTMLInputElement>(null);
     const [hitEffects, setHitEffects] = useState<HitEffect[]>([]);
 
     // Create hit effect — brief red screen flash/pulse in the direction-agnostic
@@ -140,45 +139,25 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return () => clearInterval(interval);
     }, []);
 
-    // Gameplay input is off while chat or the scoreboard is open and once the
+    // Gameplay input is off while settings are open and once the
     // match is over (lib/input also drops it while the player is dead).
     useEffect(() => {
       // The scoreboard is an overlay you glance at, so it doesn't stop movement.
-      setInputUiBlocked(showChat || showSettings || gameOver);
+      setInputUiBlocked(showSettings || gameOver);
       return () => setInputUiBlocked(false);
-    }, [showChat, showSettings, gameOver]);
-
-    const handleSendMessage = () => {
-      if (chatMessage.trim()) {
-        emitSendMessage(chatMessage.trim());
-        setChatMessage('');
-        setShowChat(false);
-      }
-    };
+    }, [showSettings, gameOver]);
 
     useEffect(() => {
       if (gameOver) return; // Tab has to reach the exit button
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key.toLowerCase() === 'c' && !showChat) {
-          event.preventDefault();
-          event.stopPropagation();
-          setShowChat(true);
-          setChatMessage('');
-          setTimeout(() => {
-            chatInputRef.current?.focus();
-          }, 100);
-        }
-        else if (event.key === 'Escape') {
+        if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
           if (showSettings) {
             setShowSettings(false);
-          } else if (showChat) {
-            setShowChat(false);
-            setChatMessage('');
-              } else if (showScoreboard) {
+          } else if (showScoreboard) {
             setShowScoreboard(false);
-              }
+          }
         }
         else if (event.key === 'Tab') {
           // Hold to show; the keyup listener below hides it again.
@@ -186,20 +165,10 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           event.stopPropagation();
           if (!event.repeat) setShowScoreboard(true);
         }
-        else if (event.key.toLowerCase() === 'p' && !showChat) {
+        else if (event.key.toLowerCase() === 'p') {
           event.preventDefault();
           event.stopPropagation();
           openSettings();
-        }
-        else if (event.key === 'Enter' && showChat) {
-          event.preventDefault();
-          event.stopPropagation();
-          handleSendMessage();
-          return;
-        }
-
-        if (showChat) {
-          event.stopPropagation();
         }
       };
 
@@ -217,7 +186,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         document.removeEventListener('keydown', handleKeyDown, { capture: true });
         document.removeEventListener('keyup', handleKeyUp, { capture: true });
       };
-    }, [showChat, showScoreboard, showSettings, chatMessage, handleSendMessage, gameOver]);
+    }, [showScoreboard, showSettings, gameOver]);
 
     const getPingColor = (ping: number) => {
       if (ping < 50) return 'text-emerald-400';
@@ -242,10 +211,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         );
       }
       return bars;
-    };
-
-    const getRecentMessages = () => {
-      return chatMessages.slice(-2);
     };
 
     const getHealthColor = (health: number) => {
@@ -329,6 +294,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         />
 
         <LevelBanner />
+        <RoomNotices />
 
         {/* Match Timer - Top Center */}
         {matchTimeRemainingMs !== null && <MatchTimer remainingMs={matchTimeRemainingMs} />}
@@ -353,23 +319,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         </div>
 
-        {/* Persistent Chat Log - Bottom Left */}
-        {!showChat && getRecentMessages().length > 0 && (
-          <div className="fixed bottom-20 left-4 z-20 pointer-events-none">
-            <div className="space-y-1 max-w-xs">
-              {getRecentMessages().map((msg) => (
-                <div key={msg.id} className="bg-black/50 rounded px-2 py-1 text-xs transition-opacity duration-300">
-                  <span className="font-medium text-white/70">
-                    {msg.playerName}:
-                  </span>
-                  <span className="text-white/60 ml-1">{msg.message}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Bottom Center Bar - Shield, Chat */}
+        {/* Bottom Center Bar - Health, Mana, Shield */}
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
           <div className="flex items-center space-x-3 bg-black/50 rounded-3xl px-4 py-1.5">
             <div className="flex flex-col gap-1 text-white/90">
@@ -384,7 +334,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                 </div>
               </div>
               {/* Mana: fireballs spend it, blocked hits drain the shield's share of it. */}
-              <div className="flex items-center space-x-1.5">
+              <div ref={manaRowRef} className="flex items-center space-x-1.5">
                 <Droplet size={14} style={{ color: MANA_COLOR }} />
                 <span className="text-sm font-bold tabular-nums w-7 text-right">{Math.floor(mana)}</span>
                 <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
@@ -407,53 +357,8 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                 {shieldUp ? 'SHIELD UP' : isTouch ? 'hold shield' : 'hold right mouse'}
               </span>
             </div>
-
-            <div className="w-px h-4 bg-white/15" />
-
-            <div className="flex items-center space-x-1 text-white/40">
-              <MessageCircle size={12} />
-              <span className="text-xs">C</span>
-            </div>
           </div>
         </div>
-
-        {/* Chat Panel */}
-        {showChat && (
-          <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 w-96 z-40">
-            <div className="mb-2 space-y-1 max-h-32 overflow-y-auto">
-              {chatMessages.slice(-4).map((msg) => (
-                <div key={msg.id} className="bg-black/60 rounded px-2 py-1 text-xs">
-                  <span className="font-medium">
-                    {msg.playerName}:
-                  </span>
-                  <span className="text-white/80 ml-1">{msg.message}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="bg-black/80 rounded-lg p-2 border border-white/20">
-              <input
-                ref={chatInputRef}
-                type="text"
-                value={chatMessage}
-                onChange={(e) => setChatMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleSendMessage();
-                  }
-                }}
-                onFocus={() => {
-                  console.log('Input focused');
-                        }}
-                onBlur={() => console.log('Input blurred')}
-                placeholder="Say something..."
-                className="w-full bg-transparent text-white text-sm placeholder-white/50 focus:outline-none"
-                autoFocus
-              />
-            </div>
-          </div>
-        )}
 
         {/* Death Screen — a corner toast, not a full-screen block, so the
             killcam (spectating whoever killed you) stays visible behind it */}
@@ -468,47 +373,16 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           </div>
         )}
 
-        {/* Crosshair */}
+        {/* Hit markers and recharge ring */}
         {!isPlayerDead?.current && <Crosshair ref={crosshairRef} />}
 
-        {/* Touch controls + chat/scoreboard shortcuts (no keyboard on touch) */}
-        {isTouch && (
-          <>
-            <TouchControls />
-            <div
-              className="fixed z-40 flex gap-2"
-              style={{ top: 'calc(env(safe-area-inset-top) + 0.5rem)', left: '50%', transform: 'translateX(-50%) translateY(2.25rem)' }}
-            >
-              <button
-                type="button"
-                aria-label="Chat"
-                className="w-10 h-10 rounded-full bg-black/40 border border-white/20 flex items-center justify-center text-white/80 active:bg-white/20"
-                onClick={() => {
-                  setShowChat((prev) => !prev);
-                  setChatMessage('');
-                }}
-              >
-                <MessageCircle size={18} />
-              </button>
-              <button
-                type="button"
-                aria-label="Scoreboard"
-                className="w-10 h-10 rounded-full bg-black/40 border border-white/20 flex items-center justify-center text-white/80 active:bg-white/20"
-                onClick={() => setShowScoreboard((prev) => !prev)}
-              >
-                <Users size={18} />
-              </button>
-
-            </div>
-          </>
-        )}
-
+        {isTouch && <TouchControls />}
 
         {/* Settings: gear at top centre on every device (P on desktop). */}
         <div
           className="fixed z-40"
           style={isTouch
-            ? { top: 'calc(env(safe-area-inset-top) + 0.5rem)', left: 'calc(50% + 52px)', transform: 'translateY(2.25rem)' }
+            ? { top: 'calc(env(safe-area-inset-top) + 0.5rem)', left: '50%', transform: 'translate(-50%, 2.25rem)' }
             : { top: '3.25rem', left: '50%', transform: 'translateX(-50%)' }}
         >
           <button
