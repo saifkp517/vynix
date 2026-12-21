@@ -60,7 +60,7 @@ function harness() {
   } as any;
   const physics = new PhysicsService(players, { getHeight: () => 0 } as any);
   const mana = new ManaService();
-  const potions = new PotionsService(players, physics, redis, mana);
+  const potions = new PotionsService(players, physics, redis);
   const combat = new CombatService(redis, players, physics, potions, mana);
   const fireballs = new FireballService(players, physics, combat, mana);
   const stomps = new StompService(players, physics, combat, mana);

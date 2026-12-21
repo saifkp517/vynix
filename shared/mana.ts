@@ -17,11 +17,11 @@ export const FIREBALL_MANA_COST = 5;
 /** Mana a shield earns for blocking a normal direct hit... */
 export const SHIELD_HIT_MANA_GAIN = 15;
 /**
- * ...where a normal direct hit is this much damage (blast centre + direct-hit
- * bonus at level 1; keep in step with server/src/game/combat/explosion.ts).
+ * ...where a normal direct hit is this much damage (DIRECT_HIT_DAMAGE at
+ * level 1; keep in step with server/src/game/combat/explosion.ts).
  * Weaker splash earns proportionally less, a streak-empowered hit more.
  */
-export const SHIELD_REFERENCE_DAMAGE = 45;
+export const SHIELD_REFERENCE_DAMAGE = 100;
 
 export const MANA_COLOR = '#3b82f6';
 

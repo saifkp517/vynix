@@ -21,8 +21,7 @@ import {
   FIREBALL_SPEED,
   fireballPositionAt,
 } from '../../../../shared/fireball';
-import { distancePower, fireballDamagePower } from '../../../../shared/distancePower';
-import { killStyle } from '../../../../shared/scoring';
+import { distancePower } from '../../../../shared/distancePower';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 
 /** Simulation rate of in-flight fireballs. */
@@ -312,8 +311,7 @@ export class FireballService implements OnModuleDestroy {
     players: Record<string, Player>,
     server: Server,
   ): Promise<void> {
-    const flown = fireball.origin.distanceTo(center);
-    const reach = distancePower(flown);
+    const reach = distancePower(fireball.origin.distanceTo(center));
     const result = await this.combatService.resolveExplosion({
       roomId: fireball.roomId,
       caster: fireball.caster,
@@ -321,9 +319,7 @@ export class FireballService implements OnModuleDestroy {
       directTargetId,
       server,
       players,
-      killStyle: killStyle('wizard', flown),
       reach,
-      power: fireballDamagePower(flown),
     });
     server.to(fireball.roomId).emit('fireballExploded', {
       id: fireball.id,

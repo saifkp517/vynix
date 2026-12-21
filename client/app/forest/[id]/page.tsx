@@ -25,6 +25,7 @@ import RemoteOpponents from '@/components/game-components/opponents/RemoteOppone
 import HitImpact from '@/components/game-components/player/HitImpact';
 import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
 import StompRenderer from '@/components/game-components/stomper/StompRenderer';
+import { PoisonNumbers } from '@/components/game-components/potions/PoisonNumbers';
 import { PotionBoxes } from '@/components/game-components/potions/PotionBoxes';
 import { PotionStatus } from '@/components/game-components/potions/PotionStatus';
 import KillCam from '@/components/game-components/player/KillCam';
@@ -390,7 +391,10 @@ const Game: React.FC = () => {
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
                   <FireballRenderer />
                   <StompRenderer />
-                  <PotionBoxes />
+                  <PotionBoxes
+                    positionOf={(id) => (id === socket.id ? playerCenterRef.current : playerDataRef.current[id]?.position)}
+                  />
+                  <PoisonNumbers snapshotRef={remoteSnapshotRef} />
                 </Ground>
               </Canvas>
             </div>

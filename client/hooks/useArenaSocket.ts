@@ -19,7 +19,9 @@ import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
 import type { OrbLevel } from '../../shared/mana';
 import { useStatusStore } from '@/lib/status';
 import { removeFromRadar, resetRadar, setRadar } from '@/lib/radar';
-import { usePotionsStore } from '@/lib/potions';
+import { addPoisonNumber, resetPoisonNumbers } from '@/lib/poisonNumbers';
+import { pullBox, usePotionsStore } from '@/lib/potions';
+import { setKnownHealth } from '@/lib/playerHealth';
 import type { EffectName, PotionBox, PotionType } from '../../shared/potions';
 import type { TeamScores } from '../../shared/teams';
 import { useLevelsStore } from '@/lib/levels';
@@ -123,6 +125,7 @@ function resetMatchState() {
   useManaStore.getState().reset();
   resetOrbLevels();
   resetRadar();
+  resetPoisonNumbers();
   useStatusStore.getState().reset();
 }
 
@@ -362,6 +365,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
       // Roomwide too — resets that player's health-bar overlay for everyone
       // else (B5), same fan-out shape as handleShieldChanged below.
+      setKnownHealth(id, health ?? 100);
       remoteHealthEvent.emit('healthChanged', { id, health: health ?? 100 });
     };
 
@@ -371,6 +375,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // own HUD health instead comes from the targeted 'hit'/'healthRegen'
     // above, which is why this one has no local-id branch.
     const handlePlayerHealthChanged = (payload: { id: string; health: number }) => {
+      setKnownHealth(payload.id, payload.health); // for opponents that mount later
       remoteHealthEvent.emit('healthChanged', payload);
     };
 
@@ -442,11 +447,17 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handlePotionsAdded = ({ spots }: { spots: PotionBox[] }) => usePotionsStore.getState().addBoxes(spots);
     const handlePotionsRemoved = ({ spotIds }: { spotIds: string[] }) => usePotionsStore.getState().removeBoxes(spotIds);
     const handlePotionTaken = ({ spotId, playerId, type }: { spotId: string; playerId: string; type: PotionType }) => {
-      usePotionsStore.getState().removeBoxes([spotId]);
+      pullBox(spotId, playerId);
       if (playerId === socket.id) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
     };
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
+
+    // poisonTick — poison hurt someone: a number rises from them, wherever they are.
+    // Our own shows in the health bar.
+    const handlePoisonTick = ({ id, damage }: { id: string; damage: number }) => {
+      if (id !== socket.id) addPoisonNumber(id, damage);
+    };
 
     // manaChanged — our own mana, after a spend and while it regenerates
     // (the server tells nobody else).
@@ -565,6 +576,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('potionsAdded', handlePotionsAdded);
     socket.on('potionsRemoved', handlePotionsRemoved);
     socket.on('playerEffect', handlePlayerEffect);
+    socket.on('poisonTick', handlePoisonTick);
     socket.on('manaChanged', handleManaChanged);
     socket.on('orbLevel', handleOrbLevel);
     socket.on('playerRegen', handlePlayerRegen);
@@ -610,6 +622,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('potionsAdded', handlePotionsAdded);
       socket.off('potionsRemoved', handlePotionsRemoved);
       socket.off('playerEffect', handlePlayerEffect);
+      socket.off('poisonTick', handlePoisonTick);
       socket.off('manaChanged', handleManaChanged);
       socket.off('orbLevel', handleOrbLevel);
       socket.off('playerRegen', handlePlayerRegen);
@@ -690,6 +703,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * potionsRemoved      | { spotIds }                                     | useArenaSocket → lib/potions
  * potionTaken         | { spotId, playerId, type }                      | useArenaSocket → lib/potions, pickup sound
  * playerEffect        | { id, effect, durationMs }                      | useArenaSocket → lib/potions.effects
+ * poisonTick          | { id, damage }                                  | useArenaSocket → lib/poisonNumbers
  * teamScores          | { blue, orange }  (matches in teams)            | useArenaSocket → useRoomStore.teamScores
  * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast gating)
  * orbLevel            | { id, level: 0-3 }                              | useArenaSocket → lib/mana (opponents' orbs)

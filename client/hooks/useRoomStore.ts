@@ -6,6 +6,7 @@ import { Vector3 } from "three";
 import type { KillBonus } from "../../shared/scoring";
 import type { Role } from "../../shared/roles";
 import type { Team, TeamScores } from "../../shared/teams";
+import { clearKnownHealth, forgetKnownHealth, setKnownHealth } from "@/lib/playerHealth";
 
 export interface Player {
     socketId: string;
@@ -113,8 +114,17 @@ export const useRoomStore = create<RoomStore>((set) => ({
     getPlayer: (id: string): Player | undefined => {
         return useRoomStore.getState().players.find((p: Player) => p.socketId === id);
     },
-    setPlayers: (list) => set({ players: list }),
-    addPlayers: (newPlayers) =>
+    setPlayers: (list) => {
+        // The roster carries everyone's real health, a stomper's stack included.
+        clearKnownHealth();
+        for (const p of list) setKnownHealth(p.socketId, p.health);
+        set({ players: list });
+    },
+    addPlayers: (newPlayers) => {
+        const have = useRoomStore.getState().players;
+        for (const p of newPlayers) {
+            if (!have.some((q) => q.socketId === p.socketId)) setKnownHealth(p.socketId, p.health ?? 100);
+        }
         set((state) => {
             const combined = [...state.players, ...newPlayers];
             const unique = combined.filter(
@@ -122,7 +132,8 @@ export const useRoomStore = create<RoomStore>((set) => ({
                     index === self.findIndex((p) => p.socketId === player.socketId)
             );
             return { players: unique };
-        }),
+        });
+    },
     updatePlayer: (id: string, updatedData: Partial<Player>) => {
         set((state) => {
             const players = state.players.map((player) =>
@@ -131,5 +142,8 @@ export const useRoomStore = create<RoomStore>((set) => ({
             return { players };
         });
     },
-    removePlayer: (id) => set((state) => ({ players: state.players.filter((p) => p.socketId !== id) })),
+    removePlayer: (id) => {
+        forgetKnownHealth(id);
+        set((state) => ({ players: state.players.filter((p) => p.socketId !== id) }));
+    },
 }));

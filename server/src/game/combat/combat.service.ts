@@ -18,7 +18,7 @@ import { PhysicsService } from '../physics/physics.service';
 import { type Player, type ShooterIdentity, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { EXPLOSION_RADIUS } from '../../../../shared/fireball';
 import {
-  EXPLOSION_DIRECT_HIT_BONUS,
+  DIRECT_HIT_DAMAGE,
   explosionDamage,
   knockbackImpulse,
 } from './explosion';
@@ -303,6 +303,7 @@ export class CombatService {
       this.manaService.noteHit(roomId, victimId);
       this.noteHit(victimId, poison.by.id);
       if (!player.isBot) server.to(victimId).emit('healthRegen', { id: victimId, health });
+      server.to(roomId).emit('poisonTick', { id: victimId, damage: POISON_DAMAGE });
       server.to(roomId).emit('playerHealthChanged', { id: victimId, health });
       if (health <= 0) {
         await this.tryKill({ key, roomId, playerId: victimId, player, shooter: poison.by, server, style: null });
@@ -365,8 +366,6 @@ export class CombatService {
     radiusScale?: number;
     /** Multiplies the blast size on top of that (a fireball that flew far). */
     reach?: number;
-    /** Multiplies the damage on top of the level's (less for a fireball that flew far). */
-    power?: number;
     /** Overrides the caster's level damage multiplier (stomps have their own). */
     damageScale?: number;
     /** Damage by distance, 0 (centre) to 1 (edge of the blast), before levels; absent for the fireball's own. */
@@ -375,7 +374,7 @@ export class CombatService {
     throughCover?: boolean;
     /** The caster isn't pushed (a stomper stays planted). */
     sparesCaster?: boolean;
-    /** How a kill by this blast scores. */
+    /** How a kill by this blast scores; without it, a direct hit scores as one and splash earns no bonus. */
     killStyle?: KillStyle;
   }): Promise<ExplosionResult> {
     const { roomId, caster, center, directTargetId, server } = params;
@@ -383,7 +382,7 @@ export class CombatService {
     const result: ExplosionResult = { hits: [], knockbacks: [], blocked: [] };
     const casterLevel = this.levelOf(caster.id);
     const radiusScale = (params.radiusScale ?? LEVEL_BLAST_RADIUS[casterLevel]) * (params.reach ?? 1);
-    const damageScale = (params.damageScale ?? LEVEL_DAMAGE[casterLevel]) * (params.power ?? 1);
+    const damageScale = params.damageScale ?? LEVEL_DAMAGE[casterLevel];
 
     for (const [playerId, player] of Object.entries(players)) {
       if (player.isDead) continue;
@@ -408,7 +407,9 @@ export class CombatService {
 
       const base = params.baseDamage
         ? params.baseDamage(scaledDistance / EXPLOSION_RADIUS)
-        : explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0);
+        : isDirect
+          ? DIRECT_HIT_DAMAGE
+          : explosionDamage(scaledDistance);
       const damage = Math.round(base * damageScale);
 
       if (playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
@@ -454,7 +455,7 @@ export class CombatService {
         newHealth <= 0 &&
         (await this.tryKill({
           key, roomId, playerId, player, shooter: caster, server,
-          style: params.killStyle ?? null,
+          style: params.killStyle ?? (playerId === directTargetId ? 'directHit' : null),
         }));
       // Confirms the hit to the caster: drives the crosshair hit marker (a
       // distinct one when the hit killed).

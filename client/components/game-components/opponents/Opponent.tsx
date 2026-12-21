@@ -19,12 +19,14 @@ import { HealGlow } from "../status/HealGlow";
 import { KingCrown } from "../status/KingCrown";
 import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
-import { useIsTeammate } from "@/lib/teams";
+import { TEAMMATE_COLOR, useIsTeammate } from "@/lib/teams";
+import { knownHealth } from "@/lib/playerHealth";
+import { healthBar } from "../../../../shared/healthBar";
+import { HealthPips } from "../HealthPips";
 
 
 // Whatever their health: bodies all look alike, so the bar's colour tells friend from enemy.
 const ENEMY_COLOR = "#ff0000";
-const TEAMMATE_COLOR = "#22e06b";
 const MOVEMENT_THRESHOLD = 0.001; // Minimum speed to consider as moving
 // How hard we pull the dead-reckoned position back toward the server's
 // authoritative position each second. Motion itself is driven by
@@ -85,12 +87,13 @@ export const Opponent = ({
   const healing = useStatusStore((s) => !!s.healing[userId]);
   const stomper = useRoomStore((s) => s.players.find((p) => p.socketId === userId)?.role === 'stomper');
   const teammate = useIsTeammate(userId);
-  const username = useRoomStore((s) => s.players.find((p) => p.socketId === userId)?.username);
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
-  // Defaults to full — matches spawn health, and a fresh mount is exactly
-  // what happens on respawn (see removePlayer/addPlayer in RemoteOpponents).
-  const [health, setHealth] = useState(100);
+  // Starts from what we last heard (full for a fresh spawn, which is also what a
+  // respawn's re-mount reads), so a late joiner sees a stomper's stack at once.
+  const [health, setHealth] = useState(() => knownHealth(userId));
+  const { fill, pips } = healthBar(health);
+  const barColor = teammate ? TEAMMATE_COLOR : ENEMY_COLOR;
 
   // Shield arc: shows when this player holds their shield up ('shieldChanged'
   // is broadcast roomwide on one shared emitter, so filter by id).
@@ -142,6 +145,7 @@ export const Opponent = ({
   // Keeps the floating health bar in sync with the server's authoritative
   // health for this player (see CombatService's roomwide 'playerHealthChanged').
   useEffect(() => {
+    setHealth(knownHealth(userId)); // news that came between rendering and listening
     const handleHealthChanged = (payload: { id: string; health: number }) => {
       if (payload.id !== userId) return;
       setHealth(payload.health);
@@ -309,41 +313,29 @@ export const Opponent = ({
             padding: "2px 6px",
           }}
         >
-          {/* Above the bar, and out of the layout so the bar stays where an enemy's is. */}
-          {teammate && (
+          <div style={{ position: "relative" }}>
+            {/* Out of the flow, so the bar stays where it is with or without pips. */}
+            <div style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: "2px", display: "flex", justifyContent: "center" }}>
+              <HealthPips pips={pips} color={barColor} size={5} />
+            </div>
             <div
               style={{
-                position: "absolute",
-                bottom: "100%",
-                left: "50%",
-                transform: "translateX(-50%)",
-                whiteSpace: "nowrap",
-                fontSize: "12px",
-                fontWeight: 600,
-                color: TEAMMATE_COLOR,
-                textShadow: "0 1px 3px rgba(0,0,0,0.9)",
+                width: "48px",
+                height: "5px",
+                borderRadius: "999px",
+                background: "rgba(255,255,255,0.15)",
+                overflow: "hidden",
               }}
             >
-              {username}
+              <div
+                style={{
+                  height: "100%",
+                  width: `${fill * 100}%`,
+                  background: barColor,
+                  transition: "width 150ms",
+                }}
+              />
             </div>
-          )}
-          <div
-            style={{
-              width: "48px",
-              height: "5px",
-              borderRadius: "999px",
-              background: "rgba(255,255,255,0.15)",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                height: "100%",
-                width: `${Math.max(0, Math.min(100, health))}%`,
-                background: teammate ? TEAMMATE_COLOR : ENEMY_COLOR,
-                transition: "width 150ms",
-              }}
-            />
           </div>
         </Html>
       )}

@@ -10,7 +10,7 @@ import {
   STOMP_RADIUS,
   stompDamage,
 } from '../../../../shared/roles';
-import { killStyle } from '../../../../shared/scoring';
+import { stompStyle } from '../../../../shared/scoring';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
 import { PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, type ShooterIdentity } from '../players/players.types';
@@ -90,7 +90,7 @@ export class StompService {
       damageScale: power, // the level is already in stompDamage
       throughCover: true,
       sparesCaster: true,
-      killStyle: killStyle('stomper', drop),
+      killStyle: stompStyle(drop),
     });
     return true;
   }

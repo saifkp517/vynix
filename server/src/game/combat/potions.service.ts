@@ -1,8 +1,8 @@
 // Potions (rules and numbers in shared/potions.ts): the boxes in each room,
-// who takes them and everyone's timed effects. Health and mana boxes drop where
-// a player dies; speed, poison and invincibility boxes are placed at random
+// who takes them and everyone's timed effects. Health boxes drop where a player
+// dies, and a stomper's stack of extra health spills as more; speed, poison and invincibility boxes are placed at random
 // walkable spots and replaced elsewhere some time after they are taken.
-// Anyone alive who rolls into a box takes it, bots included.
+// Anyone alive who comes near a box takes it, bots included.
 //
 // Who is poisoned is kept here, but the damage and the kills are CombatService's
 // (it depends on this service, never the other way around).
@@ -15,10 +15,8 @@ import { Vector3 } from 'three';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { RedisService } from '../redis/redis.service';
-import { ManaService } from './mana.service';
 import { PLAYER_HITBOX_Y_OFFSET, type Player, type ShooterIdentity } from '../players/players.types';
 import { terrainHeight } from '../../../../shared/terrain';
-import { MANA_MAX } from '../../../../shared/mana';
 import type { StreakLevel } from '../../../../shared/levels';
 import {
   DROPS_PER_DEATH,
@@ -28,7 +26,6 @@ import {
   EFFECT_DURATION_MS,
   EFFECT_NAMES,
   HEAL_AMOUNT,
-  MANA_POTION_AMOUNT,
   MAP_POTION_COUNT,
   MAP_POTION_FIRST_SPAWN_MS,
   MAP_POTION_RESPAWN_MS,
@@ -36,7 +33,10 @@ import {
   POISON_TICK_MS,
   POTION_FLOAT_HEIGHT,
   POTION_PICKUP_RADIUS,
+  SPILL_SCATTER_MAX,
+  SPILL_SCATTER_MIN,
   SPEED_MULTIPLIER,
+  spillAmounts,
   type EffectName,
   type MapPotionType,
   type PotionBox,
@@ -47,8 +47,10 @@ const PICKUP_TICK_MS = 150;
 /** Map boxes are kept at least this far apart where possible. */
 const SPOT_MIN_SPACING = 45;
 const MAX_HEALTH = 100;
+/** What a stomper's healing is capped at: more than anyone can collect, as the Redis script needs a number. */
+const NO_CAP = 1e9;
 /** A box must be this close in height to the player passing it. */
-const PICKUP_HEIGHT = 3;
+const PICKUP_HEIGHT = 5;
 /** How far a dropped box is kept from a tree trunk. */
 const BOX_RADIUS = 0.8;
 /** A position older or farther than this isn't joined to the current one (respawn, stall). */
@@ -71,6 +73,14 @@ interface Effects {
   roomId: string;
   /** When each potion effect ends. */
   until: Partial<Record<MapPotionType, number>>;
+}
+
+/** The highest health a stomper reached in this life, and which life it is. */
+interface Stack {
+  roomId: string;
+  peak: number;
+  /** Counts deaths: a pickup that began in an earlier life must not leave its peak in this one. */
+  life: number;
 }
 
 export interface Poisoning {
@@ -116,13 +126,13 @@ export class PotionsService implements OnModuleDestroy {
   private readonly intervals = new Map<string, NodeJS.Timeout>();
   private readonly effects = new Map<string, Effects>();
   private readonly poisoned = new Map<string, Poisoning>();
+  private readonly stacks = new Map<string, Stack>();
   private boxCount = 0;
 
   constructor(
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly redisService: RedisService,
-    private readonly manaService: ManaService,
   ) {}
 
   onModuleDestroy() {
@@ -158,11 +168,14 @@ export class PotionsService implements OnModuleDestroy {
     // Room numbers are reused and bots are never forgotten one by one.
     for (const [id, e] of this.effects) if (e.roomId === roomId) this.effects.delete(id);
     for (const [id, p] of this.poisoned) if (p.roomId === roomId) this.poisoned.delete(id);
+    for (const [id, s] of this.stacks) if (s.roomId === roomId) this.stacks.delete(id);
   }
 
   /** The boxes on the ground in a room. */
   boxesIn(roomId: string): PotionBox[] {
-    return [...(this.rooms.get(roomId)?.boxes.values() ?? [])].map(({ id, type, x, y, z }) => ({ id, type, x, y, z }));
+    return [...(this.rooms.get(roomId)?.boxes.values() ?? [])].map(({ id, type, x, y, z, amount }) =>
+      amount === undefined ? { id, type, x, y, z } : { id, type, x, y, z, amount },
+    );
   }
 
   /** What a joining player needs: the boxes, and everyone's active effects. */
@@ -182,6 +195,7 @@ export class PotionsService implements OnModuleDestroy {
   forgetPlayer(id: string, server?: Server): void {
     this.effects.delete(id);
     this.poisoned.delete(id);
+    this.stacks.delete(id);
     for (const room of this.rooms.values()) room.seen.delete(id);
     for (const [victim, p] of this.poisoned) {
       if (p.by.id !== id) continue;
@@ -237,7 +251,7 @@ export class PotionsService implements OnModuleDestroy {
 
   // ── Death ──────────────────────────────────────────────────────────────────
 
-  /** Clears the dead player's effects and poison, and drops their boxes. */
+  /** Clears the dead player's effects, poison and stack, and drops their boxes (and a stomper's spill). */
   onDeath(roomId: string, id: string, level: StreakLevel, position: Point, server: Server): void {
     const active = this.effects.get(id);
     for (const effect of Object.keys(active?.until ?? {}) as MapPotionType[]) {
@@ -245,27 +259,31 @@ export class PotionsService implements OnModuleDestroy {
     }
     if (this.poisoned.delete(id)) server.to(roomId).emit('playerEffect', { id, effect: 'poisoned', durationMs: 0 });
     this.effects.delete(id);
-    this.drop(roomId, level, position, server);
+    // Read before clearing; the new life count shuts out a pickup still on its way.
+    const stack = this.stacks.get(id);
+    this.stacks.set(id, { roomId, peak: 0, life: (stack?.life ?? 0) + 1 });
+    this.drop(roomId, level, position, spillAmounts(stack?.peak ?? 0), server);
   }
 
-  private drop(roomId: string, level: StreakLevel, at: Point, server: Server): void {
+  /** The normal drop for the victim's level, plus one box per amount in `spill`, scattered wider. */
+  private drop(roomId: string, level: StreakLevel, at: Point, spill: number[], server: Server): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
-    const each = DROPS_PER_DEATH[level];
-    const total = each * 2;
+    const amounts: (number | undefined)[] = [...Array(DROPS_PER_DEATH[level]).fill(undefined), ...spill];
     const turn = Math.random() * Math.PI * 2;
     const expiresAt = Date.now() + DROP_LIFETIME_MS;
     const spots: PotionBox[] = [];
-    for (let i = 0; i < total; i++) {
+    amounts.forEach((amount, i) => {
       // Evenly round the circle, so they don't pile up.
-      const angle = turn + (i / total) * Math.PI * 2;
-      const distance = DROP_SCATTER_MIN + Math.random() * (DROP_SCATTER_MAX - DROP_SCATTER_MIN);
+      const angle = turn + (i / amounts.length) * Math.PI * 2;
+      const [min, max] = i < DROPS_PER_DEATH[level] ? [DROP_SCATTER_MIN, DROP_SCATTER_MAX] : [SPILL_SCATTER_MIN, SPILL_SCATTER_MAX];
+      const distance = min + Math.random() * (max - min);
       const free = this.physicsService.resolveGroundObstacles(
         new Vector3(at.x + Math.cos(angle) * distance, 0, at.z + Math.sin(angle) * distance),
         BOX_RADIUS,
       );
-      spots.push(this.addBox(room, i % 2 === 0 ? 'heal' : 'mana', free.x, free.z, expiresAt));
-    }
+      spots.push(this.addBox(room, 'heal', free.x, free.z, expiresAt, amount));
+    });
     server.to(roomId).emit('potionsAdded', { spots });
   }
 
@@ -288,8 +306,9 @@ export class PotionsService implements OnModuleDestroy {
 
   // ── Internals ──────────────────────────────────────────────────────────────
 
-  private addBox(room: Room, type: PotionType, x: number, z: number, expiresAt?: number): PotionBox {
+  private addBox(room: Room, type: PotionType, x: number, z: number, expiresAt?: number, amount?: number): PotionBox {
     const box: PotionBox = { id: `p${++this.boxCount}`, type, x, y: terrainHeight(x, z) + POTION_FLOAT_HEIGHT, z };
+    if (amount !== undefined) box.amount = amount;
     room.boxes.set(box.id, { ...box, expiresAt });
     return box;
   }
@@ -363,28 +382,37 @@ export class PotionsService implements OnModuleDestroy {
   }
 
   private async take(roomId: string, room: Room, id: string, player: Player, box: Box, server: Server): Promise<void> {
-    // Someone already full leaves it on the ground.
-    if (box.type === 'heal' && player.health >= MAX_HEALTH) return;
-    if (box.type === 'mana' && this.manaService.manaOf(id) >= MANA_MAX) return;
+    // Only a stomper has no limit; a wizard who is full leaves the box on the ground.
+    const stomper = player.role === 'stomper'; // no role (test harnesses) counts as wizard
+    if (box.type === 'heal' && !stomper && player.health >= MAX_HEALTH) return;
 
     room.boxes.delete(box.id); // taken, before anything is awaited
     let health: number | null = null;
     if (box.type === 'heal') {
-      // Atomic, so it never undoes a hit, revives the dead or passes full.
-      health = await this.redisService.healIfAlive(`player:${roomId}:${id}`, HEAL_AMOUNT, MAX_HEALTH);
+      const life = this.stacks.get(id)?.life ?? 0;
+      // Atomic, so it never undoes a hit, revives the dead or passes the cap.
+      health = await this.redisService.healIfAlive(
+        `player:${roomId}:${id}`,
+        box.amount ?? HEAL_AMOUNT,
+        stomper ? NO_CAP : MAX_HEALTH,
+      );
       if (health < 0) {
         room.boxes.set(box.id, box); // they died first: it stays
         return;
       }
       player.health = health;
+      // Only if they have not died since the pickup began: the peak belongs to one life.
+      if (stomper && health > MAX_HEALTH && (this.stacks.get(id)?.life ?? 0) === life) {
+        const stack = this.stacks.get(id) ?? { roomId, peak: 0, life };
+        stack.peak = Math.max(stack.peak, health);
+        this.stacks.set(id, stack);
+      }
     }
     server.to(roomId).emit('potionTaken', { spotId: box.id, playerId: id, type: box.type });
 
     if (box.type === 'heal') {
       if (!player.isBot) server.to(id).emit('healthRegen', { id, health });
       server.to(roomId).emit('playerHealthChanged', { id, health });
-    } else if (box.type === 'mana') {
-      this.manaService.gain(roomId, id, MANA_POTION_AMOUNT, server);
     } else {
       const durationMs = EFFECT_DURATION_MS[box.type];
       const effects = this.effects.get(id) ?? { roomId, until: {} };

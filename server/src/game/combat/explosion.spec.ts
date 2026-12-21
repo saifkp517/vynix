@@ -12,9 +12,9 @@ import {
 import { EXPLOSION_RADIUS } from '../../../../shared/fireball';
 
 describe('explosion damage falloff', () => {
-  it('is full at the centre, linear through the middle, and the edge value at the radius', () => {
+  it('is full at the centre, an eighth of the way up halfway out, and the edge value at the radius', () => {
     expect(explosionDamage(0)).toBe(EXPLOSION_DAMAGE_CENTER);
-    expect(explosionDamage(EXPLOSION_RADIUS / 2)).toBeCloseTo((EXPLOSION_DAMAGE_CENTER + EXPLOSION_DAMAGE_EDGE) / 2, 6);
+    expect(explosionDamage(EXPLOSION_RADIUS / 2)).toBeCloseTo(EXPLOSION_DAMAGE_EDGE + (EXPLOSION_DAMAGE_CENTER - EXPLOSION_DAMAGE_EDGE) / 8, 6);
     expect(explosionDamage(EXPLOSION_RADIUS)).toBe(EXPLOSION_DAMAGE_EDGE);
   });
 

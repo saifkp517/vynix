@@ -168,9 +168,10 @@ shape) is the single most common way client and server silently stop talking to 
 | `playerRespawned`                   | `{ id, position }`                                                    | room                            | `gameInfo/GameInfo.tsx`                                                                    |
 | `healthRegen`                       | `{ id, health }`                                                      | healing player only             | `gameInfo/GameInfo.tsx`                                                                    |
 | `potionsState` / `potionsSnapshot` | `{ spots }` (every box); the snapshot also `effects: [{ id, effect, durationMs }]` and replaces what the client had | room at match start / a player joining or asking (`requestPotions`) | `lib/potions` → `potions/PotionBoxes.tsx` |
-| `potionsAdded` / `potionsRemoved` | `{ spots: [{ id, type, x, y, z }] }` / `{ spotIds }` (expired drops) | room | `lib/potions` |
+| `potionsAdded` / `potionsRemoved` | `{ spots: [{ id, type, x, y, z, amount? }] }` / `{ spotIds }` (expired drops) | room | `lib/potions` |
 | `potionTaken` | `{ spotId, playerId, type }` | room | `lib/potions`, pickup sound |
 | `playerEffect` | `{ id, effect: speed\|poison\|invincible\|poisoned, durationMs }` (0 ends it) | room | `lib/potions` → `potions/PotionAura.tsx`, `potions/PotionStatus.tsx` |
+| `poisonTick` | `{ id, damage }`: poison just hurt them | room | `lib/poisonNumbers` → `potions/PoisonNumbers.tsx` |
 | `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a wizard's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
 | `abilityOnCooldown`                 | `{ remainingMs }`                                                     | caller only                     | (ability UI feedback)                                                                        |
@@ -314,11 +315,17 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and timed effects; `CombatService` owns all damage.
 
 - **Drops:** `tryKill` reads the victim's level (before the kill resets their streak) and `PotionsService.onDeath` scatters
-  health and mana boxes on the ground there, and clears the dead player's effects and poison. Drops expire after 20 s.
+  health boxes (`HEAL_AMOUNT` 25 each; there are no mana boxes) on the ground there, and clears the dead player's effects and poison. Drops expire after 20 s.
+- **Stomper stacks:** only a stomper can go past 100 health: they take a health box at any health, with no cap, and a box
+  counts for its own `amount` (spilled boxes carry one; `PotionBox.amount`, absent = `HEAL_AMOUNT`). Wizards heal up to 100 and
+  leave the box when full. The stack is just `health` above 100: a direct hit still subtracts 100, regeneration stops at 100
+  and never lowers a stack. `PotionsService` keeps each stomper's peak health this life (`stacks`, with a life count so a pickup
+  still in flight at death leaves nothing for the next life) and on death spills `STACK_SPILL_SHARE` (a quarter) of peak minus 100
+  as at most 8 extra boxes, scattered 3 to 12 units out (`spillAmounts` in `shared/potions.ts`). The rest leaves the match.
 - **Map potions:** speed, poison and invincibility are placed at random walkable spots; a taken one reappears elsewhere later
   (invincibility also first appears 90 s into the match).
-- **Pickup:** every 150 ms, along the path each player moved since the last check, so nobody runs through a box. A box is taken
-  before anything is awaited. Health is added with `healIfAlive`.
+- **Pickup:** every 150 ms, along the path each player moved since the last check, so nobody runs past a box. Coming within
+  `POTION_PICKUP_RADIUS` (8) takes it at once; the client then flies it to that player in 0.2 s (`pullBox`). A box is taken before anything is awaited. Health is added with `healIfAlive` (capped at 100 for a wizard, uncapped for a stomper).
 - **Effects:** speed is applied by the client to itself (and by bots on the server). Invincible players are pushed but take no
   damage. A damaging hit from someone with the poison effect poisons the target; a shield-blocked one doesn't. Poison damage
   runs on the regen tick (`CombatService.tickPoison`), goes through shields, and sends the victim `healthRegen` rather than
@@ -334,10 +341,13 @@ stomper with chance `BOT_STOMPER_CHANCE`; it runs in, leaps, lands a tick later 
 - **wizard:** fireballs (§5c). **stomper:** no fireballs; `StompService` refuses wizards, `FireballService` refuses stompers.
 - **Distance bonus:** one multiplier for both roles, `distancePower` (`shared/distancePower.ts`): ×1 plus ×1 per 30 units
   covered, ×4 at most. It multiplies a stomp's damage by the drop, and a fireball's blast radius (on top of the caster's
-  level) by the flight. A fireball's damage goes the other way (`fireballDamagePower`): ×1.5 point-blank to ×0.5 at 90
-  units. The server sends the fireball's as `reach` in `fireballExploded`.
-- **Kill styles:** each multiplier level (×1, ×2, ×3, ×4) has its own name and bonus points per role (`KILL_STYLES` in
-  `shared/scoring.ts`), sent with the kill in `scored` and `playerDead` and shown by `ScorePopups`.
+  level) by the flight. A fireball's damage does not depend on the flight. The server sends its multiplier as `reach`
+  in `fireballExploded`.
+- **Fireball damage** (`combat/explosion.ts`, times the level's): a direct hit does 100, a kill from full health; anyone else in the blast takes
+  splash, 30 at the centre falling steeply (cubed) to 1 at the edge.
+- **Kill styles** (`shared/scoring.ts`): a wizard's direct-hit kill earns +100 (`directHit`), a splash kill no bonus. A
+  stomper's bonus grows with the drop: each multiplier level (×1 to ×4) has its own name and points (`STOMP_STYLES`). Sent
+  with the kill in `scored` and `playerDead` and shown by `ScorePopups`.
 - **Stomp:** fire makes the client send `slam { roomId }` and hop (airborne: hang while fire is held, 1.2 s at most),
   then drop straight down. On landing it draws its own shockwave and sends `stomp { roomId }`. The server checks
   role, cooldown, mana, death and shield, multiplies the damage by the drop between the positions it had at the two

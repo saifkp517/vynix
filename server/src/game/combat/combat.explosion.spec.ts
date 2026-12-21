@@ -15,7 +15,7 @@ import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { MANA_MAX, shieldBlockGain } from '../../../../shared/mana';
 import { LEVEL_BLAST_RADIUS } from '../../../../shared/levels';
-import { EXPLOSION_DIRECT_HIT_BONUS, explosionDamage, knockbackMagnitude } from './explosion';
+import { DIRECT_HIT_DAMAGE, EXPLOSION_DAMAGE_CENTER, EXPLOSION_DAMAGE_EDGE, explosionDamage, knockbackMagnitude } from './explosion';
 
 /** How much a level 1 blast is stretched; damage and push fall off over the stretched distance. */
 const BLAST = LEVEL_BLAST_RADIUS[1];
@@ -90,9 +90,9 @@ describe('CombatService.resolveExplosion', () => {
     const result = await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
 
     const damage = Object.fromEntries(result.hits.map((h) => [h.id, h.damage]));
-    expect(damage.atCenter).toBe(35);
+    expect(damage.atCenter).toBe(EXPLOSION_DAMAGE_CENTER);
     expect(damage.mid).toBe(Math.round(explosionDamage(3 / BLAST)));
-    expect(damage.edge).toBe(10);
+    expect(damage.edge).toBe(EXPLOSION_DAMAGE_EDGE);
     expect(damage.outside).toBeUndefined();
     expect(result.knockbacks.map((k) => k.id).sort()).toEqual(['atCenter', 'edge', 'mid']);
   });
@@ -106,25 +106,27 @@ describe('CombatService.resolveExplosion', () => {
       outside: player('outside', [12 * BLAST + 0.5, 5, 0]),
     };
     const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: null, server, players, reach: 2 });
-    expect(result.hits).toEqual([{ id: 'atCenter', damage: 35 }, { id: 'edge', damage: 10 }]);
+    expect(result.hits).toEqual([{ id: 'atCenter', damage: EXPLOSION_DAMAGE_CENTER }, { id: 'edge', damage: EXPLOSION_DAMAGE_EDGE }]);
   });
 
-  it('scales damage, direct-hit bonus included, by power', async () => {
+  it('does the full direct-hit damage however far the fireball flew', async () => {
     const { combat, server } = harness();
+    jest.spyOn(combat as any, 'tryKill').mockResolvedValue(true); // a direct hit kills
     const players = { caster: player('caster', [-90, 5, 0]), struck: player('struck', [0, 5, 0]) };
-    const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: 'struck', server, players, power: 0.5 });
-    expect(result.hits).toEqual([{ id: 'struck', damage: Math.round((35 + EXPLOSION_DIRECT_HIT_BONUS) / 2) }]);
+    const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: 'struck', server, players, reach: 4 });
+    expect(result.hits).toEqual([{ id: 'struck', damage: DIRECT_HIT_DAMAGE }]);
   });
 
-  it('adds the direct-hit bonus to the player the fireball struck', async () => {
+  it('gives the direct-hit damage only to the player the fireball struck', async () => {
     const { combat, server } = harness();
+    jest.spyOn(combat as any, 'tryKill').mockResolvedValue(true); // a direct hit kills
     const center = new Vector3(0, 5, 0);
     const players = { caster: player('caster', [-30, 5, 0]), struck: player('struck', [1.5, 5, 0]), near: player('near', [-1.5, 5, 0]) };
 
     const result = await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: 'struck', server, players });
 
     const damage = Object.fromEntries(result.hits.map((h) => [h.id, h.damage]));
-    expect(damage.struck).toBe(Math.round(explosionDamage(1.5 / BLAST) + EXPLOSION_DIRECT_HIT_BONUS));
+    expect(damage.struck).toBe(DIRECT_HIT_DAMAGE);
     expect(damage.near).toBe(Math.round(explosionDamage(1.5 / BLAST)));
   });
 
@@ -169,8 +171,8 @@ describe('CombatService.resolveExplosion', () => {
     const gain = shieldBlockGain(Math.round(explosionDamage(3 / BLAST)));
     await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
     expect(mana.manaOf('shielded')).toBeCloseTo(MANA_MAX - 50 + gain, 1);
-    // A direct hit (centre damage + bonus) earns a full 15.
-    expect(shieldBlockGain(EXPLOSION_DIRECT_HIT_BONUS + explosionDamage(0))).toBeCloseTo(15, 5);
+    // A direct hit earns a full 15.
+    expect(shieldBlockGain(DIRECT_HIT_DAMAGE)).toBeCloseTo(15, 5);
     expect(eventsFor(room, 'shieldChanged')).toHaveLength(0);
     expect(eventsFor(room, 'shieldBroken')).toHaveLength(0);
   });

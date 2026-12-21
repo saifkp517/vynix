@@ -121,7 +121,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                   {kill.victimName}
                 </span>
                 {kill.bonuses?.includes('kingslayer') && <span title="Kingslayer">👑</span>}
-                {kill.bonuses?.some((b) => styleTier(b) >= 3) && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="From far away" />}
+                {kill.bonuses?.some((b) => styleTier(b) >= 3) && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="Direct hit or long drop" />}
                 {kill.bonuses?.includes('level3') && (
                   <span className="text-[10px] font-bold" style={{ color: LEVEL_FIREBALL_COLOR[3] }} title="Level 3 kill">L3</span>
                 )}
@@ -252,7 +252,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                                   player.health > 25 ? 'bg-orange-400' :
                                     'bg-red-400'
                                 }`}
-                              style={{ width: `${Math.max(0, player.health)}%` }}
+                              style={{ width: `${Math.max(0, Math.min(100, player.health))}%` }} // a stomper's stack goes past 100: stay in the box
                             />
                           </div>
                           <span className={`text-[10px] font-medium tabular-nums ${player.health > 50 ? 'text-gray-300' : 'text-red-300'

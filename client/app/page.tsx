@@ -36,9 +36,11 @@ const LOBBY_TIPS = [
   "Sometimes hits may not be detected on the system, due to network lag.",
   "Hold right mouse (or the shield button on touch) to raise your shield. It blocks hits from the front, but you can't shoot and you move slower.",
   "Enemy shield up? Attack from the sides, it only blocks the front.",
-  "Wizard: up close your fireball hits hardest. From afar it explodes much wider, but does less damage.",
+  "Wizard: aim for the body. A direct hit kills from any distance and earns bonus points, the edge of the blast barely hurts.",
   "Playing a Stomper? Get in close: your slam hits everyone around you, and the nearest take the most.",
   "Stomper: the farther you drop, the harder you hit. Leap off a treetop, hold fire to hang in the air, let go to slam.",
+  "Stomper: health boxes always add to your health, with no limit. Every extra hundred shows as a dot above your bar, and a direct hit takes one hundred.",
+  "Wizards heal only up to 100 and leave a health box when full. Stompers soak up every one, so a stomper with dots over its bar is loaded: a stack spills when it falls.",
 ];
 
 // The forest key art + darkening scrim behind the menu and the desktop-only gate.

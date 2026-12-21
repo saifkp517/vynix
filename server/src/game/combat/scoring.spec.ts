@@ -4,7 +4,7 @@ import {
   assistersFor,
   pickKing,
   killBonuses,
-  killStyle,
+  stompStyle,
   pointsFor,
 } from '../../../../shared/scoring';
 
@@ -50,20 +50,18 @@ describe('scoring', () => {
     });
   });
 
-  it('names a kill by the distance covered, one style per multiplier level', () => {
-    const at = (role: 'wizard' | 'stomper') => [0, 29.9, 30, 60, 90, 270].map((d) => killStyle(role, d));
-    expect(at('wizard')).toEqual(['closeCombatant', 'closeCombatant', 'marksman', 'sharpshooter', 'sniper', 'sniper']);
-    expect(at('stomper')).toEqual(['groundPounder', 'groundPounder', 'skyDrop', 'meteor', 'earthshatter', 'earthshatter']);
-    expect(killStyle('stomper', -5)).toBe('groundPounder'); // landed higher than it started
+  it('names a stomp kill by the drop, one style per multiplier level', () => {
+    expect([0, 29.9, 30, 60, 90, 270].map(stompStyle)).toEqual(['groundPounder', 'groundPounder', 'skyDrop', 'meteor', 'earthshatter', 'earthshatter']);
+    expect(stompStyle(-5)).toBe('groundPounder'); // landed higher than it started
   });
 
   describe('killBonuses / pointsFor', () => {
     it('stacks everything', () => {
-      const b = killBonuses({ king: true, victimLevel: 3, style: 'sniper' });
-      expect(b).toEqual(['kingslayer', 'level3', 'sniper']);
-      expect(pointsFor(b)).toBe(POINTS.kill + POINTS.kingslayer + POINTS.level3 + POINTS.sniper);
+      const b = killBonuses({ king: true, victimLevel: 3, style: 'directHit' });
+      expect(b).toEqual(['kingslayer', 'level3', 'directHit']);
+      expect(pointsFor(b)).toBe(POINTS.kill + POINTS.kingslayer + POINTS.level3 + POINTS.directHit);
     });
-    it('no long shot for short or splash kills', () => {
+    it('no style bonus for splash kills', () => {
       expect(killBonuses({ king: false, victimLevel: 2, style: null })).toEqual([]);
       expect(pointsFor([])).toBe(POINTS.kill);
     });

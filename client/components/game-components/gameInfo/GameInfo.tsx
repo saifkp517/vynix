@@ -16,6 +16,8 @@ import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
 
 import { LevelBanner } from '../levels/LevelBanner';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
+import { HealthPips } from '../HealthPips';
+import { healthBar } from '../../../../shared/healthBar';
 import { useManaStore } from '@/lib/mana';
 import { useNoManaPulse } from '@/hooks/useNoManaPulse';
 import { MANA_COLOR, MANA_MAX } from '../../../../shared/mana';
@@ -57,6 +59,8 @@ interface HitEffect {
 }
 
 const LOW_HEALTH_THRESHOLD = 80;
+// Pips only show above 100 health, where the bar is always this colour (emerald-400).
+const HEALTH_PIP_COLOR = '#34d399';
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
   ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
@@ -219,6 +223,9 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return 'text-red-400';
     };
 
+    // The colours and the vignette follow the total, so a stomper with a stack never reads as low.
+    const bar = healthBar(healthInfo);
+
     const getHealthBarColor = (health: number) => {
       if (health > 60) return 'bg-emerald-400';
       if (health > 30) return 'bg-yellow-400';
@@ -323,20 +330,27 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
           <div className="flex items-center space-x-3 bg-black/50 rounded-3xl px-4 py-1.5">
             <div className="flex flex-col gap-1 text-white/90">
+              {/* A row of its own above the bar (the pill grows upward from the bottom, so the rows below stay put).
+                  Left margin = heart 14 + number w-9 (36) + two gaps (6 each): it lines up with the bar. */}
+              {bar.pips > 0 && (
+                <div className="ml-[62px]">
+                  <HealthPips pips={bar.pips} color={HEALTH_PIP_COLOR} size={6} />
+                </div>
+              )}
               <div className="flex items-center space-x-1.5">
                 <Heart size={14} className={getHealthColor(healthInfo)} />
-                <span className="text-sm font-bold tabular-nums w-7 text-right">{healthInfo}</span>
+                <span className="text-sm font-bold tabular-nums w-9 text-right">{healthInfo}</span>
                 <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${getHealthBarColor(healthInfo)}`}
-                    style={{ width: `${Math.max(0, Math.min(100, healthInfo))}%` }}
+                    style={{ width: `${bar.fill * 100}%` }}
                   />
                 </div>
               </div>
               {/* Mana: fireballs spend it, blocked hits drain the shield's share of it. */}
               <div ref={manaRowRef} className="flex items-center space-x-1.5">
                 <Droplet size={14} style={{ color: MANA_COLOR }} />
-                <span className="text-sm font-bold tabular-nums w-7 text-right">{Math.floor(mana)}</span>
+                <span className="text-sm font-bold tabular-nums w-9 text-right">{Math.floor(mana)}</span>
                 <div className="w-24 sm:w-40 h-2 bg-white/10 rounded-full overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-300"

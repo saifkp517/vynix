@@ -1,6 +1,6 @@
 // Where everyone in the match is, from the server's once-a-second 'radar'.
 // Players nearby also send live moves (playerDataRef); this fills in the rest.
-// Only for the radar and for picking a respawn spot: never draw bodies from it.
+// Only for the radar and teammates' names: never draw bodies from it.
 interface Dot {
   fromX: number; fromZ: number;
   x: number; z: number;
@@ -34,6 +34,12 @@ export function setRadar(list: [id: string, x: number, z: number][]): void {
 export function radarPositions(): { id: string; x: number; z: number }[] {
   const now = performance.now();
   return [...dots].map(([id, d]) => ({ id, ...at(d, now) }));
+}
+
+/** Null for the dead. */
+export function radarPosition(id: string): { x: number; z: number } | null {
+  const d = dots.get(id);
+  return d ? at(d, performance.now()) : null;
 }
 
 export const removeFromRadar = (id: string) => void dots.delete(id);

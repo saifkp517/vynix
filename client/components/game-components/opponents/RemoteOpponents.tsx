@@ -5,6 +5,7 @@ import React, { RefObject } from 'react';
 import { EventEmitter } from 'events';
 import { Vector3, PositionalAudio, AudioListener } from 'three';
 import { Opponent } from './Opponent';
+import { TeammateNames } from './TeammateNames';
 
 import type { RemotePlayerData, RemotePlayerSnapshot } from '@/hooks/useArenaSocket';
 
@@ -38,6 +39,7 @@ const RemoteOpponents: React.FC<Props> = ({
 }) => {
   return (
     <>
+      <TeammateNames snapshotRef={snapshotRef} />
       {playerIds.map((id) => {
         // Dead and out-of-range players stay mounted on purpose: unmounting would
         // cut the death explosion off, or lose their health and shield.

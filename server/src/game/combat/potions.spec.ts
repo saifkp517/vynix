@@ -11,7 +11,6 @@ import { ManaService } from './mana.service';
 import { PotionsService, passesBox } from './potions.service';
 import { PhysicsService } from '../physics/physics.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
-import { MANA_MAX } from '../../../../shared/mana';
 import { LEVEL_2_STREAK, LEVEL_3_STREAK } from '../../../../shared/levels';
 import { terrainHeight } from '../../../../shared/terrain';
 import { POTION_FLOAT_HEIGHT, type PotionBox, type PotionType } from '../../../../shared/potions';
@@ -53,7 +52,9 @@ function harness() {
     hIncrBy: async (k: string, field: string, by: number) => add(k, field, by),
     healIfAlive: async (k: string, amount: number, max: number) => {
       const p = byKey(k);
-      if (!p || p.isDead) return -1;
+      // As the Redis script: nothing is added at or past the cap, so a stack is never lowered.
+      if (!p || p.isDead || p.health <= 0) return -1;
+      if (p.health >= max) return p.health;
       return (p.health = Math.min(max, p.health + amount));
     },
     multi: () => {
@@ -73,7 +74,7 @@ function harness() {
   } as any;
   const physics = new PhysicsService(players, { getHeight: terrainHeight } as any);
   const mana = new ManaService();
-  const potions = new PotionsService(players, physics, redis, mana);
+  const potions = new PotionsService(players, physics, redis);
   const combat = new CombatService(redis, players, physics, potions, mana);
 
   const emits: { to: string; event: string; payload: any }[] = [];
@@ -108,12 +109,12 @@ function harness() {
     await pass(150);
   };
 
-  /** A fireball from `by` bursting on `target`. */
+  /** A fireball from `by` bursting on `target`: splash, since a direct hit would kill. */
   const shoot = (by: string, target: string, extra: object = {}) => {
     const p = store[target].position;
     const center = new Vector3(p.x, p.y - PLAYER_HITBOX_Y_OFFSET, p.z);
     return combat.resolveExplosion({
-      roomId: room, caster: { id: by, username: by }, center, directTargetId: target, server,
+      roomId: room, caster: { id: by, username: by }, center, directTargetId: null, server,
       players: { [target]: { ...store[target], position: p.clone() } }, ...extra,
     });
   };
@@ -133,7 +134,7 @@ describe('drops on death', () => {
     [1, 0, 2],
     [2, LEVEL_2_STREAK, 3],
     [3, LEVEL_3_STREAK, 5],
-  ])('a level %i victim drops that many of each box', async (level, streak, each) => {
+  ])('a level %i victim drops that many health boxes, and no mana boxes', async (level, streak, each) => {
     const h = harness();
     h.join('killer');
     h.join('victim', { health: 1 });
@@ -143,10 +144,11 @@ describe('drops on death', () => {
 
     await h.shoot('killer', 'victim');
 
+    const dropped = h.events('potionsAdded', room)[0].spots;
+    expect(dropped).toHaveLength(each);
+    expect(dropped.every((b: PotionBox) => b.type === 'heal' && b.amount === undefined)).toBe(true);
     expect(h.boxes('heal')).toHaveLength(each);
-    expect(h.boxes('mana')).toHaveLength(each);
-    expect(h.events('potionsAdded', room)[0].spots).toHaveLength(each * 2);
-    for (const box of [...h.boxes('heal'), ...h.boxes('mana')]) {
+    for (const box of h.boxes('heal')) {
       // On the ground, however high the victim was, and near where they died.
       expect(box.y).toBeCloseTo(terrainHeight(box.x, box.z) + POTION_FLOAT_HEIGHT);
       expect(Math.hypot(box.x - at.x, box.z - at.z)).toBeLessThan(8);
@@ -163,7 +165,7 @@ describe('pickup', () => {
     h.stand('a', box);
     h.stand('b', box);
     await pass(600);
-    expect(h.store.a.health + h.store.b.health).toBe(110);
+    expect(h.store.a.health + h.store.b.health).toBe(125);
     expect(h.events('potionTaken')).toHaveLength(1);
     expect(h.boxes()).toHaveLength(0);
   });
@@ -180,9 +182,24 @@ describe('pickup', () => {
     h.store.runner.position.set(box.x + 4, eye, box.z);
     h.store.flyer.position.set(box.x + 4, eye + 20, box.z);
     await pass(150);
-    expect(h.store.runner.health).toBe(60);
+    expect(h.store.runner.health).toBe(75);
     expect(h.store.flyer.health).toBe(50);
-    expect(passesBox({ x: -4, y: 0, z: 5 }, { x: 4, y: 0, z: 5 }, { x: 0, y: 0, z: 0 })).toBe(false);
+    expect(passesBox({ x: -4, y: 0, z: 9 }, { x: 4, y: 0, z: 9 }, { x: 0, y: 0, z: 0 })).toBe(false);
+  });
+
+  it('pulls in a box from nearby, but not from farther off', async () => {
+    const h = harness();
+    h.join('near', { health: 50 });
+    h.join('far', { health: 50 });
+    const box = h.place('heal');
+    const eye = box.y + PLAYER_HITBOX_Y_OFFSET;
+    h.store.far.position.set(box.x + 9, eye, box.z);
+    await pass(150);
+    expect(h.boxes('heal')).toHaveLength(1);
+    h.store.near.position.set(box.x + 7, eye, box.z);
+    await pass(150);
+    expect(h.store.near.health).toBe(75);
+    expect(h.store.far.health).toBe(50);
   });
 
   it('never heals past full, and two boxes at once add up', async () => {
@@ -193,7 +210,7 @@ describe('pickup', () => {
     expect(h.store.a.health).toBe(100);
     expect(h.events('healthRegen', 'a')).toEqual([{ id: 'a', health: 100 }]);
 
-    h.store.a.health = 50;
+    h.store.a.health = 30;
     h.away('a');
     await pass(150);
     const state = (h.potions as any).rooms.get(room);
@@ -201,7 +218,7 @@ describe('pickup', () => {
     (h.potions as any).addBox(state, 'heal', first.x, first.z);
     h.stand('a', first);
     await pass(150);
-    expect(h.store.a.health).toBe(70);
+    expect(h.store.a.health).toBe(80);
     expect(h.boxes()).toHaveLength(0);
   });
 
@@ -222,19 +239,17 @@ describe('pickup', () => {
     expect(h.events('potionTaken')).toHaveLength(0);
   });
 
-  it('leaves boxes on the ground for a full player, and gives mana to one who is not', async () => {
+  it('leaves a box on the ground for a full wizard, and for one with no role', async () => {
     const h = harness();
-    h.join('a');
-    for (const type of ['heal', 'mana'] as const) {
-      h.stand('a', h.place(type));
+    h.join('a', { role: 'wizard' });
+    h.join('b');
+    for (const id of ['a', 'b']) {
+      h.stand(id, h.place('heal'));
       await pass(300);
-      expect(h.boxes(type)).toHaveLength(1);
+      expect(h.boxes('heal')).toHaveLength(1);
+      expect(h.store[id].health).toBe(100);
+      h.away(id);
     }
-    h.mana.spend(room, 'a', 50, h.server);
-    const before = h.mana.manaOf('a');
-    await pass(150);
-    expect(h.boxes('mana')).toHaveLength(0);
-    expect(h.mana.manaOf('a')).toBeGreaterThanOrEqual(Math.min(MANA_MAX, before + 10));
   });
 });
 
@@ -244,7 +259,7 @@ describe('expiry and respawn', () => {
     h.join('killer');
     h.join('victim', { health: 1 });
     await h.shoot('killer', 'victim');
-    const ids = h.boxes('heal').concat(h.boxes('mana')).map((b) => b.id);
+    const ids = h.boxes('heal').map((b) => b.id);
     await pass(19_000);
     expect(h.boxes('heal')).toHaveLength(2);
     await pass(1_500);
@@ -325,6 +340,7 @@ describe('poison', () => {
     await h.poisonAfter(1_000);
     expect(h.store.victim.health).toBe(afterHit - 20);
     expect(h.store.victim.lastHitAt).toBeGreaterThan(0);
+    expect(h.events('poisonTick', room)).toEqual(Array(5).fill({ id: 'victim', damage: 4 }));
     // The victim's own bar, without the impact effects of 'hit'.
     expect(h.events('healthRegen', 'victim')).toHaveLength(5);
     expect(h.events('hit', 'victim')).toHaveLength(1);
@@ -344,6 +360,7 @@ describe('poison', () => {
   it('credits a kill to the poisoner, even a dead one, with no style bonus', async () => {
     const { h } = await poisoned();
     h.join('helper');
+    h.store.victim.health = 100;
     await h.shoot('helper', 'victim');
     h.store.poisoner.isDead = true;
     h.store.victim.health = 3;
@@ -381,6 +398,20 @@ describe('poison', () => {
     expect(result.blocked).toEqual(['victim']);
     await h.shoot('poisoner', 'poisoner');
     expect(h.potions.snapshotFor(room, ['victim', 'poisoner']).effects.map((e) => e.effect)).toEqual(['poison']);
+  });
+});
+
+describe('wizard kill bonus', () => {
+  it.each([
+    ['victim', ['directHit']],
+    [null, []],
+  ])('is for direct hits only, not splash (struck: %s)', async (directTargetId, bonuses) => {
+    const h = harness();
+    h.join('wiz');
+    h.join('victim');
+    h.store.victim.health = 3;
+    await h.shoot('wiz', 'victim', { directTargetId });
+    expect(h.events('playerDead', room)[0]).toMatchObject({ victimSocketId: 'victim', bonuses });
   });
 });
 

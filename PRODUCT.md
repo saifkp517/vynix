@@ -60,17 +60,20 @@ FSM as real players) is a supporting differentiator.
   directly, but it bounds how many "live players online" style numbers can ever be real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
-- **Roles**, picked in the menu: Wizard (fireballs, the default; the blast widens and weakens with distance flown) and Stomper (slams the ground; hits everyone in a
+- **Roles**, picked in the menu: Wizard (fireballs, the default; a direct hit does 100 (a kill) from any distance, splash very little; the blast widens with distance flown) and Stomper (slams the ground; hits everyone in a
   wide circle, the closest hardest). Bots are either.
-- **Potions**, drawn as plain hovering boxes; rolling into one takes it. A death drops health (green) and mana (blue)
-  boxes, +10 each, more for a higher-level victim; full players leave them, and they vanish after 20 s. Rare map boxes give
-  10 s of speed (yellow), poisoning attacks (purple) or immunity to damage (red). Bots use them by the same rules.
+- **Potions**, drawn as spinning, hovering boxes with a soft glow in their colour; coming within 8 units pulls it in fast, like a magnet. A death drops health (green)
+  boxes, +25 each, more for a higher-level victim; a full wizard leaves them, and they vanish after 20 s. **Stompers stack health**: a stomper takes every health box, with no limit,
+  and each extra hundred shows as a dot above their bar (above 5, one dot and "x7"), for everyone to see. A direct hit takes 100, so a stack is a
+  string of extra lives. When a stomper dies, a quarter of the biggest stack they had spills as extra, bigger boxes (at most 8); the rest is gone, so health stays scarce.
+  Wizards never go past 100, and there are no mana boxes (mana refills by itself and from shield blocks). Rare map boxes give
+  10 s of speed (yellow), poisoning attacks (purple; the damage rises as numbers from the victim, seen from any distance) or immunity to damage (red). Bots use them by the same rules.
 - **Friends** (logged-in players): requests by username, online status, joining a room a friend hosts.
 - **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
   are listed for everyone, along with running quick matches (bots counted separately); private ones admit only the host's friends. No bots, so 2 players are needed to
   start. Limits: 20 players a room, 10 open rooms, 30 players across player-made rooms (server CPU).
 - **Teams**, picked next to Find Match or by the host of a room: Blue against Orange, up to 10 each. Quick matches are
-  3 v 3 or more, with bots keeping the sides even. In player-made rooms, players switch sides in the waiting room; uneven sides are allowed. Teammates can't hurt each other and show a green bar with their name;
+  3 v 3 or more, with bots keeping the sides even. In player-made rooms, players switch sides in the waiting room; uneven sides are allowed. Teammates can't hurt each other and show a green bar, and their name shows from anywhere on the map;
   enemies keep the nameless red bar. The team with the most points wins, and equal points are a draw.
 - A guest's **callsign** is not persisted: a page reload picks a new default. Names that belong to an
   account can't be used by guests.

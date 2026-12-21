@@ -2,19 +2,15 @@
 // Imports only other shared files.
 
 import { distancePower } from './distancePower';
-import type { Role } from './roles';
 
 export const POINTS = {
   kill: 100,
   assist: 50,
   kingslayer: 100,
   level3: 150,
-  // How the kill was made, by distance covered: see KILL_STYLES. A wizard earns more for
-  // getting close, a stomper for dropping farther.
-  closeCombatant: 100,
-  marksman: 75,
-  sharpshooter: 50,
-  sniper: 25,
+  // How the kill was made. A wizard earns it for striking the victim with the fireball itself,
+  // not the blast; a stomper earns more for dropping farther (STOMP_STYLES).
+  directHit: 100,
   groundPounder: 25,
   skyDrop: 50,
   meteor: 75,
@@ -25,27 +21,21 @@ export type ScoreReason = keyof typeof POINTS;
 
 /**
  * One per level of the distance multiplier (distancePower: x1, x2, x3, x4, so from 0, 30, 60
- * and 90 units): how far a wizard's fireball flew, or how far a stomper's slam dropped.
+ * and 90 units): how far a stomper's slam dropped.
  */
-export const KILL_STYLES = {
-  wizard: ['closeCombatant', 'marksman', 'sharpshooter', 'sniper'],
-  stomper: ['groundPounder', 'skyDrop', 'meteor', 'earthshatter'],
-} as const satisfies Record<Role, readonly ScoreReason[]>;
-export type KillStyle = (typeof KILL_STYLES)[Role][number];
+export const STOMP_STYLES = ['groundPounder', 'skyDrop', 'meteor', 'earthshatter'] as const satisfies readonly ScoreReason[];
+export type KillStyle = 'directHit' | (typeof STOMP_STYLES)[number];
 export type KillBonus = 'kingslayer' | 'level3' | KillStyle;
 
-/** 1 to 4 for a kill style, 0 for any other reason. */
+/** 1 to 4 for a kill style (a direct hit is a 4), 0 for any other reason. */
 export function styleTier(reason: ScoreReason): number {
-  for (const styles of Object.values(KILL_STYLES)) {
-    const i = (styles as readonly ScoreReason[]).indexOf(reason);
-    if (i >= 0) return i + 1;
-  }
-  return 0;
+  if (reason === 'directHit') return 4;
+  return (STOMP_STYLES as readonly ScoreReason[]).indexOf(reason) + 1;
 }
 
-/** The style of a kill by an attack that covered `distance` units. */
-export function killStyle(role: Role, distance: number): KillStyle {
-  return KILL_STYLES[role][Math.floor(distancePower(distance)) - 1];
+/** The style of a kill by a slam that dropped `distance` units. */
+export function stompStyle(distance: number): KillStyle {
+  return STOMP_STYLES[Math.floor(distancePower(distance)) - 1];
 }
 
 /** A hit counts toward an assist if the victim dies within this long of it. */
@@ -56,10 +46,7 @@ export const SCORE_LABELS: Record<ScoreReason, string> = {
   assist: 'ASSIST',
   kingslayer: 'KINGSLAYER',
   level3: 'LEVEL 3 KILL',
-  closeCombatant: 'CLOSE COMBATANT!!',
-  marksman: 'MARKSMAN!!',
-  sharpshooter: 'SHARPSHOOTER!!',
-  sniper: 'SNIPER!!',
+  directHit: 'DIRECT HIT!!',
   groundPounder: 'GROUND POUNDER!!',
   skyDrop: 'SKY DROP!!',
   meteor: 'METEOR!!',
@@ -101,7 +88,7 @@ export function pickKing(
 export function killBonuses(opts: {
   king: boolean;
   victimLevel: number;
-  /** How it was made; null for a volatile flask's blast. */
+  /** How it was made; null for a wizard's splash or poison. */
   style: KillStyle | null;
 }): KillBonus[] {
   const out: KillBonus[] = [];

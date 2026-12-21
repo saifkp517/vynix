@@ -14,10 +14,12 @@ import { PotionAura } from "@/components/game-components/potions/PotionAura";
 import { aimShield, ShieldArc } from "@/components/game-components/shield/ShieldArc";
 import { HealGlow } from "@/components/game-components/status/HealGlow";
 import { KingCrown } from "@/components/game-components/status/KingCrown";
+import { HealthPips } from "@/components/game-components/HealthPips";
 import { orbLevelFor } from "@/lib/mana";
 import { poseAt, type Pose, type ReplayPlayer } from "@/lib/replay";
 import { useStatusStore } from "@/lib/status";
 import { PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from "@/types/types";
+import { healthBar } from "../../../shared/healthBar";
 import { TEAM_COLOR } from "../../../shared/teams";
 import { useReplayStore, type ReplayEngine } from "./engine";
 
@@ -76,8 +78,13 @@ export function ReplayWizard({ player, engine, followed }: { player: ReplayPlaye
           <Html center position={[0, 2.6, 0]} zIndexRange={[10, 0]} style={{ pointerEvents: "none" }}>
             <div className="flex flex-col items-center gap-0.5 whitespace-nowrap text-xs font-medium text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
               <span className={followed ? "text-emerald-300" : undefined} style={!followed && state.team ? { color: TEAM_COLOR[state.team] } : undefined}>{name}</span>
-              <div className="h-1 w-12 overflow-hidden rounded-full bg-black/50">
-                <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, state.health))}%`, background: healthColor(state.health) }} />
+              <div className="relative">
+                <div className="absolute inset-x-0 bottom-full mb-0.5 flex justify-center">
+                  <HealthPips pips={healthBar(state.health).pips} color={healthColor(state.health)} size={4} />
+                </div>
+                <div className="h-1 w-12 overflow-hidden rounded-full bg-black/50">
+                  <div className="h-full" style={{ width: `${healthBar(state.health).fill * 100}%`, background: healthColor(state.health) }} />
+                </div>
               </div>
             </div>
           </Html>

@@ -1,11 +1,11 @@
-// Potions: boxes hovering over the ground. Health and mana boxes drop when a
-// player dies; speed, poison and invincibility appear rarely on the map and
-// their effects last a while. Rolling into a box takes it. Shared by the server
-// (rules) and the client (looks).
+// Potions: boxes hovering over the ground. Health boxes drop when a player
+// dies (a stomper's stack of extra health spills too); speed, poison and
+// invincibility appear rarely on the map and their effects last a while.
+// Coming near a box takes it. Shared by the server (rules) and the client (looks).
 //
 // Self-contained (no imports), like shared/fireball.ts.
 
-export type PotionType = 'heal' | 'mana' | 'speed' | 'poison' | 'invincible';
+export type PotionType = 'heal' | 'speed' | 'poison' | 'invincible';
 
 /** The types that spawn on the map and give a timed effect. */
 export type MapPotionType = 'speed' | 'poison' | 'invincible';
@@ -18,23 +18,44 @@ export type MapPotionType = 'speed' | 'poison' | 'invincible';
 export const EFFECT_NAMES = ['speed', 'poison', 'invincible', 'poisoned'] as const;
 export type EffectName = (typeof EFFECT_NAMES)[number];
 
-/** Rolling within this distance of a box takes it. */
-export const POTION_PICKUP_RADIUS = 3;
+/** Coming within this distance of a box takes it: it flies to the player like to a magnet. */
+export const POTION_PICKUP_RADIUS = 8;
+/** How long that flight takes. Only for show: the box counts as taken when it starts. */
+export const POTION_PULL_MS = 200;
 /** Boxes float this high above the ground. */
 export const POTION_FLOAT_HEIGHT = 2.2;
 
 // ── Kill drops ──
-/** Health in one health box. */
-export const HEAL_AMOUNT = 10;
-/** Mana in one mana box. */
-export const MANA_POTION_AMOUNT = 10;
-/** How many health boxes, and as many mana boxes, drop by the victim's level. */
+/** Health in one health box (unless the box says otherwise: see PotionBox.amount). */
+export const HEAL_AMOUNT = 25;
+/** How many health boxes drop by the victim's level. */
 export const DROPS_PER_DEATH = { 1: 2, 2: 3, 3: 5 } as const;
 /** An uncollected drop vanishes after this long. */
 export const DROP_LIFETIME_MS = 20_000;
 /** Drops land this far (min to max) from where the player died. */
 export const DROP_SCATTER_MIN = 1.5;
 export const DROP_SCATTER_MAX = 4.5;
+
+// ── Stomper stacks ──
+// Only stompers can go past 100 health (a health box always adds its full
+// amount to them). Their direct hits are close range, so they take many.
+/** On death this share of the highest stack they had (peak health minus 100) spills as boxes. The rest leaves the match, so health stays scarce. */
+export const STACK_SPILL_SHARE = 0.25;
+/** The spill comes in at most this many boxes, together worth exactly the spill. */
+export const STACK_SPILL_MAX_BOXES = 8;
+/** Spilled boxes scatter wider than a normal drop. */
+export const SPILL_SCATTER_MIN = 3;
+export const SPILL_SCATTER_MAX = 12;
+
+/** The health boxes a stack of `peakHealth` spills, as the amount in each. Empty when nothing spills. */
+export function spillAmounts(peakHealth: number): number[] {
+  const spill = Math.floor(Math.max(0, peakHealth - 100) * STACK_SPILL_SHARE);
+  if (spill <= 0) return [];
+  const count = Math.min(STACK_SPILL_MAX_BOXES, Math.ceil(spill / HEAL_AMOUNT));
+  const each = Math.floor(spill / count);
+  const extra = spill - each * count; // spread over the first boxes
+  return Array.from({ length: count }, (_, i) => each + (i < extra ? 1 : 0));
+}
 
 // ── Map potions ──
 /** How many of each are on the map at once. */
@@ -54,7 +75,6 @@ export const POISON_DAMAGE = 4;
 
 export const POTION_COLOR: Record<PotionType, string> = {
   heal: '#3dff7a',
-  mana: '#3b82f6',
   speed: '#ffdd00',
   poison: '#b44dff',
   invincible: '#ff3d2e',
@@ -80,4 +100,6 @@ export interface PotionBox {
   x: number;
   y: number;
   z: number;
+  /** Health in a heal box that is not worth HEAL_AMOUNT (a stomper's spill). */
+  amount?: number;
 }

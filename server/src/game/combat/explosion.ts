@@ -4,12 +4,14 @@
 import { Vector3 } from 'three';
 import { EXPLOSION_RADIUS } from '../../../../shared/fireball';
 
-/** Damage to a player standing at the blast centre. */
-export const EXPLOSION_DAMAGE_CENTER = 35;
-/** Damage at the very edge of the blast (EXPLOSION_RADIUS away). */
-export const EXPLOSION_DAMAGE_EDGE = 10;
-/** Extra damage to the player the fireball struck directly. */
-export const EXPLOSION_DIRECT_HIT_BONUS = 10;
+/** Damage to the player the fireball struck, from any distance: a kill from full health, the reward for aiming well. */
+export const DIRECT_HIT_DAMAGE = 100;
+/** Splash damage to a player the fireball missed, right at the blast centre... */
+export const EXPLOSION_DAMAGE_CENTER = 30;
+/** ...and at the very edge of the blast (EXPLOSION_RADIUS away). */
+export const EXPLOSION_DAMAGE_EDGE = 1;
+/** How steeply splash drops in between (1 would be a straight line): halfway out only an eighth is left. */
+const SPLASH_STEEPNESS = 3;
 
 /** Knockback impulse (units per second added to the target's velocity) at the centre... */
 export const KNOCKBACK_CENTER = 25;
@@ -25,17 +27,17 @@ function falloff(distance: number): number {
 }
 
 /**
- * Splash damage at `distance` from the blast centre: linear from
- * EXPLOSION_DAMAGE_CENTER down to EXPLOSION_DAMAGE_EDGE, and nothing outside
- * the radius. (The direct-hit bonus is added by the caller.)
+ * Splash damage at `distance` from the blast centre: from EXPLOSION_DAMAGE_CENTER
+ * steeply down to EXPLOSION_DAMAGE_EDGE, and nothing outside the radius. (A direct
+ * hit does DIRECT_HIT_DAMAGE instead.)
  */
 export function explosionDamage(distance: number): number {
   if (distance > EXPLOSION_RADIUS) return 0;
-  const f = falloff(distance);
+  const f = falloff(distance) ** SPLASH_STEEPNESS;
   return EXPLOSION_DAMAGE_EDGE + (EXPLOSION_DAMAGE_CENTER - EXPLOSION_DAMAGE_EDGE) * f;
 }
 
-/** Knockback speed at `distance` from the blast centre, same linear falloff. */
+/** Knockback speed at `distance` from the blast centre, in a straight line from centre to edge. */
 export function knockbackMagnitude(distance: number): number {
   if (distance > EXPLOSION_RADIUS) return 0;
   const f = falloff(distance);
