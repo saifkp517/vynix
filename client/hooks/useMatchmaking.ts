@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import socket from "@/lib/socket";
+import { lobbyRequest, type RoomInfo } from "@/lib/lobby";
 import { useRoomStore, Player } from "./useRoomStore";
 
 export const MATCH_SIZE = 5;
@@ -10,6 +11,7 @@ export const MATCH_SIZE = 5;
  *  - opens the socket + emits `requestMatchmaking` / `cancelMatchmaking`
  *  - listens for every server reply and folds it into local state / useRoomStore
  *  - routes to /forest/[roomId] once the room fills
+ *  - player-made rooms: create, join, start, leave; routes when the host starts
  *
  * page.tsx only consumes what this returns — it never touches `socket` or
  * `useRoomStore` directly.
@@ -20,7 +22,20 @@ export function useMatchmaking() {
   const [isMatchmaking, setIsMatchmaking] = useState(false);
   const [roomId, setRoomId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The player-made room we're in; null for quick matches.
+  const [room, setRoom] = useState<RoomInfo | null>(null);
+  const [roomStarted, setRoomStarted] = useState(false);
   const players = useRoomStore((s) => s.players);
+
+  const reset = useCallback((message: string | null = null) => {
+    setStatus("Find Match");
+    setIsMatchmaking(false);
+    setRoomId(null);
+    setRoom(null);
+    setRoomStarted(false);
+    setError(message);
+    useRoomStore.getState().setPlayers([]);
+  }, []);
 
   useEffect(() => {
     const handleRoomSnapshot = ({ roomPlayers }: { roomPlayers: Record<string, Player> }) => {
@@ -35,7 +50,14 @@ export function useMatchmaking() {
     // Room is assigned as soon as the player is placed — this does NOT mean the
     // match is full yet. Bots trickle in afterward; the redirect effect below
     // waits for the player count to hit MATCH_SIZE.
-    const handleRoomAssigned = ({ roomId }: { roomId: string }) => {
+    const handleRoomAssigned = ({ roomId, room }: { roomId: string; room?: RoomInfo }) => {
+      setRoom(room ?? null);
+      setRoomStarted(false);
+      if (room) {
+        setRoomId(roomId);
+        setError(null);
+        return;
+      }
       setStatus("Room found — waiting for lobby to fill");
       setRoomId(roomId);
     };
@@ -74,6 +96,15 @@ export function useMatchmaking() {
 
     const handleGameStarted = ({ startTime, duration }: { startTime: number; duration: number }) => {
       useRoomStore.getState().setMatchTiming({ startTime, duration });
+      setRoomStarted(true);
+    };
+
+    const handleRoomUpdated = ({ room }: { room: RoomInfo }) => setRoom(room);
+    const handleRoomClosed = ({ message }: { message: string }) => reset(message);
+    const handlePlayerLeft = ({ id }: { id: string }) => useRoomStore.getState().removePlayer(id);
+    // Leaving the server means leaving the room or search.
+    const handleDisconnect = (reason: string) => {
+      if (reason !== "io client disconnect") reset("Connection lost. Try again.");
     };
 
     socket.on("roomSnapshot", handleRoomSnapshot);
@@ -84,6 +115,10 @@ export function useMatchmaking() {
     socket.on("matchmakingRejected", handleMatchmakingRejected);
     socket.on("spawnPoint", handleSpawnPoint);
     socket.on("gameStarted", handleGameStarted);
+    socket.on("roomUpdated", handleRoomUpdated);
+    socket.on("roomClosed", handleRoomClosed);
+    socket.on("playerLeft", handlePlayerLeft);
+    socket.on("disconnect", handleDisconnect);
 
     return () => {
       socket.off("roomSnapshot", handleRoomSnapshot);
@@ -94,8 +129,12 @@ export function useMatchmaking() {
       socket.off("matchmakingRejected", handleMatchmakingRejected);
       socket.off("spawnPoint", handleSpawnPoint);
       socket.off("gameStarted", handleGameStarted);
+      socket.off("roomUpdated", handleRoomUpdated);
+      socket.off("roomClosed", handleRoomClosed);
+      socket.off("playerLeft", handlePlayerLeft);
+      socket.off("disconnect", handleDisconnect);
     };
-  }, []);
+  }, [reset]);
 
   // Once the room fills to match size, hold briefly on "Match starting" then
   // hand off to the room route (roomAssigned already fired earlier).
@@ -111,6 +150,30 @@ export function useMatchmaking() {
     return () => clearTimeout(timeout);
   }, [isMatchmaking, roomId, players.length, router]);
 
+  // Player-made rooms go when the host starts, or at once when joining late.
+  const customRoomId = room?.roomId;
+  useEffect(() => {
+    if (!customRoomId || !roomStarted) return;
+    const timeout = setTimeout(() => router.push(`/forest/${customRoomId}`), 900);
+    return () => clearTimeout(timeout);
+  }, [customRoomId, roomStarted, router]);
+
+  // These throw an Error with a message to show. The server's `roomAssigned`
+  // event, not the reply, is what puts us in the room.
+  const createRoom = useCallback(async (minutes: number, visibility: "public" | "private") => {
+    await lobbyRequest("rooms:create", { minutes, visibility });
+  }, []);
+  const joinRoom = useCallback(async (roomId: string, username: string) => {
+    await lobbyRequest("rooms:join", { roomId, username });
+  }, []);
+  const startRoom = useCallback(async () => {
+    await lobbyRequest("rooms:start");
+  }, []);
+  const leaveRoom = useCallback(() => {
+    reset();
+    void lobbyRequest("rooms:leave").catch(() => {});
+  }, [reset]);
+
   const findMatch = useCallback((username: string) => {
     if (!socket.connected) socket.connect();
     useRoomStore.getState().setPlayers([]);
@@ -125,11 +188,14 @@ export function useMatchmaking() {
 
   const cancelMatch = useCallback(() => {
     socket.emit("cancelMatchmaking");
-    setIsMatchmaking(false);
-    setStatus("Find Match");
-    setRoomId(null);
-    useRoomStore.getState().setPlayers([]);
-  }, []);
+    reset();
+  }, [reset]);
 
-  return { status, isMatchmaking, roomId, players, error, findMatch, cancelMatch };
+  const clearError = useCallback(() => setError(null), []);
+  const isHost = !!room && room.hostSocketId === socket.id;
+
+  return {
+    status, isMatchmaking, roomId, players, error, clearError, findMatch, cancelMatch,
+    room, roomStarted, isHost, createRoom, joinRoom, startRoom, leaveRoom,
+  };
 }

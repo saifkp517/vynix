@@ -67,6 +67,40 @@ list only restrains browsers. A reconnect gets a new socket id and is therefore 
 
 ---
 
+## 3b. Friends and player-made rooms
+
+Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceService`),
+`server/src/accounts/friends.service.ts`, `client/components/lobby/`, `client/lib/lobby.ts`.
+
+**Requests** use socket.io acks: every one gets `{ error }` or a result (`lobbyRequest` on the client).
+
+| Event | Payload | Notes |
+| --- | --- | --- |
+| `friends:list` | — | friends with `online`, `playing` and the `room` they host; incoming and outgoing requests |
+| `friends:add` | `{ username }` | accepts instead if they already asked you |
+| `friends:accept` / `friends:remove` | `{ accountId }` | remove also declines and cancels |
+| `rooms:list` | — | public rooms; the client polls every 3 s while the list is open |
+| `rooms:create` | `{ minutes, visibility }` | logged-in only, one hosted room per account |
+| `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests |
+| `rooms:start` / `rooms:leave` | — | start: host only, 2+ players |
+
+**Pushed by the server:** `friends:changed` (reload the list), `roomUpdated { room }` (new host),
+`roomClosed { message }`. `roomAssigned` carries `room` for player-made rooms only; the client then shows
+a waiting room and goes to the match on `gameStarted`.
+
+- Logged-in players stay connected in the lobby (`useLobbyConnection`); guests connect when needed.
+- **Room numbers are 4 digits and reused.** Anything kept per room must be dropped in
+  `GameGateway.clearRoom`, which runs on every `RoomsService.removeRoom`. Saved results use
+  `roomMeta.matchId` (a UUID) instead.
+- Everything that creates, joins, starts, leaves or ends a room runs through `RoomsService.exclusive`, one
+  at a time. Don't nest it.
+- In-match events use the room the socket is in, never the payload's, and are ignored until the match starts.
+- When the host leaves, the logged-in player who has waited longest takes over. With only guests left, a
+  waiting room closes and a running match continues without a host. Unstarted rooms close after 30 minutes.
+- Limits and their load-test numbers are in `rooms.constants.ts`.
+
+---
+
 ## 4. The socket event contract (this *is* the connection)
 
 Every real-time interaction between client and server is one of these events. This table is the
@@ -84,7 +118,7 @@ shape) is the single most common way client and server silently stop talking to 
 | `playerStopped`           | `{ userId }`                                                                                   | `player/TPP.tsx`                            | `GameGateway.handlePlayerStopped` (pure relay)                            |
 | `shoot`                   | `{ userId, shootObject: { rayOrigin, rayDirection, muzzleOrigin }, roomId }`                   | `player/Gun.tsx`                            | `GameGateway.handleShoot` → `CombatService.handleShoot`                |
 | `useAbility`              | `{ roomId }`                                                                                   | `gameInfo/GameInfo.tsx` (key `Q`)         | `GameGateway.handleUseAbility` → `CombatService.activateInvincibility` |
-| `sendMessage`             | `{ roomId, userId, message }`                                                                  | `gameInfo/GameInfo.tsx` (chat box)          | `GameGateway.handleSendMessage`                                           |
+| `sendMessage`             | `{ roomId, message }` (the server adds the name)                                                                  | `gameInfo/GameInfo.tsx` (chat box)          | `GameGateway.handleSendMessage`                                           |
 | `ping-check`              | `clientTime: number`                                                                           | `app/forest/[id]/page.tsx`                  | `GameGateway.handlePing` → echoes `pong-check`                         |
 | `debug:connections`       | —                                                                                               | (dev tooling)                                 | `GameGateway.handleDebugConnections`                                      |
 
@@ -178,7 +212,7 @@ socket.emit('requestMatchmaking', username)
                                                              CombatService.startRegen(roomId, ...)
                                                              RoomsService.setRoomStart(...)
                                                              emit 'gameStarted' to room
-                                                             RoomsService.scheduleGameEnd(
+                                                             RoomsService.scheduleEnd(
                                                                roomId, onExpiry, 10 * 60_000)
 
 joinSocketToRoom (per player):
@@ -253,8 +287,8 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
 ### 5d. Game over
 
 ```
-RoomsService.scheduleGameEnd's setTimeout fires (10 min after room creation)
-  onExpiry callback (set up in GameGateway.handleRequestMatchmaking):
+RoomsService.scheduleEnd's setTimeout fires (match length after the start; quick matches: 10 min)
+  onExpiry callback (set up in GameGateway.startMatch):
     BotsService.stopRoom, CombatService.stopRegen
     save each logged-in player's result to SQLite (AccountsService.saveMatchResult)
     emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
@@ -262,7 +296,7 @@ RoomsService.scheduleGameEnd's setTimeout fires (10 min after room creation)
 ```
 
 Results are also saved, marked unfinished, when a logged-in player leaves early or when the startup sweep
-finds players left over from a restart. Guests' and bots' scores are not saved. `scheduleGameEnd` is an in-process `setTimeout`, not a persisted
+finds players left over from a restart. Guests' and bots' scores are not saved. `RoomsService.scheduleEnd` is an in-process `setTimeout`, not a persisted
 job; a restart forgets it entirely (see §9, known gaps).
 
 ---
@@ -298,8 +332,8 @@ stops working (a startup warning logs why, nothing else breaks).
 
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (start time/duration), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
-| **SQLite** | `accounts`, `sessions`, `match_results` | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
+| **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (kind, match id, start time/duration; host, visibility and length for player-made rooms), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
+| **SQLite** | `accounts`, `sessions`, `match_results`, `friendships` | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
 
@@ -336,7 +370,7 @@ bot-specific code anywhere in `client/`.
 - **No horizontal scaling.** §7 — the spatial grid, position history, and bot state are all
   single-process memory. Scaling past one server instance needs this moved to Redis or a shared
   store first.
-- **Match timers don't survive a restart.** `RoomsService.scheduleGameEnd` is a plain
+- **Match timers don't survive a restart.** `RoomsService.scheduleEnd` is a plain
   `setTimeout` — a crash mid-match loses the game-over timer, and the eventual `gameOver` emit.
 - **Real player Y is client-authoritative.** `TerrainService`/terrain occlusion is only used for
   bots and shot-occlusion math — a modified client could in principle report an off-terrain

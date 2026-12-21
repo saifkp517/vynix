@@ -1,6 +1,9 @@
 import { Module } from '@nestjs/common';
 
 import { GameGateway } from './game.gateway';
+import { FriendsGateway } from '../social/friends.gateway';
+import { PresenceService } from '../social/presence.service';
+import { RoomsGateway } from '../social/rooms.gateway';
 import { AccountsModule } from '../../accounts/accounts.module';
 import { SocketStateModule } from '../socket-state/socket-state.module';
 import { MatchmakingModule } from '../matchmaking/matchmaking.module';
@@ -23,7 +26,7 @@ import { BotsModule } from '../bots/bots.module';
     PhysicsModule,
     BotsModule,
   ],
-  providers: [GameGateway],
+  providers: [GameGateway, PresenceService, FriendsGateway, RoomsGateway],
   exports: [GameGateway],
 })
 export class GatewayModule {}

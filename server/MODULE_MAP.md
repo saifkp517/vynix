@@ -4,7 +4,8 @@ Quick lookup for "which file do I open to fix X." Read this instead of grepping 
 codebase. Keep it updated when you add/move functions — it goes stale fast otherwise (the
 previous version of this doc predated canopy/trunk occlusion, lag compensation, and the bot FSM
 rewrite). Supabase login, profiles and Postgres were removed on 2026-12-16; optional accounts
-(`AccountsService`, SQLite) were added on 2026-12-21, see `ARCHITECTURE.md` §3.
+(`AccountsService`, SQLite) were added on 2026-12-21, see `ARCHITECTURE.md` §3. Friends and
+player-made rooms (`src/game/social/`): §3b.
 
 ---
 
@@ -117,7 +118,7 @@ Client (socket.io game events)
           → PlayersService            [read room players]
           → RedisService               [atomic health/kill/death writes]
 
-RoomsService.scheduleGameEnd (10 min after room creation)
+RoomsService.scheduleEnd (match length after the start)
   → BotsService.stopRoom + CombatService.stopRegen
   → emits `gameOver` to the room
   → RoomsService.removeRoom              [wipes Redis room state]
@@ -128,7 +129,7 @@ BotsService (no socket — driven by its own setInterval, not GameGateway)
     calling the exact same MovementService.process / CombatService.handleShoot a real
     client's socket events would call
   → TerrainService.getHeight — bot y-position snapped to terrain every tick
-  → stopped by RoomsService.scheduleGameEnd's onExpiry callback, or self-destructs
+  → stopped by RoomsService.scheduleEnd's onExpiry callback, or self-destructs
     (BotsService.destroyRoom) once no real player remains
 
 CombatService.handleShoot
@@ -158,7 +159,7 @@ always in the service it calls, not this file.
 | `afterInit`                                      | —                                       | —                                                                                                                                        | `reconcileGhostPlayers` — sweeps Redis player/room state left over from a previous process's crash/restart before accepting new connections |
 | `handleConnection` | connect | — | Sets a fallback `Guest_xxxxxx` name, then `SocketStateService.add`. No auth: every connection is accepted |
 | `handleDisconnect`                              | disconnect                            | `playerLeft`, `playerDisconnected`                                                                                                  | `SocketStateService.remove`, `PhysicsService.removeFromGrid`, `MatchmakingService.removeFromWaitPool`, `PlayersService.deletePlayer`, `reapIfNoRealPlayersLeft`         |
-| `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleGameEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
+| `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
 | `handleCancelMatchmaking`                       | `cancelMatchmaking`                 | `cancelledMatchmaking`                                                                                                                | `MatchmakingService.removeFromWaitPool`                                                                                                                            |
 | `handleUpdatePositionAndCamera`                 | `updatePositionAndCamera`           | `playerMoved` (to nearby only)                                                                                                        | `MovementService.process`                                                                                                                                          |
 | `handleShoot`                                   | `shoot`                             | (delegated)                                                                                                                             | `CombatService.handleShoot`                                                                                                                                        |
@@ -171,7 +172,7 @@ always in the service it calls, not this file.
 **Login is optional.** A player is identified by `socket.id`; `socket.username` is their account name if
 logged in, else the callsign sent with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
 
-**Match duration is 10 minutes** (`gameDurationMs = 10 * 60_000`), not the 60s in earlier builds.
+**Quick matches last 10 minutes** (`QUICK_MATCH_MS`; player-made rooms choose 5-20), not the 60s in earlier builds.
 `gameStarted { startTime, duration }` is broadcast on room creation and re-sent to anyone who
 joins an already-running room mid-match (via `RoomsService.getRoomStart`), so a late joiner's
 client can still render an accurate countdown.
@@ -213,7 +214,7 @@ check as a third backstop for paths neither of the above can see.
 | `findAvailableRoom`              | Returns a room with `playerCount < MAX_PLAYERS` (20). `MIN_PLAYERS_TO_START` is now **1** — a solo player can start a match on their own (bots fill the rest); this is a change from the old ≥2 requirement.                          |
 | `removeRoom`                     | Deletes all `player:{roomId}:*` keys + `roomPlayers:{roomId}` + `roomMeta:{roomId}` + removes from `rooms` SET                                                                                                                        |
 | `setRoomStart` / `getRoomStart` | Persists/reads `{ startTime, duration }` into `roomMeta:{roomId}` — lets a client that joins mid-match (or reconnects) render an accurate countdown instead of assuming the match just started                                        |
-| `scheduleGameEnd`                | `setTimeout` (default 10 min) → calls the caller's `onExpiry` callback **first** (while player data is still in Redis, so it can still be read), **then** wipes the room's Redis state via `removeRoom`                       |
+| `scheduleEnd`                | `setTimeout` → calls the caller's `onExpiry` callback **first** (while player data is still in Redis, so it can still be read), **then** wipes the room's Redis state via `removeRoom`                       |
 
 Constants live in `rooms.constants.ts`: `MAX_PLAYERS = 20`, `MIN_PLAYERS_TO_START = 1`.
 

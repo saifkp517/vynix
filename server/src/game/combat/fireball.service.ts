@@ -104,6 +104,11 @@ export class FireballService implements OnModuleDestroy {
     this.stopTicking();
   }
 
+  /** Drops a removed room's fireballs in flight. */
+  stopRoom(roomId: string): void {
+    for (const [id, fireball] of this.active) if (fireball.roomId === roomId) this.active.delete(id);
+  }
+
   /** Forget a caster's cooldown (they left). */
   forgetCaster(casterId: string): void {
     this.lastCastAt.delete(casterId);

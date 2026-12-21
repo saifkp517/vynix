@@ -7,6 +7,11 @@ import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { AccountDialog, type AccountMode } from "@/components/account/AccountDialog";
+import { useFriendsStore, useLobbyConnection } from "@/hooks/useFriendsStore";
+import { FriendsDialog } from "@/components/lobby/FriendsDialog";
+import { CreateRoomDialog } from "@/components/lobby/CreateRoomDialog";
+import { PublicRoomsDialog } from "@/components/lobby/PublicRoomsDialog";
+import { WaitingRoom } from "@/components/lobby/WaitingRoom";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { SensitivitySlider } from "@/components/settings/SensitivitySlider";
 import { useIsTouch } from "@/hooks/useIsTouch";
@@ -52,6 +57,8 @@ const FOCUS_RING =
 
 const ACCOUNT_LINK = `rounded px-2 py-1 transition-colors enabled:hover:text-emerald-300 disabled:opacity-50 ${FOCUS_RING}`;
 
+const ROOM_BUTTON = `rounded-full border border-white/[0.12] bg-white/[0.03] py-2.5 text-xs text-neutral-200 transition-colors enabled:hover:bg-white/[0.08] disabled:opacity-50 ${FOCUS_RING}`;
+
 export default function GameLoadoutMenu() {
   return (
     <>
@@ -69,6 +76,14 @@ function GameLoadoutMenuInner() {
     error: matchmakingError,
     findMatch,
     cancelMatch,
+    clearError,
+    room,
+    roomStarted,
+    isHost,
+    createRoom,
+    joinRoom,
+    startRoom,
+    leaveRoom,
   } = useMatchmaking();
 
   const { username, setUsername, setDerivedUsername } = usePlayerStore();
@@ -76,6 +91,21 @@ function GameLoadoutMenuInner() {
   const { account, restore, logout } = useAccountStore();
   const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null);
   useEffect(() => { void restore(); }, [restore]);
+  useEffect(() => { clearError(); }, [account, clearError]);
+
+  useLobbyConnection();
+  const friendRequests = useFriendsStore((s) => s.incoming.length);
+  const [panel, setPanel] = useState<"friends" | "create" | "rooms" | null>(null);
+  // Being put in a room closes whichever dialog led there.
+  useEffect(() => { if (room) setPanel(null); }, [room]);
+
+  const enterFullscreenOnTouch = () => {
+    if (window.matchMedia('(pointer: coarse)').matches) requestGameFullscreen();
+  };
+  const handleJoinRoom = async (id: string) => {
+    enterFullscreenOnTouch();
+    await joinRoom(id, username);
+  };
 
   const [showSettings, setShowSettings] = useState(false);
   const [graphicsLevel, setGraphicsLevelState] = useState(DEFAULT_GRAPHICS_LEVEL);
@@ -113,7 +143,7 @@ function GameLoadoutMenuInner() {
     else {
       // The tap is a real user gesture before the match starts: go fullscreen
       // + landscape now on touch devices (desktop requests it in the game page).
-      if (window.matchMedia('(pointer: coarse)').matches) requestGameFullscreen();
+      enterFullscreenOnTouch();
       findMatch(username);
     }
   };
@@ -154,9 +184,25 @@ function GameLoadoutMenuInner() {
       </AnimatePresence>
 
       <AccountDialog mode={accountDialog} onModeChange={setAccountDialog} />
+      <FriendsDialog open={panel === "friends" && !!account} onClose={() => setPanel(null)} onJoin={handleJoinRoom} />
+      <CreateRoomDialog open={panel === "create" && !!account} onClose={() => setPanel(null)} onCreate={createRoom} />
+      <PublicRoomsDialog open={panel === "rooms"} onClose={() => setPanel(null)} onJoin={handleJoinRoom} />
 
       <AnimatePresence mode="wait">
-        {inLobby ? (
+        {room ? (
+          <WaitingRoom
+            key="room"
+            room={room}
+            players={lobbyPlayers}
+            isHost={isHost}
+            starting={roomStarted}
+            onStart={() => {
+              enterFullscreenOnTouch();
+              return startRoom();
+            }}
+            onLeave={leaveRoom}
+          />
+        ) : inLobby ? (
           <LobbyPanel
             key="lobby"
             roomId={roomId!}
@@ -208,7 +254,7 @@ function GameLoadoutMenuInner() {
                     <span className="font-medium text-emerald-300">{username}</span>
                   </p>
                 )}
-                {matchmakingError && !account && (
+                {matchmakingError && (
                   <p role="alert" className="text-xs text-center text-red-300 mt-2 font-normal">
                     {matchmakingError}
                   </p>
@@ -238,6 +284,21 @@ function GameLoadoutMenuInner() {
                 </div>
               </button>
 
+              {/* Player-made rooms. Hosting needs an account, so guests are asked to sign up. */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isMatchMaking}
+                  onClick={() => (account ? setPanel("create") : setAccountDialog("signup"))}
+                  className={ROOM_BUTTON}
+                >
+                  Create room
+                </button>
+                <button type="button" disabled={isMatchMaking} onClick={() => setPanel("rooms")} className={ROOM_BUTTON}>
+                  Public rooms
+                </button>
+              </div>
+
               {/* Account: optional, so it stays below Find Match */}
               <div className="flex items-center justify-center gap-4 text-xs text-neutral-400">
                 {account ? (
@@ -260,21 +321,27 @@ function GameLoadoutMenuInner() {
             {/* Bottom navigation */}
             <nav className="flex items-center justify-center gap-8 pt-5">
               {[
-                { icon: Trophy, label: "Leaderboard", key: "leaderboard", locked: true },
-                { icon: Users, label: "Friends", key: "friends", locked: true },
-                { icon: Settings, label: "Settings", key: "settings", locked: false },
+                { icon: Trophy, label: "Leaderboard", key: "leaderboard", locked: true, onClick: undefined, badge: 0 },
+                { icon: Users, label: "Friends", key: "friends", locked: isMatchMaking, onClick: () => (account ? setPanel("friends") : setAccountDialog("signup")), badge: friendRequests },
+                { icon: Settings, label: "Settings", key: "settings", locked: false, onClick: () => setShowSettings(true), badge: 0 },
               ].map((item) => (
                 <button
                   key={item.key}
                   type="button"
-                  onClick={item.locked ? undefined : () => setShowSettings(true)}
+                  onClick={item.onClick}
                   disabled={item.locked}
-                  title={item.locked ? `${item.label} — coming after beta` : item.label}
+                  title={item.onClick ? item.label : `${item.label} — coming after beta`}
+                  aria-label={item.badge ? `${item.label}, ${item.badge} new requests` : undefined}
                   className={`relative group flex flex-col items-center gap-1.5 transition-transform enabled:hover:-translate-y-0.5 disabled:cursor-not-allowed rounded-xl ${FOCUS_RING}`}
                 >
                   <div className="relative p-2.5 rounded-full bg-white/[0.03] border border-white/[0.08] transition-colors group-enabled:group-hover:border-emerald-400/30 group-enabled:group-hover:bg-emerald-400/10 group-disabled:opacity-45">
                     <item.icon className="h-4 w-4 text-neutral-300 transition-colors group-enabled:group-hover:text-emerald-300" />
-                    {item.locked && (
+                    {item.badge > 0 && (
+                      <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-400 px-1 text-[10px] font-semibold text-emerald-950">
+                        {item.badge}
+                      </span>
+                    )}
+                    {!item.onClick && (
                       <Lock className="h-2 w-2 text-amber-300 absolute -top-1 -right-1 bg-neutral-900 rounded-full p-0.5" />
                     )}
                   </div>
@@ -287,7 +354,7 @@ function GameLoadoutMenuInner() {
 
             {/* Footer */}
             <p className="text-center mt-5 text-neutral-500 text-[11px] font-normal tracking-wide">
-              Season 1 · Open beta — Leaderboard and Friends coming soon
+              Season 1 · Open beta — Leaderboard coming soon
             </p>
           </motion.div>
         )}

@@ -17,7 +17,8 @@ export interface Account {
 }
 
 export interface MatchResult {
-  roomId: string;
+  /** RoomMeta.matchId, not the room number: numbers are reused. */
+  matchId: string;
   socketId: string;
   accountId: number;
   kills: number;
@@ -82,9 +83,9 @@ export class AccountsService implements OnModuleDestroy {
           expires_at INTEGER NOT NULL
         );
         -- One row per stay in a match: someone who leaves and rejoins the same
-        -- room gets two, so count matches with COUNT(DISTINCT room_id).
+        -- room gets two, so count matches with COUNT(DISTINCT match_id).
         CREATE TABLE IF NOT EXISTS match_results (
-          room_id    TEXT NOT NULL,
+          match_id   TEXT NOT NULL,
           socket_id  TEXT NOT NULL,
           account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
           kills      INTEGER NOT NULL,
@@ -93,10 +94,18 @@ export class AccountsService implements OnModuleDestroy {
           score      INTEGER NOT NULL,
           finished   INTEGER NOT NULL,
           ended_at   INTEGER NOT NULL,
-          PRIMARY KEY (room_id, socket_id)
+          PRIMARY KEY (match_id, socket_id)
         );
         CREATE INDEX IF NOT EXISTS match_results_account
           ON match_results (account_id, ended_at);
+        CREATE TABLE IF NOT EXISTS friendships (
+          requester_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          addressee_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          accepted     INTEGER NOT NULL,
+          created_at   INTEGER NOT NULL,
+          PRIMARY KEY (requester_id, addressee_id)
+        );
+        CREATE INDEX IF NOT EXISTS friendships_addressee ON friendships (addressee_id);
       `);
       return db;
     } catch (err) {
@@ -109,7 +118,8 @@ export class AccountsService implements OnModuleDestroy {
     this.db?.close();
   }
 
-  private get store(): DatabaseSync {
+  /** The open database, shared with FriendsService. Throws a 503 if accounts are off. */
+  get store(): DatabaseSync {
     if (!this.db) {
       throw new ServiceUnavailableException('Accounts are unavailable right now.');
     }
@@ -168,11 +178,16 @@ export class AccountsService implements OnModuleDestroy {
     return row ? { id: row.id, username: row.username } : null;
   }
 
+  findByUsername(username: string): Account | null {
+    if (!this.db) return null;
+    const row = this.db
+      .prepare('SELECT id, username FROM accounts WHERE username = ?')
+      .get(username.normalize('NFKC').trim()) as Account | undefined;
+    return row ? { id: row.id, username: row.username } : null;
+  }
+
   isRegistered(username: string): boolean {
-    if (!this.db) return false;
-    return !!this.db
-      .prepare('SELECT 1 FROM accounts WHERE username = ?')
-      .get(username.normalize('NFKC').trim());
+    return !!this.findByUsername(username);
   }
 
   /**
@@ -185,12 +200,12 @@ export class AccountsService implements OnModuleDestroy {
       this.db
         ?.prepare(
           `INSERT INTO match_results
-             (room_id, socket_id, account_id, kills, deaths, assists, score, finished, ended_at)
+             (match_id, socket_id, account_id, kills, deaths, assists, score, finished, ended_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (room_id, socket_id) DO NOTHING`,
+           ON CONFLICT (match_id, socket_id) DO NOTHING`,
         )
         .run(
-          r.roomId, r.socketId, r.accountId, r.kills, r.deaths, r.assists, r.score,
+          r.matchId, r.socketId, r.accountId, r.kills, r.deaths, r.assists, r.score,
           r.finished ? 1 : 0, Date.now(),
         );
     } catch (err) {
@@ -202,7 +217,7 @@ export class AccountsService implements OnModuleDestroy {
   matchResultsFor(accountId: number, limit = 50) {
     return this.store
       .prepare(
-        `SELECT room_id AS roomId, kills, deaths, assists, score, finished, ended_at AS endedAt
+        `SELECT match_id AS matchId, kills, deaths, assists, score, finished, ended_at AS endedAt
          FROM match_results WHERE account_id = ? ORDER BY ended_at DESC LIMIT ?`,
       )
       .all(accountId, limit);

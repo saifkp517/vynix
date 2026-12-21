@@ -150,7 +150,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
 
     const handleSendMessage = () => {
       if (chatMessage.trim()) {
-        emitSendMessage(userid, chatMessage.trim());
+        emitSendMessage(chatMessage.trim());
         setChatMessage('');
         setShowChat(false);
       }

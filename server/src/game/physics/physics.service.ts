@@ -662,6 +662,11 @@ export class PhysicsService {
     return this.getNearbySocketIds(roomId, socketId, cellKey);
   }
 
+  /** Drops a removed room's cells (bots never disconnect, so they'd stay). */
+  clearRoom(roomId: string): void {
+    for (const key of this.grid.keys()) if (key.startsWith(`${roomId}:`)) this.grid.delete(key);
+  }
+
   removeFromGrid(socketId: string): void {
     this.clearPositionHistory(socketId);
 

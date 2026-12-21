@@ -60,6 +60,10 @@ FSM as real players) is a supporting differentiator.
   directly, but it bounds how many "live players online" style numbers can ever be real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
+- **Friends** (logged-in players): requests by username, online status, joining a room a friend hosts.
+- **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
+  are listed for everyone; private ones admit only the host's friends. No bots, so 2 players are needed to
+  start. Limits: 20 players a room, 10 open rooms, 30 players across player-made rooms (server CPU).
 - A guest's **callsign** is not persisted: a page reload picks a new default. Names that belong to an
   account can't be used by guests.
 
@@ -81,7 +85,7 @@ FSM as real players) is a supporting differentiator.
 - Match results exist only for logged-in players, from when accounts were added; kills include bots.
 - No testimonials, player-count claims, press, reviews, or benchmark numbers exist — future
   work must not fabricate "N players online", "trusted by", ratings, or similar social proof.
-- Leaderboard and Friends are deliberately unbuilt and shown as "Coming Soon" / post-beta.
+- Leaderboard is deliberately unbuilt and shown as "Coming Soon" / post-beta.
 - `docs/engineering-log.md` and `ARCHITECTURE.md` are the authoritative system references.
 
 ## Product Principles

@@ -212,6 +212,14 @@ export class CombatService {
     }
   }
 
+  /** Drops everything kept for a removed room. */
+  stopRoom(roomId: string): void {
+    this.stopRegen(roomId);
+    this.kings.delete(roomId);
+    this.healing.delete(roomId);
+    this.botHealing.delete(roomId);
+  }
+
   private async tickRegen(roomId: string, server: Server): Promise<void> {
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
     const now = Date.now();

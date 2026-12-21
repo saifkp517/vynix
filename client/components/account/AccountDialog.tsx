@@ -1,15 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { Loader2, X } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useAccountStore } from "@/hooks/useAccountStore";
+import { INPUT, LobbyDialog, PRIMARY, RING } from "@/components/lobby/LobbyDialog";
 
 export type AccountMode = "signup" | "login";
-
-const INPUT =
-  "w-full rounded-xl border border-white/[0.12] bg-black/30 px-4 py-2.5 text-base sm:text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:border-emerald-400/60 focus-visible:ring-2 focus-visible:ring-emerald-400/60";
-const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70";
 
 /** Sign-up / log-in form. Open while `mode` is set. */
 export function AccountDialog({
@@ -20,23 +16,13 @@ export function AccountDialog({
   onModeChange: (mode: AccountMode | null) => void;
 }) {
   return (
-    <Dialog.Root open={mode !== null} onOpenChange={(open) => !open && onModeChange(null)}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 max-h-[calc(100svh-2rem)] overflow-y-auto rounded-2xl border border-white/[0.08] bg-neutral-900/95 p-6 shadow-[0_24px_70px_-20px_rgba(0,0,0,0.8)]"
-        >
-          {mode && <AccountForm key={mode} mode={mode} onModeChange={onModeChange} />}
-          <Dialog.Close
-            aria-label="Close"
-            className={`absolute right-4 top-4 rounded p-1.5 text-neutral-300 transition-colors hover:bg-white/10 ${RING}`}
-          >
-            <X className="h-4 w-4" />
-          </Dialog.Close>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <LobbyDialog
+      open={mode !== null}
+      title={mode === "login" ? "Log in" : "Create your account"}
+      onClose={() => onModeChange(null)}
+    >
+      {mode && <AccountForm key={mode} mode={mode} onModeChange={onModeChange} />}
+    </LobbyDialog>
   );
 }
 
@@ -70,10 +56,6 @@ function AccountForm({
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <Dialog.Title className="font-display text-xl font-medium text-white">
-        {isSignup ? "Create your account" : "Log in"}
-      </Dialog.Title>
-
       <div>
         <label htmlFor="account-username" className="mb-1.5 block text-xs text-neutral-300">Username</label>
         <input
@@ -121,7 +103,7 @@ function AccountForm({
       <button
         type="submit"
         disabled={busy}
-        className={`flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 px-6 py-3 font-display text-sm font-semibold text-emerald-950 disabled:opacity-70 ${RING}`}
+        className={`${PRIMARY} w-full px-6 py-3`}
       >
         {busy && <Loader2 className="h-4 w-4 animate-spin" />}
         {isSignup ? "Sign up" : "Log in"}

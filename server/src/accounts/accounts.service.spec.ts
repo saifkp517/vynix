@@ -43,15 +43,15 @@ describe('AccountsService', () => {
   it('saves a match result once, and keeps the finished one', async () => {
     const { account } = await accounts.signup('Merlin', 'test-password');
     const result = {
-      roomId: 'r1', socketId: 's1', accountId: account.id,
+      matchId: 'r1', socketId: 's1', accountId: account.id,
       kills: 3, deaths: 1, assists: 2, score: 400, finished: true,
     };
     accounts.saveMatchResult(result);
     accounts.saveMatchResult({ ...result, finished: false });
-    accounts.saveMatchResult({ ...result, roomId: 'r2', finished: false });
+    accounts.saveMatchResult({ ...result, matchId: 'r2', finished: false });
     const saved = accounts.matchResultsFor(account.id);
     expect(saved).toHaveLength(2);
-    expect(saved.find((r) => r.roomId === 'r1')).toMatchObject({
+    expect(saved.find((r) => r.matchId === 'r1')).toMatchObject({
       kills: 3, deaths: 1, assists: 2, score: 400, finished: 1,
     });
   });
