@@ -55,7 +55,7 @@ function harness(list: Player[], height: (x: number, z: number) => number = () =
   } as any;
   const physics = new PhysicsService(playersService, { getHeight: height } as any);
   const mana = new ManaService();
-  const combat = new CombatService(redis, playersService, physics, { onDeath: () => false } as any, mana);
+  const combat = new CombatService(redis, playersService, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = { to: (to: string) => ({ emit: (event: string, payload: any) => emits.push({ to, event, payload }) }) } as any;
   return {

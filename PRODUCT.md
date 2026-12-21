@@ -62,6 +62,9 @@ FSM as real players) is a supporting differentiator.
   damaging for other players today. Do not imply grenade multiplayer.
 - **Roles**, picked in the menu: Wizard (fireballs, the default; the blast widens and weakens with distance flown) and Stomper (slams the ground; hits everyone in a
   wide circle, the closest hardest). Bots are either.
+- **Potions**, drawn as plain hovering boxes; rolling into one takes it. A death drops health (green) and mana (blue)
+  boxes, +10 each, more for a higher-level victim; full players leave them, and they vanish after 20 s. Rare map boxes give
+  10 s of speed (yellow), poisoning attacks (purple) or immunity to damage (red). Bots use them by the same rules.
 - **Friends** (logged-in players): requests by username, online status, joining a room a friend hosts.
 - **Player-made rooms**: a logged-in host picks 5, 10, 15 or 20 minutes and public or private. Public rooms
   are listed for everyone, along with running quick matches (bots counted separately); private ones admit only the host's friends. No bots, so 2 players are needed to

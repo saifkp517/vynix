@@ -2,7 +2,7 @@
 // out what was true at any moment. No React and no three.js here.
 import type { StreakLevel } from "../../shared/levels";
 import type { OrbLevel } from "../../shared/mana";
-import type { PotionSpot } from "../../shared/potions";
+import { EFFECT_NAMES, POTION_COLOR, type EffectName, type PotionBox } from "../../shared/potions";
 import type { Role } from "../../shared/roles";
 import {
   REPLAY_SAMPLE_MS,
@@ -179,9 +179,10 @@ export interface MatchState {
   healing: Record<string, true>;
   kingId: string | null;
   orbs: Record<string, OrbLevel>;
-  spots: PotionSpot[];
+  /** Old recordings mark a taken box unavailable and later refill it. */
+  spots: (PotionBox & { available?: boolean })[];
   /** When each effect ends, in match time. */
-  effects: Record<string, { haste?: number; volatile?: number }>;
+  effects: Record<string, Partial<Record<EffectName, number>>>;
 }
 
 export const emptyState = (): MatchState => ({
@@ -243,10 +244,17 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
       s.orbs[p.id] = p.level;
       break;
     case "playerEffect":
+      // Older recordings have effects that no longer exist.
+      if (!EFFECT_NAMES.includes(p.effect)) break;
       s.effects[p.id] = { ...s.effects[p.id], [p.effect]: t + p.durationMs };
       break;
     case "potionsState":
-      s.spots = p.spots;
+    case "potionsAdded":
+      // Boxes of types that no longer exist are left out.
+      s.spots = [...(name === "potionsAdded" ? s.spots : []), ...p.spots.filter((spot: PotionBox) => spot.type in POTION_COLOR)];
+      break;
+    case "potionsRemoved":
+      s.spots = s.spots.filter((spot) => !p.spotIds.includes(spot.id));
       break;
     case "potionTaken":
     case "potionRespawned":

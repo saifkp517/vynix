@@ -120,7 +120,7 @@ export class ManaService implements OnModuleDestroy {
     this.send(id, s, server);
   }
 
-  /** Adds mana (a mana flask), capped at max. */
+  /** Adds mana (a mana box), capped at max. */
   gain(roomId: string, id: string, amount: number, server: Server, now = Date.now()): void {
     const s = this.ensure(roomId, id, false, now);
     s.mana = Math.min(MANA_MAX, s.mana + amount);

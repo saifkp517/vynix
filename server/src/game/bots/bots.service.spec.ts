@@ -40,7 +40,7 @@ function player(id: string, x: number, z: number, look: Vector3, extra: Partial<
 
 function harness(mana: number) {
   const combat = { setShield: jest.fn(async () => {}) };
-  const manaService = { canSpend: jest.fn((_id: string, amount: number) => mana >= amount) };
+  const manaService = { canSpend: jest.fn((_id: string, amount: number) => mana >= amount), manaOf: jest.fn(() => mana) };
   const potions = { nearestSpot: jest.fn(() => ({ x: 0, z: 0 })) };
   const physics = { isPathOccluded: jest.fn(() => false) };
   const svc = new BotsService(
@@ -137,7 +137,7 @@ function world(entities: Player[]) {
     getVelocityEstimate: () => null,
   };
   const potions = { nearestSpot: () => null, speedMultiplier: () => 1 };
-  const mana = { canSpend: () => true };
+  const mana = { canSpend: () => true, manaOf: () => 0 };
   const stomps = { startSlam: jest.fn(), stomp: jest.fn(async () => true) };
   const terrain = { getHeight: () => 0 };
   const svc = new BotsService(

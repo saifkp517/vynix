@@ -49,6 +49,8 @@ export const REPLAY_EVENTS = [
   'fireballExploded',
   'stomped',
   'potionsState',
+  'potionsAdded',
+  'potionsRemoved',
   'potionTaken',
   'potionRespawned',
 ] as const;

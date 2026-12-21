@@ -19,8 +19,8 @@ import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
 import type { OrbLevel } from '../../shared/mana';
 import { useStatusStore } from '@/lib/status';
 import { removeFromRadar, resetRadar, setRadar } from '@/lib/radar';
-import { usePotionsStore, type EffectName } from '@/lib/potions';
-import type { PotionSpot, PotionType } from '../../shared/potions';
+import { usePotionsStore } from '@/lib/potions';
+import type { EffectName, PotionBox, PotionType } from '../../shared/potions';
 import { useLevelsStore } from '@/lib/levels';
 import { useScorePopups } from '@/lib/scorePopups';
 import type { KillBonus, ScoreReason } from '../../shared/scoring';
@@ -417,19 +417,20 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
     };
 
-    // Potions: flask spots (snapshot on join, full state when the room starts),
-    // pickups, refills, and timed effects on anyone (haste, volatile).
-    const handlePotionsState = ({ spots }: { spots: PotionSpot[] }) => usePotionsStore.getState().setSpots(spots);
-    const handlePotionsSnapshot = ({ spots, effects }: { spots: PotionSpot[]; effects: { id: string; effect: EffectName; durationMs: number }[] }) => {
-      const store = usePotionsStore.getState();
-      if (spots.length) store.setSpots(spots);
-      for (const e of effects) store.setEffect(e.id, e.effect, e.durationMs);
+    // Potions: the boxes on the ground (all of them on join and at the room's
+    // start, then as they appear, are taken or expire) and timed effects on anyone.
+    const handlePotionsState = ({ spots }: { spots: PotionBox[] }) => usePotionsStore.setState({ boxes: spots });
+    const handlePotionsSnapshot = ({ spots, effects }: { spots: PotionBox[]; effects: { id: string; effect: EffectName; durationMs: number }[] }) => {
+      // The whole picture, empty lists included: nothing from before survives it.
+      usePotionsStore.setState({ boxes: spots, effects: {} });
+      for (const e of effects) usePotionsStore.getState().setEffect(e.id, e.effect, e.durationMs);
     };
-    const handlePotionTaken = ({ spotId, playerId, type }: { spotId: number; playerId: string; type: PotionType }) => {
-      usePotionsStore.getState().setAvailable(spotId, false);
+    const handlePotionsAdded = ({ spots }: { spots: PotionBox[] }) => usePotionsStore.getState().addBoxes(spots);
+    const handlePotionsRemoved = ({ spotIds }: { spotIds: string[] }) => usePotionsStore.getState().removeBoxes(spotIds);
+    const handlePotionTaken = ({ spotId, playerId, type }: { spotId: string; playerId: string; type: PotionType }) => {
+      usePotionsStore.getState().removeBoxes([spotId]);
       if (playerId === socket.id) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
     };
-    const handlePotionRespawned = ({ spotId }: { spotId: number }) => usePotionsStore.getState().setAvailable(spotId, true);
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
 
@@ -546,7 +547,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('potionsState', handlePotionsState);
     socket.on('potionsSnapshot', handlePotionsSnapshot);
     socket.on('potionTaken', handlePotionTaken);
-    socket.on('potionRespawned', handlePotionRespawned);
+    socket.on('potionsAdded', handlePotionsAdded);
+    socket.on('potionsRemoved', handlePotionsRemoved);
     socket.on('playerEffect', handlePlayerEffect);
     socket.on('manaChanged', handleManaChanged);
     socket.on('orbLevel', handleOrbLevel);
@@ -588,7 +590,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('potionsState', handlePotionsState);
       socket.off('potionsSnapshot', handlePotionsSnapshot);
       socket.off('potionTaken', handlePotionTaken);
-      socket.off('potionRespawned', handlePotionRespawned);
+      socket.off('potionsAdded', handlePotionsAdded);
+      socket.off('potionsRemoved', handlePotionsRemoved);
       socket.off('playerEffect', handlePlayerEffect);
       socket.off('manaChanged', handleManaChanged);
       socket.off('orbLevel', handleOrbLevel);
@@ -624,7 +627,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
 /**
  * Inbound inventory — every event the server sends the client during a match.
- * 33 events, all owned by this hook (the old `playerShot` is gone with the
+ * 38 events, all owned by this hook (the old `playerShot` is gone with the
  * gun; `fireballSpawned`, `fireballExploded` and `knockback` replace it).
  *
  * event               | payload (rough)                                  | current owner
@@ -665,6 +668,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerStopped       | { id }                                          | useArenaSocket → walkAudioRefs
  * updateForest        | { id, position }                               | useArenaSocket → useRoomStore.forestTarget
  * youHit              | { targetId, damage, killed }                    | useArenaSocket → crosshairRef.triggerHit(damage, killed)
+ * potionsState/Added  | { spots }                                       | useArenaSocket → lib/potions (boxes on the map)
+ * potionsSnapshot     | { spots, effects }                              | useArenaSocket → lib/potions (replaces both)
+ * potionsRemoved      | { spotIds }                                     | useArenaSocket → lib/potions
+ * potionTaken         | { spotId, playerId, type }                      | useArenaSocket → lib/potions, pickup sound
+ * playerEffect        | { id, effect, durationMs }                      | useArenaSocket → lib/potions.effects
  * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast gating)
  * orbLevel            | { id, level: 0-3 }                              | useArenaSocket → lib/mana (opponents' orbs)
  * playerRegen         | { id, on }                                      | useArenaSocket → lib/status.healing

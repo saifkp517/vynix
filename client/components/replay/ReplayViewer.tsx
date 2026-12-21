@@ -11,7 +11,7 @@ import type { Vegetation } from "@/app/types/types";
 import FireballRenderer from "@/components/game-components/fireball/FireballRenderer";
 import StompRenderer from "@/components/game-components/stomper/StompRenderer";
 import Ground from "@/components/game-components/ground/Ground";
-import { PotionFlasks } from "@/components/game-components/potions/PotionFlasks";
+import { PotionBoxes } from "@/components/game-components/potions/PotionBoxes";
 import { RING, SMALL } from "@/components/lobby/LobbyDialog";
 import { getGraphicsLevel, getRenderResolution, getViewDistance } from "@/lib/graphicsSettings";
 import { fetchReplay, ReplayError, type Replay } from "@/lib/replay";
@@ -122,7 +122,7 @@ function Playback({ engine, trees }: { engine: ReplayEngine; trees: Vegetation[]
           ))}
           <FireballRenderer rate={engine.rate} />
           <StompRenderer rate={engine.rate} />
-          <PotionFlasks />
+          <PotionBoxes />
         </Ground>
         <CameraRig engine={engine} mode={mode} targetId={targetId} focusRef={focusRef} />
       </Canvas>

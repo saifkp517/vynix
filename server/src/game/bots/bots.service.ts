@@ -1,9 +1,9 @@
 import { PotionsService } from '../combat/potions.service';
 import type { PotionType } from '../../../../shared/potions';
 
-// Bots go for a flask within this distance while roaming.
+// Bots go for a potion within this distance while roaming.
 const BOT_POTION_SEEK_RADIUS = 20;
-// A bot below BOT_LOW_MANA looks for a mana flask this far while roaming, and
+// A bot below BOT_LOW_MANA looks for a mana box this far while roaming, and
 // this far even in the middle of a duel (it can't cast anyway).
 const BOT_LOW_MANA = 20;
 const BOT_MANA_SEEK_RADIUS = 50;
@@ -45,7 +45,7 @@ import { ManaService } from '../combat/mana.service';
 import { StompService } from '../combat/stomp.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
-import { FIREBALL_MANA_COST } from '../../../../shared/mana';
+import { FIREBALL_MANA_COST, MANA_MAX } from '../../../../shared/mana';
 import { STOMP_COOLDOWN_MS, STOMP_MANA_COST, type Role } from '../../../../shared/roles';
 import { climbStep, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
@@ -509,15 +509,15 @@ export class BotsService implements OnModuleDestroy {
       // out of range, or terrain breaks line of sight (handled above).
       if (!recovering) state.fsmState = nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
 
-      // Out of mana and a mana flask close by: go for it (it can't cast anyway).
-      const manaFlask = lowMana
+      // Out of mana and a mana box close by: go for it (it can't cast anyway).
+      const manaBox = lowMana
         ? this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, ['mana'], BOT_MANA_FIGHT_RADIUS)
         : null;
 
-      if (manaFlask) {
-        const toFlask = new Vector3(manaFlask.x - bot.position.x, 0, manaFlask.z - bot.position.z);
-        if (toFlask.length() > 1) {
-          newPosition = this.moveOnTerrain(bot, state, toFlask.normalize(), state.moveSpeed, now);
+      if (manaBox) {
+        const toBox = new Vector3(manaBox.x - bot.position.x, 0, manaBox.z - bot.position.z);
+        if (toBox.length() > 1) {
+          newPosition = this.moveOnTerrain(bot, state, toBox.normalize(), state.moveSpeed, now);
           velocity = newPosition.clone().sub(bot.position).setY(0);
         }
       } else if (nearestTarget.distance > state.holdDistance && (!recovering || bot.role === 'stomper')) {
@@ -537,15 +537,18 @@ export class BotsService implements OnModuleDestroy {
       // offset, so idle bots spread out instead of stacking on one point.
       // Runs every tick (not gated by think cadence) so idle bots are
       // always visibly drifting instead of freezing between long pauses.
-      // Detour for a flask if one is close by (heal only when hurt).
-      const wanted: PotionType[] = bot.health < 80 ? ['heal', 'mana'] : ['mana'];
-      // Out of mana: the mana flask is worth a longer walk than anything else.
-      const flask =
+      // Detour for a potion if one is close by: heal only when hurt, mana only
+      // when not full (a full bot can't pick it up and would sit on it).
+      const wanted: PotionType[] = ['speed', 'poison', 'invincible'];
+      if (bot.health < 80) wanted.push('heal');
+      if (this.manaService.manaOf(botId, now) < MANA_MAX) wanted.push('mana');
+      // Out of mana: the mana box is worth a longer walk than anything else.
+      const potion =
         (lowMana
           ? this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, ['mana'], BOT_MANA_SEEK_RADIUS)
           : null) ??
         this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, wanted, BOT_POTION_SEEK_RADIUS);
-      const roamTarget = flask ? new Vector3(flask.x, bot.position.y, flask.z) : cluster.clone().add(state.roamOffset);
+      const roamTarget = potion ? new Vector3(potion.x, bot.position.y, potion.z) : cluster.clone().add(state.roamOffset);
       const toRoamTarget = roamTarget.sub(bot.position);
       if (toRoamTarget.length() > 1) {
         const direction = toRoamTarget.normalize();
@@ -1025,7 +1028,7 @@ export class BotsService implements OnModuleDestroy {
     if (state.detourDir && now < state.detourUntil) heading = state.detourDir;
     else state.detourDir = null;
 
-    // Haste elixir.
+    // Speed potion.
     speed *= this.potionsService.speedMultiplier(bot.socketId);
     const intended = heading.clone().setY(0).multiplyScalar(speed);
     const result = this.walkOnTerrain(bot.position, intended);

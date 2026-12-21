@@ -10,6 +10,7 @@ import { applyEvent, emptyState, type Kill, type MatchState, type PlayerState, t
 import { useStatusStore } from "@/lib/status";
 import { queueStomp, resetStomps } from "@/lib/stomps";
 import type { OrbLevel } from "../../../shared/mana";
+import { EFFECT_NAMES } from "../../../shared/potions";
 import { FIREBALL_MAX_LIFE_S } from "../../../shared/fireball";
 
 interface ReplayStore {
@@ -88,7 +89,7 @@ export class ReplayEngine {
     resetOrbLevels();
     useLevelsStore.getState().reset();
     useStatusStore.getState().reset();
-    usePotionsStore.setState({ spots: [], effects: {} });
+    usePotionsStore.setState({ boxes: [], effects: {} });
   }
 
   private launch({ t, payload }: TimedEvent): void {
@@ -111,8 +112,10 @@ export class ReplayEngine {
     // The auras count down on the real clock.
     const until = (end = 0) => (end > this.time ? Date.now() + end - this.time : 0);
     usePotionsStore.setState({
-      spots: s.spots,
-      effects: Object.fromEntries(Object.entries(s.effects).map(([id, e]) => [id, { haste: until(e.haste), volatile: until(e.volatile) }])),
+      boxes: s.spots.filter((spot) => spot.available !== false),
+      effects: Object.fromEntries(
+        Object.entries(s.effects).map(([id, e]) => [id, Object.fromEntries(EFFECT_NAMES.map((name) => [name, until(e[name])]))]),
+      ),
     });
   }
 }

@@ -61,7 +61,7 @@ function harness(height: (x: number, z: number) => number = () => 0) {
     { getHeight: height } as unknown as TerrainService,
   );
   const mana = new ManaService();
-  const combat = new CombatService(redis, players, physics, { onDeath: () => false } as any, mana);
+  const combat = new CombatService(redis, players, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
 
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = {

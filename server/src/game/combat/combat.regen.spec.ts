@@ -44,7 +44,7 @@ function harness(list: Player[]) {
     }),
   };
   const players = { getAllPlayersFromRoom: async () => Object.fromEntries(store) };
-  const combat = new CombatService(redis as never, players as never, {} as never, {} as never, {} as never) as any;
+  const combat = new CombatService(redis as never, players as never, {} as never, { takeDuePoison: () => [] } as never, {} as never) as any;
   combat.regenIntervals.set(room, setInterval(() => {}, 1e9).unref()); // as startRegen leaves it
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = { to: (to: string) => ({ emit: (event: string, payload: unknown) => emits.push({ to, event, payload }) }) } as any;

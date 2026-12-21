@@ -14,7 +14,6 @@ import { RainEffect } from "../elements/Rain";
 import { getGraphicsLevel, getRainSettings, getDistanceScale, getFogDensityScale, getViewDistance } from "@/lib/graphicsSettings";
 import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
 import { terrainHeight } from "../../../../shared/terrain";
-import Loot from "../player/Loot";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
 import type { Vegetation } from "@/app/types/types";
 
@@ -198,24 +197,6 @@ const EnhancedRainEffect = memo((props: any) => {
   );
 });
 
-const EnhancedLoot = memo((props: any) => {
-  const { markLoaded, markFailed } = useComponentLogger('Loot');
-
-  useEffect(() => {
-    try {
-      setTimeout(() => markLoaded(), 10);
-    } catch (error) {
-      markFailed(error as Error);
-    }
-  }, [markLoaded, markFailed]);
-
-  return (
-    <ComponentErrorBoundary componentName="Loot">
-      <Loot {...props} />
-    </ComponentErrorBoundary>
-  );
-});
-
 // Main Ground component implementation
 const GroundBase: React.FC<GroundProps> = ({
   children,
@@ -240,7 +221,6 @@ const GroundBase: React.FC<GroundProps> = ({
     'Sky',
     'Mountains',
     'RainEffect',
-    'Loot',
     'Forest', // Uncomment if ForestWrapper is used
   ];
 
@@ -430,16 +410,6 @@ const GroundBase: React.FC<GroundProps> = ({
         area={rain.area}
         center={targetPosition}
         playerCenterRef={playerCenterRef}
-      />
-
-      <EnhancedLoot
-        position={[0, getGroundHeight(0, 0) + 1, 0]}
-        lootType="ammo"
-        playerPosition={new THREE.Vector3(2, 3, 5)}
-        onPickup={() => {
-          console.log("Picked up ammo!");
-        }}
-        pickupDistance={2}
       />
 
 

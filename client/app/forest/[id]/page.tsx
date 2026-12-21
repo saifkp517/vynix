@@ -25,7 +25,8 @@ import RemoteOpponents from '@/components/game-components/opponents/RemoteOppone
 import HitImpact from '@/components/game-components/player/HitImpact';
 import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
 import StompRenderer from '@/components/game-components/stomper/StompRenderer';
-import { PotionFlasks } from '@/components/game-components/potions/PotionFlasks';
+import { PotionBoxes } from '@/components/game-components/potions/PotionBoxes';
+import { PotionStatus } from '@/components/game-components/potions/PotionStatus';
 import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
@@ -322,6 +323,7 @@ const Game: React.FC = () => {
         </div>
       )}
       <ScorePopups />
+      {!gameOver && <PotionStatus />}
       <KillFeedRenderer subscribe={(cb: (list: { id: number; name: string; streak: number }[]) => void) => listenersRef.current.push(cb)} />
       {isReady ? (
         <>
@@ -389,7 +391,7 @@ const Game: React.FC = () => {
                   <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
                   <FireballRenderer />
                   <StompRenderer />
-                  <PotionFlasks />
+                  <PotionBoxes />
                 </Ground>
               </Canvas>
             </div>

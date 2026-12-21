@@ -147,6 +147,10 @@ shape) is the single most common way client and server silently stop talking to 
 | `playerDead`                        | `{ killerSocketId, victimSocketId, killerName, victimName }`          | room                            | `app/forest/[id]/page.tsx`, `opponents/RemoteOpponents.tsx`, `gameInfo/Scoreboard.tsx` |
 | `playerRespawned`                   | `{ id, position }`                                                    | room                            | `gameInfo/GameInfo.tsx`                                                                    |
 | `healthRegen`                       | `{ id, health }`                                                      | healing player only             | `gameInfo/GameInfo.tsx`                                                                    |
+| `potionsState` / `potionsSnapshot` | `{ spots }` (every box); the snapshot also `effects: [{ id, effect, durationMs }]` and replaces what the client had | room at match start / a player joining or asking (`requestPotions`) | `lib/potions` → `potions/PotionBoxes.tsx` |
+| `potionsAdded` / `potionsRemoved` | `{ spots: [{ id, type, x, y, z }] }` / `{ spotIds }` (expired drops) | room | `lib/potions` |
+| `potionTaken` | `{ spotId, playerId, type }` | room | `lib/potions`, pickup sound |
+| `playerEffect` | `{ id, effect: speed\|poison\|invincible\|poisoned, durationMs }` (0 ends it) | room | `lib/potions` → `potions/PotionAura.tsx`, `potions/PotionStatus.tsx` |
 | `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a wizard's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
 | `abilityOnCooldown`                 | `{ remainingMs }`                                                     | caller only                     | (ability UI feedback)                                                                        |
@@ -284,6 +288,21 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
                                                       full health, isDead=false
 'spawnPoint', 'playerRespawned'  ◄────── (after 5s)
 ```
+
+### 5c-1. Potions
+
+Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and timed effects; `CombatService` owns all damage.
+
+- **Drops:** `tryKill` reads the victim's level (before the kill resets their streak) and `PotionsService.onDeath` scatters
+  health and mana boxes on the ground there, and clears the dead player's effects and poison. Drops expire after 20 s.
+- **Map potions:** speed, poison and invincibility are placed at random walkable spots; a taken one reappears elsewhere later
+  (invincibility also first appears 90 s into the match).
+- **Pickup:** every 150 ms, along the path each player moved since the last check, so nobody runs through a box. A box is taken
+  before anything is awaited. Health is added with `healIfAlive`.
+- **Effects:** speed is applied by the client to itself (and by bots on the server). Invincible players are pushed but take no
+  damage. A damaging hit from someone with the poison effect poisons the target; a shield-blocked one doesn't. Poison damage
+  runs on the regen tick (`CombatService.tickPoison`), goes through shields, and sends the victim `healthRegen` rather than
+  `hit`, so there is no impact flash. A poison kill goes to the last poisoner, with no kill-style bonus.
 
 ### 5c-2. Roles
 

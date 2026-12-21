@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { VOLATILE_BLAST_SCALE, VOLATILE_DAMAGE_SCALE } from '../../../../shared/potions';
+import { POISON_DAMAGE } from '../../../../shared/potions';
 import { PotionsService } from './potions.service';
 import { ManaService } from './mana.service';
 import { shieldBlockGain } from '../../../../shared/mana';
@@ -208,6 +208,7 @@ export class CombatService {
   private async tickRegen(roomId: string, server: Server): Promise<void> {
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
     const now = Date.now();
+    await this.tickPoison(roomId, players, server);
     const tick = ++this.regenTickCount;
     let healing = this.healing.get(roomId);
     if (!healing) this.healing.set(roomId, (healing = new Set()));
@@ -253,6 +254,37 @@ export class CombatService {
     this.healing.set(roomId, healingNow);
   }
 
+  /**
+   * The poison damage due now (on the regen tick's beat). It goes through
+   * shields, and a kill is the last poisoner's. The victim hears it as
+   * 'healthRegen', which only sets their health bar: no impact or screen flash.
+   */
+  private async tickPoison(roomId: string, players: Record<string, Player>, server: Server): Promise<void> {
+    // Every write is issued before anything is awaited: whoever leaves after
+    // this is deleted after it, so no ghost player is written back to Redis.
+    const ticks = this.potionsService.takeDuePoison(roomId).flatMap(({ victimId, poison }) => {
+      const player = players[victimId];
+      if (!player || player.isDead || !players[poison.by.id] || this.potionsService.isInvincible(victimId)) return [];
+      const key = this.playerKey(roomId, victimId);
+      const written = Promise.all([
+        this.redisService.hIncrBy(key, 'health', -POISON_DAMAGE),
+        this.redisService.hSet(key, { lastHitAt: String(Date.now()) }),
+      ]);
+      return [{ victimId, poison, player, key, written }];
+    });
+
+    for (const { victimId, poison, player, key, written } of ticks) {
+      const health = Math.max(0, (await written)[0]);
+      this.manaService.noteHit(roomId, victimId);
+      this.noteHit(victimId, poison.by.id);
+      if (!player.isBot) server.to(victimId).emit('healthRegen', { id: victimId, health });
+      server.to(roomId).emit('playerHealthChanged', { id: victimId, health });
+      if (health <= 0) {
+        await this.tryKill({ key, roomId, playerId: victimId, player, shooter: poison.by, server, style: null });
+      }
+    }
+  }
+
   /** Players regenerating right now, for someone joining mid-match. */
   healingIn(roomId: string): string[] {
     return [...(this.healing.get(roomId) ?? [])];
@@ -281,7 +313,7 @@ export class CombatService {
   }
 
   /**
-   * Applies a blast at `center` (a fireball detonating, a volatile flask, a stomp):
+   * Applies a blast at `center` (a fireball detonating or a stomp):
    * damage and knockback to every player inside its radius (EXPLOSION_RADIUS, scaled),
    * and the events that go with them.
    *
@@ -291,6 +323,8 @@ export class CombatService {
    *   reached them).
    * - A raised shield facing the blast absorbs both damage and knockback and
    *   tells its owner with `hitBlocked`.
+   * - An invincible player is pushed but takes no damage and isn't poisoned.
+   * - A damaging hit from someone with the poison potion poisons the target.
    * - `directTargetId` is the player the fireball itself struck; they take the
    *   direct-hit bonus.
    */
@@ -301,13 +335,13 @@ export class CombatService {
     directTargetId: string | null;
     server: Server;
     players?: Record<string, Player>;
-    /** Overrides the caster's level blast size (volatile flask: 3x). */
+    /** Overrides the caster's level blast size (stomps have their own). */
     radiusScale?: number;
     /** Multiplies the blast size on top of that (a fireball that flew far). */
     reach?: number;
     /** Multiplies the damage on top of the level's (less for a fireball that flew far). */
     power?: number;
-    /** Overrides the caster's level damage multiplier (volatile flask: 2x). */
+    /** Overrides the caster's level damage multiplier (stomps have their own). */
     damageScale?: number;
     /** Damage by distance, 0 (centre) to 1 (edge of the blast), before levels; absent for the fireball's own. */
     baseDamage?: (fraction: number) => number;
@@ -315,9 +349,7 @@ export class CombatService {
     throughCover?: boolean;
     /** The caster isn't pushed (a stomper stays planted). */
     sparesCaster?: boolean;
-    /** Shields don't help (volatile flask). */
-    ignoreShields?: boolean;
-    /** How a kill by this blast scores; absent for volatile blasts. */
+    /** How a kill by this blast scores. */
     killStyle?: KillStyle;
   }): Promise<ExplosionResult> {
     const { roomId, caster, center, directTargetId, server } = params;
@@ -352,7 +384,7 @@ export class CombatService {
         : explosionDamage(scaledDistance) + (isDirect ? EXPLOSION_DIRECT_HIT_BONUS : 0);
       const damage = Math.round(base * damageScale);
 
-      if (!params.ignoreShields && playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
+      if (playerId !== caster.id && player.shieldUp && shieldBlocks(player.position, player.cameraDirection, center)) {
         result.blocked.push(playerId);
         server.to(playerId).emit('hitBlocked', { rayOrigin: center });
         // Everyone sees that shield flash; the caster also gets a "blocked" marker.
@@ -364,6 +396,7 @@ export class CombatService {
       result.knockbacks.push({ id: playerId, impulse: knockbackImpulse(center, targetCenter, radiusScale) });
 
       if (playerId === caster.id) continue; // no self-damage
+      if (this.potionsService.isInvincible(playerId)) continue;
 
       result.hits.push({ id: playerId, damage });
     }
@@ -387,6 +420,8 @@ export class CombatService {
       server.to(playerId).emit('hit', { rayOrigin: center, health: newHealth });
       server.to(roomId).emit('playerHitReaction', { targetId: playerId });
       server.to(roomId).emit('playerHealthChanged', { id: playerId, health: newHealth });
+
+      if (newHealth > 0 && damage > 0) this.potionsService.poisonOnHit(roomId, playerId, caster, server);
 
       const killed =
         newHealth <= 0 &&
@@ -436,7 +471,7 @@ export class CombatService {
     key: string;
     roomId: string;
     playerId: string;
-    player: { username: string };
+    player: Pick<Player, 'username' | 'position'>;
     shooter: ShooterIdentity;
     style: KillStyle | null;
     server: Server;
@@ -456,9 +491,11 @@ export class CombatService {
       // Scoring, decided before anything changes: whether the victim was #1
       // and level 3, the kill's style, and who gets an assist.
       const room = await this.playersService.getAllPlayersFromRoom(roomId);
+      // Read before recordKill resets the victim's streak: it also sizes their drop.
+      const victimLevel = this.levelOf(playerId);
       const bonuses = killBonuses({
         king: this.kings.get(roomId) === playerId,
-        victimLevel: this.levelOf(playerId),
+        victimLevel,
         style,
       });
       const killPoints = pointsFor(bonuses);
@@ -523,42 +560,12 @@ export class CombatService {
       }
 
       this.recordKill(roomId, shooter, playerId, player.username, server);
+      this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
       await this.updateKing(roomId, server);
-
-      // Volatile flask: the dead player blows up where they fell, hurting
-      // (and pushing) everyone around them, their killer included.
-      if (this.potionsService.onDeath(roomId, playerId, server)) {
-        void this.volatileBlast(roomId, playerId, player.username, server);
-      }
       this.scheduleRespawn(key, roomId, playerId, server);
       return true;
     }
     return false;
-  }
-
-  private async volatileBlast(roomId: string, playerId: string, username: string, server: Server): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
-    const self = players[playerId];
-    if (!self) return;
-    const center = self.position.clone().setY(self.position.y - PLAYER_HITBOX_Y_OFFSET);
-    const result = await this.resolveExplosion({
-      roomId,
-      caster: { id: playerId, username, isBot: self.isBot },
-      center,
-      directTargetId: null,
-      server,
-      players,
-      radiusScale: VOLATILE_BLAST_SCALE,
-      damageScale: VOLATILE_DAMAGE_SCALE,
-      ignoreShields: true,
-    });
-    server.to(roomId).emit('fireballExploded', {
-      id: `volatile-${playerId}-${Date.now()}`,
-      point: { x: center.x, y: center.y, z: center.z },
-      hits: result.hits,
-      volatile: true,
-      radiusScale: VOLATILE_BLAST_SCALE,
-    });
   }
 
   private scheduleRespawn(

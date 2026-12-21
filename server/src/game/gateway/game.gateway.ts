@@ -195,7 +195,7 @@ export class GameGateway
         this.fireballService.forgetCaster(socketId);
         this.stompService.forgetPlayer(socketId);
         this.combatService.forgetPlayer(socketId, this.server);
-        this.potionsService.forgetPlayer(socketId);
+        this.potionsService.forgetPlayer(socketId, this.server);
         this.manaService.forgetPlayer(socketId);
     }
 
@@ -238,7 +238,7 @@ export class GameGateway
         socket.emit('pong-check', clientTime);
     }
 
-    // The game page asks once it is listening: the flasks and active effects
+    // The game page asks once it is listening: the potion boxes and active effects
     // (the room-start broadcast can arrive before the page mounts).
     @SubscribeMessage('requestPotions')
     async handleRequestPotions(@ConnectedSocket() socket: PlayerSocket) {
@@ -660,7 +660,7 @@ export class GameGateway
         // Account ids stay on the server; undefined fields aren't sent.
         for (const player of Object.values(roomPlayers)) player.accountId = undefined;
         socket.emit('roomSnapshot', { roomPlayers });
-        // Potion flasks and active potion effects in the room.
+        // Potion boxes and active potion effects in the room.
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
         // Streak levels of players already in the room (rune rings, fireball colours).
         for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {

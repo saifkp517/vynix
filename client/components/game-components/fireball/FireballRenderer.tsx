@@ -251,9 +251,8 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
     while (explosionsPending() > 0) {
       const e = takeExplosion();
       if (e) {
-        // Volatile flask blasts are red and use their own (3x) size.
-        const level = e.radiusScale ? 3 : levelOf(e.casterId);
-        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, (e.radiusScale || LEVEL_BLAST_RADIUS[level]) * e.reach);
+        const level = levelOf(e.casterId);
+        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, LEVEL_BLAST_RADIUS[level] * e.reach);
       }
     }
 
