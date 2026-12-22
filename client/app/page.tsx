@@ -29,6 +29,8 @@ import {
   DEFAULT_RESOLUTION,
   getRenderResolution,
   setRenderResolution,
+  getAntialias,
+  setAntialias,
 } from "@/lib/graphicsSettings";
 import { markTutorialSeen, takeFindMatch, tutorialSeen } from "@/lib/tutorial/progress";
 
@@ -123,15 +125,22 @@ function GameLoadoutMenuInner() {
   const [graphicsLevel, setGraphicsLevelState] = useState(DEFAULT_GRAPHICS_LEVEL);
 
   const [resolution, setResolutionState] = useState(DEFAULT_RESOLUTION);
+  const [antialias, setAntialiasState] = useState(false);
 
   useEffect(() => {
     setGraphicsLevelState(getGraphicsLevel());
     setResolutionState(getRenderResolution());
+    setAntialiasState(getAntialias());
   }, []);
 
   const handleResolutionChange = (r: number) => {
     setResolutionState(r);
     setRenderResolution(r);
+  };
+
+  const handleAntialiasChange = (on: boolean) => {
+    setAntialiasState(on);
+    setAntialias(on);
   };
 
   const handleGraphicsLevelChange = (level: number) => {
@@ -201,6 +210,8 @@ function GameLoadoutMenuInner() {
                 onChange={handleGraphicsLevelChange}
                 resolution={resolution}
                 onResolutionChange={handleResolutionChange}
+                antialias={antialias}
+                onAntialiasChange={handleAntialiasChange}
                 onClose={() => setShowSettings(false)}
               />
             </motion.div>
@@ -502,12 +513,16 @@ function GraphicsSettingsCard({
   onChange,
   resolution,
   onResolutionChange,
+  antialias,
+  onAntialiasChange,
   onClose,
 }: {
   level: number;
   onChange: (level: number) => void;
   resolution: number;
   onResolutionChange: (r: number) => void;
+  antialias: boolean;
+  onAntialiasChange: (on: boolean) => void;
   onClose: () => void;
 }) {
   const resIndex = Math.max(0, RESOLUTION_STEPS.indexOf(resolution));
@@ -576,6 +591,13 @@ function GraphicsSettingsCard({
           value={`${Math.round(resolution * 100)}%`}
           fill={resIndex / (RESOLUTION_STEPS.length - 1)}
           onStep={stepResolution}
+        />
+        <SettingRow
+          label="Anti-Aliasing"
+          value={antialias ? "On" : "Off"}
+          fill={antialias ? 1 : 0}
+          onStep={(delta) => onAntialiasChange(delta > 0)}
+          hint="Smooth edges, for some extra GPU work"
         />
       </div>
 

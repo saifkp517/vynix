@@ -9,7 +9,7 @@ import type { Vegetation } from '@/app/types/types';
 import type { ArenaStage } from '@/hooks/useArenaStage';
 import type { UseArenaSocket } from '@/hooks/useArenaSocket';
 import { arenaSocket } from '@/lib/arenaSocket';
-import { getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
+import { getAntialias, getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
 
 import Player from './player/TPP';
 import Ground, { useGroundHeight } from './ground/Ground';
@@ -93,6 +93,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
   }, [handlePlayerCenterUpdate, roomId]);
 
   const dpr = useMemo(() => getRenderResolution(), []);
+  const antialias = useMemo(() => getAntialias(), []);
   const viewDistance = useMemo(() => getViewDistance(getGraphicsLevel()), []);
   const groundProps = useMemo(() => ({
     playerCenterRef,
@@ -112,7 +113,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
       <div style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, transform: `scale(${scaleTransform})`, transformOrigin: 'center center' }}>
         <Canvas
           gl={{
-            antialias: false,
+            antialias,
             alpha: true,
             powerPreference: 'high-performance',
             preserveDrawingBuffer: false,
@@ -121,7 +122,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
           }}
           dpr={dpr}
           frameloop={paused ? 'demand' : 'always'}
-          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
+          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: antialias ? 'auto' : 'pixelated' }}
           camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
         >
           <ambientLight intensity={0.5} />

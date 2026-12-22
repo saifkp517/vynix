@@ -45,6 +45,20 @@ export function setRenderResolution(r: number): void {
   window.localStorage.setItem(RESOLUTION_KEY, String(snapResolution(r)));
 }
 
+// Anti-aliasing (smooth edges), stored on its own. Off unless switched on: it
+// costs GPU time. Fixed when the canvas is created, so it applies next match.
+const ANTIALIAS_KEY = "antialias";
+
+export function getAntialias(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.localStorage.getItem(ANTIALIAS_KEY) === "1";
+}
+
+export function setAntialias(on: boolean): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(ANTIALIAS_KEY, on ? "1" : "0");
+}
+
 // Draw distance multiplier per quality level (Medium = 1, the old fixed reach).
 // Higher levels build fine terrain and load trees further out, so the edge
 // where things appear sits deeper in the fog.
