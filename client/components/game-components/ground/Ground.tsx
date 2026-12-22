@@ -1,17 +1,15 @@
-// Terrain + drifting forest. forestTarget comes from useRoomStore
-// (written by useArenaSocket's 'updateForest' handler); no socket import.
+// Terrain, forest, sky and lights; no socket import.
 // The ground itself is the faceted low-poly chunk mesh in TerrainMesh.tsx,
 // built from the height function shared with the server (shared/terrain.ts).
-import { useFrame, useThree } from "@react-three/fiber";
+import { useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Forest } from "../forest/ForestGenerator";
-import { useRoomStore } from "@/hooks/useRoomStore";
-import { Sky } from "@react-three/drei";
+import { GradientSky } from "../elements/Sky";
 import { Mountains } from "../elements/Mountains";
-import { RainEffect } from "../elements/Rain";
-import { getGraphicsLevel, getRainSettings, getDistanceScale, getFogDensityScale, getViewDistance } from "@/lib/graphicsSettings";
+import { BlobShadows } from "../player/BlobShadows";
+import { getGraphicsLevel, getDistanceScale, getFogDensityScale } from "@/lib/graphicsSettings";
 import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
 import { terrainHeight } from "../../../../shared/terrain";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
@@ -75,13 +73,6 @@ class ComponentErrorBoundary extends React.Component<
     return this.props.children;
   }
 }
-
-/** Keeps its children centred on the camera (the sky box). */
-const FollowCamera: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ camera }) => ref.current?.position.copy(camera.position));
-  return <group ref={ref}>{children}</group>;
-};
 
 // Ground Height Context
 type GroundHeightContextType = {
@@ -161,7 +152,7 @@ const EnhancedMountains = memo(({ addObstacleRef }: { addObstacleRef: (ref: THRE
   );
 });
 
-const EnhancedSky = memo((props: any) => {
+const EnhancedSky = memo((props: { horizon: string }) => {
   const { markLoaded, markFailed } = useComponentLogger('Sky');
 
   useEffect(() => {
@@ -174,25 +165,7 @@ const EnhancedSky = memo((props: any) => {
 
   return (
     <ComponentErrorBoundary componentName="Sky">
-      <Sky {...props} />
-    </ComponentErrorBoundary>
-  );
-});
-
-const EnhancedRainEffect = memo((props: any) => {
-  const { markLoaded, markFailed } = useComponentLogger('RainEffect');
-
-  useEffect(() => {
-    try {
-      setTimeout(() => markLoaded(), 40);
-    } catch (error) {
-      markFailed(error as Error);
-    }
-  }, [markLoaded, markFailed]);
-
-  return (
-    <ComponentErrorBoundary componentName="RainEffect">
-      <RainEffect {...props} />
+      <GradientSky {...props} />
     </ComponentErrorBoundary>
   );
 });
@@ -202,7 +175,7 @@ const GroundBase: React.FC<GroundProps> = ({
   children,
   fogDistance = 25,
   vegetationPositions,
-  fogColor = "#b9d3ea",
+  fogColor = "#B5CFCB", // soft blue-green haze; the sky's horizon takes it too
   addObstacleRef,
   removeObstacleRef,
   playerCenterRef,
@@ -220,7 +193,6 @@ const GroundBase: React.FC<GroundProps> = ({
     'Terrain Deformation',
     'Sky',
     'Mountains',
-    'RainEffect',
     'Forest', // Uncomment if ForestWrapper is used
   ];
 
@@ -273,12 +245,6 @@ const GroundBase: React.FC<GroundProps> = ({
 
 
   const { scene } = useThree();
-  // Server-pushed via 'updateForest'; useArenaSocket writes it into the store.
-  const targetPosition = useRoomStore((s) => s.forestTarget);
-  const rain = useMemo(
-    () => getRainSettings(getGraphicsLevel(), window.matchMedia('(pointer: coarse)').matches),
-    []
-  );
   const initializedRef = useRef(false);
   const isTouch = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
   const terrainQuality = useMemo(
@@ -328,7 +294,8 @@ const GroundBase: React.FC<GroundProps> = ({
   }, []);
 
   const sunMeshRef = useRef<THREE.Mesh>(null);
-  const sunPosition = useMemo(() => new THREE.Vector3(260, 520, 180), []);
+  // Late afternoon: low enough to light the trunks' sides.
+  const sunPosition = useMemo(() => new THREE.Vector3(310, 310, 240), []);
 
   // Forest props
   const forestProps = useMemo(() => ({
@@ -364,54 +331,36 @@ const GroundBase: React.FC<GroundProps> = ({
 
   return (
     <GroundHeightContext.Provider value={groundHeightContextValue}>
-      {/* Sky: a box that follows the camera, sized to fit inside the camera's
-          view distance (its corners are sqrt(3) x its half-size away). */}
-      <FollowCamera>
-      <EnhancedSky
-        distance={getViewDistance(getGraphicsLevel()) * 0.55}
-        sunPosition={sunPosition}
-        inclination={0.6}
-        azimuth={0.25}
-        turbidity={10}
-        rayleigh={3}
-        mieCoefficient={0.005}
-        mieDirectionalG={0.7}
-      />
-      </FollowCamera>
+      <EnhancedSky horizon={fogColor} />
 
       <EnhancedMountains addObstacleRef={addObstacleRef} />
 
       {/* Terrain: faceted low-poly chunks around the player */}
-      <TerrainMesh playerCenterRef={playerCenterRef} quality={terrainQuality} onReady={onTerrainReady} />
+      <TerrainMesh
+        playerCenterRef={playerCenterRef}
+        quality={terrainQuality}
+        onReady={onTerrainReady}
+        trees={vegetationPositions}
+      />
 
-      {/* Lighting */}
+      <BlobShadows />
+
+      {/* Lighting: a warm low sun, cool fill from above */}
       <directionalLight
         position={sunPosition}
-        intensity={2.2}
+        intensity={2.8}
         castShadow
-        color="#fff3dc"
+        color="#ffd9a8"
       >
         <orthographicCamera attach="shadow-camera" args={[-100, 100, 100, -100, 0.1, 200]} />
       </directionalLight>
 
       <hemisphereLight
-        args={["#e8f4ff", "#a8c48a", 0.8]}
+        args={["#bcd4f5", "#c2cda4", 2.2]}
         position={[0, 200, 0]}
       />
 
       
-
-      {/* Enhanced Rain Effect */}
-      <EnhancedRainEffect
-        count={rain.count}
-        size={0.3}
-        color="#A9CCE3"
-        intensity={8}
-        area={rain.area}
-        center={targetPosition}
-        playerCenterRef={playerCenterRef}
-      />
-
 
       {/* Enhanced Forest */}
       {vegetationPositions ? (

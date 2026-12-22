@@ -3,6 +3,7 @@
 import type { RefObject } from 'react';
 import { Vector3, type Mesh, type MeshStandardMaterial } from 'three';
 import { PLAYER_RADIUS } from '@/types/types';
+import { trackBlobShadow } from './BlobShadows';
 
 const SKIN = 'skyblue';
 const BAND = '#1e5a8a';
@@ -22,7 +23,13 @@ export function rollBall(ball: Mesh, dx: number, dz: number, parentYaw = 0) {
   ball.rotateOnWorldAxis(axis, distance / PLAYER_RADIUS);
 }
 
-export function PlayerBall({ ref, y = 0, visible = true }: { ref?: RefObject<Mesh | null>; y?: number; visible?: boolean }) {
+export function PlayerBall({ ref, y = 0, visible = true, deadRef }: {
+  ref?: RefObject<Mesh | null>;
+  y?: number;
+  visible?: boolean;
+  /** For a body that stays visible when dead: no ground shadow while true. */
+  deadRef?: RefObject<boolean>;
+}) {
   return (
     <mesh ref={ref} position={[0, y, 0]} visible={visible}>
       <sphereGeometry args={[PLAYER_RADIUS]} />
@@ -35,6 +42,7 @@ export function PlayerBall({ ref, y = 0, visible = true }: { ref?: RefObject<Mes
         <torusGeometry args={[PLAYER_RADIUS * 1.005, 0.07, 6, 28]} />
         <meshBasicMaterial color={BAND} />
       </mesh>
+      <object3D ref={trackBlobShadow} userData={{ deadRef }} />
     </mesh>
   );
 }

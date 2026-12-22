@@ -1,6 +1,6 @@
 // Graphics quality is a single 1-5 level stored in localStorage. It sets how
-// far the world is drawn (terrain detail, tree bubble) and rain. Render
-// resolution is a separate setting (below).
+// far the world is drawn (terrain detail, tree bubble). Render resolution is a
+// separate setting (below).
 export const MIN_GRAPHICS_LEVEL = 1;
 export const MAX_GRAPHICS_LEVEL = 5;
 export const DEFAULT_GRAPHICS_LEVEL = 5;
@@ -90,13 +90,4 @@ export function getTreeRadius(isTouch: boolean, level: number = getGraphicsLevel
 // range at all times so nothing visibly pops in.
 export function getTreeRefreshDistance(radius: number): number {
   return radius / 3;
-}
-
-// Rain: off at the lowest level; phones get fewer drops over a smaller area
-// (the fog hides drops past ~60-75 units anyway).
-export function getRainSettings(level: number, isTouch: boolean): { count: number; area: number } {
-  if (clampLevel(level) === MIN_GRAPHICS_LEVEL) return { count: 0, area: 0 };
-  // Phones keep desktop's drop density (500 over a 300-wide square) over a
-  // 120-wide square: 500 * (120/300)^2 = 80 drops.
-  return isTouch ? { count: 80, area: 120 } : { count: 500, area: 300 };
 }

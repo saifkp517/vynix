@@ -361,7 +361,6 @@ const Game: React.FC = () => {
                 camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
               >
                 <ambientLight intensity={0.5} />
-                <pointLight position={[10, 10, 10]} intensity={1} />
                 <Ground {...groundProps}>
                   {/* Unmounted at game over: it re-captures the mouse on any click */}
                   {!gameOver && !isTouch && <PointerLockControls ref={controlsRef} />}

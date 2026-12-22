@@ -17,10 +17,6 @@ import {
     TRUNK_TOP_RADIUS,
 } from '../../../../shared/treeConstants';
 
-function rgba(r: number, g: number, b: number, a: number): string {
-    return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${a})`;
-}
-
 /**
  * A tree's `canopyHeightOffset` (added here, in the same baseScale units) is
  * baked in by generateTreePos.ts, not derived here. It used to be a per-tree
@@ -151,48 +147,21 @@ export const TreeVisual: React.FC<{
         return Math.sin(dot) * 43758.5453 % 1;
     }
 
-    // Rich, realistic materials
+    // Flat-shaded Lambert, no textures: the facets are the detail. The colours
+    // are picked by how they render under Ground's lights and ACES tone mapping,
+    // which is not the hex written here.
     const materials = useMemo(() => {
-        // Bark texture for the trunk - deep brown with texture
-        const barkTexture = createBarkTexture();
-        const trunkMaterial = new THREE.MeshStandardMaterial({
-            color: '#5D4037',
-            roughness: 0.9,
-            metalness: 0.1,
-            map: barkTexture,
-            normalScale: new THREE.Vector2(1, 1),
-            bumpScale: 0.6,
-        });
+        const trunkMaterial = new THREE.MeshLambertMaterial({ color: '#6c5346', flatShading: true });
 
         // Aerial roots material - slightly lighter
-        const rootMaterial = new THREE.MeshStandardMaterial({
-            color: '#6D4C41',
-            roughness: 0.85,
-            metalness: 0.05,
-            map: barkTexture,
-            normalScale: new THREE.Vector2(0.8, 0.8),
-        });
+        const rootMaterial = new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true });
 
         // Top canopy (crown cluster) material
-        const canopyBaseMaterial = new THREE.MeshStandardMaterial({
-            color: '#1B5E20',
-            roughness: 0.8,
-            metalness: 0.0,
-            flatShading: false,
-        });
+        const canopyBaseMaterial = new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true });
 
-        // Bottom canopy plate — the one standable/collidable layer. It was
-        // previously the exact same color (#1B5E20) as the non-standable
-        // crown base above it, so there was no visual way to tell which
-        // canopy a player could actually land on. Distinct lighter green
-        // tone (vs. the crown's darker greens above) so it still reads as
-        // "platform" without looking out of place among foliage.
-        const plateMaterial = new THREE.MeshStandardMaterial({
-            color: '#1F5A3A',
-            roughness: 0.85,
-            metalness: 0.0,
-            flatShading: false,
-        });
+        // Bottom canopy plate, the wide layer: a touch lighter than the crown so
+        // the two still read apart. Both get a per-tree tint (canopyTint).
+        const plateMaterial = new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true });
 
         return {
             trunkMaterial,
@@ -201,49 +170,6 @@ export const TreeVisual: React.FC<{
             plateMaterial
         };
     }, []);
-
-    // Create procedural bark texture
-    function createBarkTexture() {
-        const canvas = document.createElement('canvas');
-        canvas.width = 256;
-        canvas.height = 256;
-        const ctx = canvas.getContext('2d');
-
-        // Base color
-        if (ctx) {
-            ctx.fillStyle = '#5D4037';
-            ctx.fillRect(0, 0, 256, 256);
-        }
-
-        if (ctx) {
-            // Create vertical striations
-            for (let i = 0; i < 40; i++) {
-                const x = Math.random() * 256;
-                const width = 2 + Math.random() * 8;
-                const height = 50 + Math.random() * 200;
-                const y = Math.random() * (256 - height);
-
-                ctx.fillStyle = `rgba(${60 + Math.random() * 40}, ${40 + Math.random() * 25}, ${30 + Math.random() * 15}, 0.7)`;
-                ctx.fillRect(x, y, width, height);
-            }
-
-            // Add some horizontal cracks
-            for (let i = 0; i < 30; i++) {
-                const y = Math.random() * 256;
-                const width = 20 + Math.random() * 80;
-                const height = 1 + Math.random() * 3;
-                const x = Math.random() * (256 - width);
-
-                ctx.fillStyle = rgba(30, 20, 10, 0.8);
-                ctx.fillRect(x, y, width, height);
-            }
-        }
-
-        const texture = new THREE.CanvasTexture(canvas);
-        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-        texture.repeat.set(2, 4);
-        return texture;
-    }
 
     // Group the bubble's trees into square world-space cells. Each tree lands
     // in exactly one cell (floor of its x/z), so chunking never drops or
@@ -320,6 +246,18 @@ function seedFromPosition(x: number, z: number): number {
     return (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
 }
 
+/**
+ * A tree's green: multiplies its canopy materials, leaning yellow or blue and a
+ * little lighter or darker. From the position only, so it is the same after any
+ * rebuild and on the near and far versions.
+ */
+function canopyTint(x: number, z: number, out: THREE.Color): THREE.Color {
+    const rand = mulberry32(seedFromPosition(x, z) ^ 0x51f0);
+    const hue = rand() - 0.5;
+    const light = 0.92 + rand() * 0.18;
+    return out.setRGB(light * (1 + hue * 0.25), light, light * (1 - hue * 0.25));
+}
+
 type TreeGeometries = {
     mainTrunk: THREE.BufferGeometry;
     aerialRoot: THREE.BufferGeometry;
@@ -379,6 +317,7 @@ const TreeChunk: React.FC<{
         far.visible = !g.visible && d2 < TREE_DRAW_DISTANCE * TREE_DRAW_DISTANCE;
     });
     const dummy = useMemo(() => new THREE.Object3D(), []);
+    const tint = useMemo(() => new THREE.Color(), []);
 
     // No wind-sway animation on either canopy layer: both are solid,
     // collidable objects (see TreeColliders), placed once and never moved.
@@ -461,6 +400,9 @@ const TreeChunk: React.FC<{
             );
             dummy.updateMatrix();
             top.setMatrixAt(i, dummy.matrix);
+
+            canopyTint(position[0], position[2], tint);
+            for (const mesh of [top, plate, farTopRef.current, farPlateRef.current]) mesh?.setColorAt(i, tint);
         });
 
         // Update all instance matrices, then recompute bounds so frustum
@@ -480,10 +422,11 @@ const TreeChunk: React.FC<{
         const meshes = [trunk, top, plate, ...(roots ? [roots] : []), ...farMeshes];
         for (const mesh of meshes) {
             mesh.instanceMatrix.needsUpdate = true;
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
             mesh.computeBoundingBox();
             mesh.computeBoundingSphere();
         }
-    }, [positions, showRoots, geometry, getGroundHeight, dummy]);
+    }, [positions, showRoots, geometry, getGroundHeight, dummy, tint]);
 
     return (
         <group>

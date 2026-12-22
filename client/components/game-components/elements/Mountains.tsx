@@ -104,23 +104,10 @@ export const Mountains = ({
   
   // Create mountain materials with more natural coloring
   const mountainMaterial = useMemo(() => {
-    return new THREE.MeshStandardMaterial({
+    return new THREE.MeshLambertMaterial({
       color: 0x5a6352, // More natural greenish-gray mountain color
-      roughness: 0.9,
-      metalness: 0.1,
       side: THREE.DoubleSide,
       flatShading: true,
-      vertexColors: false
-    });
-  }, []);
-
-  // Snow cap material
-  const snowMaterial = useMemo(() => {
-    return new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.7,
-      metalness: 0.1,
-      flatShading: true
     });
   }, []);
   

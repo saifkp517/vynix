@@ -895,7 +895,7 @@ const Player: React.FC<PlayerProps> = ({
     return (
         <>
             <group ref={playerRef} position={playerPosition.current}>
-                <PlayerBall ref={ballRef} y={-1.5} />
+                <PlayerBall ref={ballRef} y={-1.5} deadRef={playerDeadRef} />
                 {/* Streak level runes; outside the ball so they don't roll with it. */}
                 <group position={[0, -1.5, 0]}>
                     <RuneAura playerId={userId ?? ''} />
