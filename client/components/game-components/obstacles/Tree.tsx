@@ -81,11 +81,11 @@ export const TreeVisual: React.FC<{
         return {
             mainTrunk,
             aerialRoot,
-            topCanopy,
-            canopyPlate,
+            topCanopy: shadeFacets(topCanopy, 1),
+            canopyPlate: shadeFacets(canopyPlate, 2),
             farTrunk,
-            farTopCanopy,
-            farCanopyPlate,
+            farTopCanopy: shadeFacets(farTopCanopy, 3),
+            farCanopyPlate: shadeFacets(farCanopyPlate, 4),
         };
     }, []);
 
@@ -157,11 +157,11 @@ export const TreeVisual: React.FC<{
         const rootMaterial = new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true });
 
         // Top canopy (crown cluster) material
-        const canopyBaseMaterial = new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true });
+        const canopyBaseMaterial = new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true, vertexColors: true });
 
         // Bottom canopy plate, the wide layer: a touch lighter than the crown so
         // the two still read apart. Both get a per-tree tint (canopyTint).
-        const plateMaterial = new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true });
+        const plateMaterial = new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true, vertexColors: true });
 
         return {
             trunkMaterial,
@@ -244,6 +244,28 @@ function mulberry32(seed: number): () => number {
 
 function seedFromPosition(x: number, z: number): number {
     return (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+}
+
+/**
+ * Gives every triangle its own brightness, as vertex colours. Strong on the
+ * underside, which only gets even bounce light and would otherwise read as one
+ * flat ceiling; faint on top, where the sun already picks the facets out.
+ */
+function shadeFacets(source: THREE.BufferGeometry, seed: number): THREE.BufferGeometry {
+    const geometry = source.index ? source.toNonIndexed() : source;
+    const position = geometry.attributes.position;
+    const colours = new Float32Array(position.count * 3);
+    const rand = mulberry32(seed);
+    const triangle = new THREE.Triangle();
+    const normal = new THREE.Vector3();
+    for (let i = 0; i < position.count; i += 3) {
+        triangle.setFromAttributeAndIndices(position, i, i + 1, i + 2);
+        const under = triangle.getNormal(normal).y < 0;
+        const shade = 1 + (rand() - 0.5) * (under ? 0.6 : 0.12);
+        colours.fill(shade, i * 3, i * 3 + 9);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+    return geometry;
 }
 
 /**
