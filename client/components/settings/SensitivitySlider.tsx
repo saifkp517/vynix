@@ -12,7 +12,8 @@ import {
   type SensitivityKind,
 } from '@/lib/controlSettings';
 
-export function SensitivitySlider({ kind, label }: { kind: SensitivityKind; label: string }) {
+/** `roomy`: the menu's version, with full-size touch targets. */
+export function SensitivitySlider({ kind, label, roomy }: { kind: SensitivityKind; label: string; roomy?: boolean }) {
   const [value, setValue] = useState(DEFAULT_SENSITIVITY);
 
   // Read after mount: localStorage doesn't exist during SSR.
@@ -23,7 +24,7 @@ export function SensitivitySlider({ kind, label }: { kind: SensitivityKind; labe
   const fill = ((value - MIN_SENSITIVITY) / (MAX_SENSITIVITY - MIN_SENSITIVITY)) * 100;
 
   return (
-    <div className="px-6 py-3">
+    <div className={roomy ? "px-1 py-3 short:py-0.5" : "px-6 py-3"}>
       <div className="flex items-baseline justify-between mb-2">
         <label htmlFor={`sens-${kind}`} className="text-sm text-white font-medium">
           {label}
@@ -38,7 +39,7 @@ export function SensitivitySlider({ kind, label }: { kind: SensitivityKind; labe
         step={SENSITIVITY_STEP}
         value={value}
         onChange={(e) => setValue(setSensitivity(kind, Number(e.target.value)))}
-        className="sens-range w-full h-8 cursor-pointer appearance-none bg-transparent"
+        className={`sens-range w-full cursor-pointer appearance-none bg-transparent ${roomy ? "h-11" : "h-8"}`}
         style={{
           touchAction: 'pan-y',
           background: `linear-gradient(to right, rgb(52 211 153) ${fill}%, rgba(255,255,255,0.15) ${fill}%) center / 100% 6px no-repeat`,
@@ -48,7 +49,7 @@ export function SensitivitySlider({ kind, label }: { kind: SensitivityKind; labe
         <span>{MIN_SENSITIVITY}x</span>
         <button
           type="button"
-          className="text-neutral-400 underline-offset-2 hover:underline"
+          className={`text-neutral-400 underline-offset-2 hover:underline ${roomy ? "min-h-11 min-w-11 text-xs short:min-h-9" : ""}`}
           onClick={() => setValue(setSensitivity(kind, DEFAULT_SENSITIVITY))}
         >
           reset

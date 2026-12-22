@@ -73,3 +73,24 @@ export const login = (username: string, password: string) =>
   request<Session>("POST", "login", { username, password });
 export const logout = () => request<null>("POST", "logout");
 export const fetchMe = () => request<{ account: Account }>("GET", "me");
+
+/** One saved match. Kills and so on are added up if it was left and rejoined. */
+export interface MatchRecord {
+  matchId: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  /** 0 if the player left before time ran out. */
+  finished: number;
+  endedAt: number;
+}
+
+export interface MyStats {
+  /** Over every match, not only the `recent` ones. */
+  totals: { matches: number; kills: number; deaths: number; assists: number; bestScore: number };
+  /** Newest first, at most 50. */
+  recent: MatchRecord[];
+}
+
+export const fetchMyStats = () => request<MyStats>("GET", "me/stats");

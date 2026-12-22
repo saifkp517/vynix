@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Backdrop } from "@/components/menu/Frame";
+import { BAR, PANEL, PRIMARY } from "@/components/menu/theme";
 import type { MatchLost } from "@/hooks/useMatchLost";
 
 const REDIRECT_SECONDS = 5;
@@ -19,21 +21,19 @@ export default function MatchLostScreen({ lost, onExit }: { lost: MatchLost; onE
   }, [seconds, onExit]);
 
   return (
-    <div className="flex h-[100svh] w-full items-center justify-center bg-neutral-950 px-6 text-center">
-      <div className="max-w-sm">
-        <div role="alert">
-          <h1 className="font-display text-2xl font-medium text-white">{lost.title}</h1>
+    <div className="fixed inset-0 flex flex-col items-center gap-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] font-sans text-white sm:pb-[max(1.875rem,env(safe-area-inset-bottom))] sm:short:pb-2">
+      <Backdrop />
+      <div className="relative m-auto max-w-sm">
+        <div role="alert" className={`${PANEL} px-6 py-6 text-center`}>
+          <h1 className="font-display text-2xl font-medium">{lost.title}</h1>
           <p className="mt-2 text-sm text-neutral-300">{lost.detail}</p>
         </div>
-        <p className="mt-6 text-sm tabular-nums text-neutral-400">
+        <p className="mt-4 text-center text-sm tabular-nums text-neutral-300">
           Returning to the lobby{seconds > 0 ? ` in ${seconds}…` : "…"}
         </p>
-        <button
-          type="button"
-          autoFocus
-          onClick={onExit}
-          className="mt-4 rounded-full bg-gradient-to-r from-emerald-400 to-teal-300 px-6 py-3 font-display text-sm font-semibold text-emerald-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-        >
+      </div>
+      <div className={`${BAR} relative`}>
+        <button type="button" autoFocus onClick={onExit} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>
           Back to lobby
         </button>
       </div>
