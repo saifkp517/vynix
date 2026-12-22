@@ -213,14 +213,34 @@ export class AccountsService implements OnModuleDestroy {
     }
   }
 
-  /** An account's saved results, newest first. */
+  /**
+   * An account's matches, newest first. One that was left and rejoined has
+   * several rows (see the table), added up here into one.
+   */
   matchResultsFor(accountId: number, limit = 50) {
     return this.store
       .prepare(
-        `SELECT match_id AS matchId, kills, deaths, assists, score, finished, ended_at AS endedAt
-         FROM match_results WHERE account_id = ? ORDER BY ended_at DESC LIMIT ?`,
+        `SELECT match_id AS matchId, SUM(kills) AS kills, SUM(deaths) AS deaths,
+                SUM(assists) AS assists, SUM(score) AS score,
+                MAX(finished) AS finished, MAX(ended_at) AS endedAt
+         FROM match_results WHERE account_id = ?
+         GROUP BY match_id ORDER BY endedAt DESC LIMIT ?`,
       )
       .all(accountId, limit);
+  }
+
+  /** Totals over every match an account has played, however many are listed. */
+  matchTotalsFor(accountId: number) {
+    return this.store
+      .prepare(
+        `SELECT COUNT(*) AS matches,
+                COALESCE(SUM(kills), 0) AS kills, COALESCE(SUM(deaths), 0) AS deaths,
+                COALESCE(SUM(assists), 0) AS assists, COALESCE(MAX(score), 0) AS bestScore
+         FROM (SELECT SUM(kills) AS kills, SUM(deaths) AS deaths,
+                      SUM(assists) AS assists, SUM(score) AS score
+               FROM match_results WHERE account_id = ? GROUP BY match_id)`,
+      )
+      .get(accountId);
   }
 
   private startSession(account: Account) {

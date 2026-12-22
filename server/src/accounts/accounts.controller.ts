@@ -74,6 +74,16 @@ export class AccountsController {
     return { account };
   }
 
+  /** The caller's own record, for the menu's Stats page. */
+  @Get('me/stats')
+  myStats(@Headers('authorization') header?: string) {
+    const { id } = this.me(header).account;
+    return {
+      totals: this.accounts.matchTotalsFor(id),
+      recent: this.accounts.matchResultsFor(id),
+    };
+  }
+
   private limit(limiter: RateLimiter, ip: string) {
     if (!limiter.allow(ip)) {
       throw new HttpException(

@@ -198,6 +198,7 @@ if you add a listener for it, don't destructure it like the others.
 | `POST /accounts/login`  | none   | Log in; returns `{ token, account }`. 20 per 15 min per IP    |
 | `POST /accounts/logout` | Bearer | End that session                                              |
 | `GET /accounts/me`      | Bearer | The logged-in account                                         |
+| `GET /accounts/me/stats` | Bearer | The caller's own record: totals over every match, and the latest 50 (a match left and rejoined counts once) |
 | `GET /stats?period=24h\|7d\|30d` | Bearer `STATS_KEY` | Operator dashboard data (§5e). 503 if `STATS_KEY` is unset; 10 wrong keys per IP per 15 min, then 429 |
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
@@ -333,7 +334,7 @@ Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and
 
 ### 5c-2. Roles
 
-`shared/roles.ts` holds the roles and the stomp's numbers. The menu (`RolePicker`) keeps the choice in
+`shared/roles.ts` holds the roles and the stomp's numbers. The menu (`CharacterStage`) keeps the choice in
 `usePlayerStore` and `localStorage`; the client sends `setRole` right before any request to join a match, and
 the role is stored with the Redis player on joining, so it can't change mid-match. A bot is a
 stomper with chance `BOT_STOMPER_CHANCE`; it runs in, leaps, lands a tick later and stomps through `StompService` like a player.
