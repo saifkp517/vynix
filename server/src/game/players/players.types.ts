@@ -101,4 +101,4 @@ export const PLAYER_HEIGHT = 3;
 
 // player.position is eye-level (see PLAYER_HEIGHT); the hittable sphere used by
 // CombatService.rayIntersectsSphere is centred this far below it, at torso height.
-export const PLAYER_HITBOX_Y_OFFSET = 1.5;
+export { PLAYER_HITBOX_Y_OFFSET } from '../../../../shared/combat';

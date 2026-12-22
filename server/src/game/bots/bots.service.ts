@@ -4,9 +4,6 @@ import type { PotionType } from '../../../../shared/potions';
 
 // Bots go for a potion within this distance while roaming.
 const BOT_POTION_SEEK_RADIUS = 20;
-// A wizard bot goes for a health box only below this health. A stomper bot
-// always does: its health has no limit.
-const BOT_HEAL_BELOW = 80;
 
 // ── Shield ──
 // An enemy this close whose crosshair is within BOT_SHIELD_FACING_DOT of the
@@ -617,10 +614,9 @@ export class BotsService implements OnModuleDestroy {
       // offset, so idle bots spread out instead of stacking on one point.
       // Runs every tick (not gated by think cadence) so idle bots are
       // always visibly drifting instead of freezing between long pauses.
-      // Detour for a potion if one is close by. A wizard takes health only when
-      // hurt (a full one can't pick it up and would sit on it); a stomper always.
-      const wanted: PotionType[] = ['speed', 'poison', 'invincible'];
-      if (bot.role === 'stomper' || bot.health < BOT_HEAL_BELOW) wanted.push('heal');
+      // Detour for a potion if one is close by. Health is worth it at any
+      // health: it has no limit.
+      const wanted: PotionType[] = ['speed', 'poison', 'invincible', 'heal'];
       const potion = this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, wanted, BOT_POTION_SEEK_RADIUS);
       const roamTarget = potion ? new Vector3(potion.x, bot.position.y, potion.z) : cluster.clone().add(state.roamOffset);
       const toRoamTarget = roamTarget.sub(bot.position);

@@ -1,6 +1,6 @@
 // How a health number is drawn: a bar for the current hundred, and one pip for
-// every full hundred above the first. Only stompers can be above 100 (see
-// shared/potions.ts), but everyone's bar uses this so enemies can see who is loaded.
+// every full hundred above the first. Health boxes take anyone past 100 (see
+// shared/potions.ts), and every bar uses this so enemies can see who is loaded.
 //
 //   60 -> 60%, 0 pips     150 -> 50%, 1 pip     200 -> full, 1 pip     600 -> full, 5 pips
 //

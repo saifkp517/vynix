@@ -115,7 +115,7 @@ export const useRoomStore = create<RoomStore>((set) => ({
         return useRoomStore.getState().players.find((p: Player) => p.socketId === id);
     },
     setPlayers: (list) => {
-        // The roster carries everyone's real health, a stomper's stack included.
+        // The roster carries everyone's real health, any stack included.
         clearKnownHealth();
         for (const p of list) setKnownHealth(p.socketId, p.health);
         set({ players: list });

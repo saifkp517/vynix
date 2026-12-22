@@ -1,5 +1,5 @@
 // Everyone's last known health, for what mounts later than the news: an
-// Opponent starts here instead of at 100, so a stomper carrying a stack is
+// Opponent starts here instead of at 100, so a player carrying a stack is
 // right the moment a late joiner (or a re-mounted opponent) sees them.
 // Kept by useRoomStore (roster) and useArenaSocket (changes). Plain map, no
 // re-renders: the live changes reach each floating bar through remoteHealthEvent.

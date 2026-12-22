@@ -49,6 +49,10 @@ interface GameInfoProps {
   isPlayerDead?: RefObject<boolean>;
   gameOver: boolean;
   onExit: () => void;
+  /** The tutorial: no ping, scoreboard or room, which only mean something in a match. */
+  practice?: boolean;
+  /** Something over the game wants the mouse, like an open settings panel. */
+  inputBlocked?: boolean;
 }
 
 interface HitEffect {
@@ -63,7 +67,7 @@ const LOW_HEALTH_THRESHOLD = 80;
 const HEALTH_PIP_COLOR = '#34d399';
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
-  ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit }) => {
+  ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit, practice = false, inputBlocked = false }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
     const userid = usePlayerStore((s) => s.socketId);
@@ -147,9 +151,9 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     // match is over (lib/input also drops it while the player is dead).
     useEffect(() => {
       // The scoreboard is an overlay you glance at, so it doesn't stop movement.
-      setInputUiBlocked(showSettings || gameOver);
+      setInputUiBlocked(showSettings || gameOver || inputBlocked);
       return () => setInputUiBlocked(false);
-    }, [showSettings, gameOver]);
+    }, [showSettings, gameOver, inputBlocked]);
 
     useEffect(() => {
       if (gameOver) return; // Tab has to reach the exit button
@@ -223,7 +227,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return 'text-red-400';
     };
 
-    // The colours and the vignette follow the total, so a stomper with a stack never reads as low.
+    // The colours and the vignette follow the total, so a player with a stack never reads as low.
     const bar = healthBar(healthInfo);
 
     const getHealthBarColor = (health: number) => {
@@ -292,13 +296,15 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         ))}
 
         {/* Scoreboard Component */}
-        <Scoreboard
-          roomId={roomId}
-          currentUserId={userid}
-          isVisible={showScoreboard}
-          onToggle={() => setShowScoreboard(!showScoreboard)}
-          onClose={() => setShowScoreboard(false)}
-        />
+        {!practice && (
+          <Scoreboard
+            roomId={roomId}
+            currentUserId={userid}
+            isVisible={showScoreboard}
+            onToggle={() => setShowScoreboard(!showScoreboard)}
+            onClose={() => setShowScoreboard(false)}
+          />
+        )}
 
         <LevelBanner />
         <RoomNotices />
@@ -316,14 +322,16 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
               cameraDirectionRef={cameraDirectionRef}
             />
           )}
-          <div className="flex items-center space-x-2 bg-black/50 rounded-full px-3 py-1">
-            <div className="flex items-end space-x-0.5">
-              {getPingBars(pingInfo)}
+          {!practice && (
+            <div className="flex items-center space-x-2 bg-black/50 rounded-full px-3 py-1">
+              <div className="flex items-end space-x-0.5">
+                {getPingBars(pingInfo)}
+              </div>
+              <span className={`text-xs font-medium tabular-nums ${getPingColor(pingInfo)}`}>
+                {pingInfo}
+              </span>
             </div>
-            <span className={`text-xs font-medium tabular-nums ${getPingColor(pingInfo)}`}>
-              {pingInfo}
-            </span>
-          </div>
+          )}
         </div>
 
         {/* Bottom Center Bar - Health, Mana, Shield */}
@@ -388,7 +396,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         )}
 
         {/* Hit markers and recharge ring */}
-        {!isPlayerDead?.current && <Crosshair ref={crosshairRef} />}
+        {!isPlayerDead?.current && !inputBlocked && <Crosshair ref={crosshairRef} />}
 
         {isTouch && <TouchControls />}
 
@@ -441,12 +449,14 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
             )}
 
         {/* Room Info - Subtle Bottom Left */}
-        <div className="fixed bottom-2 left-2 z-30">
-          <div className="text-xs text-white/40 space-y-0.5">
-            <div>Room: {roomId || 'N/A'}</div>
-            <div>ID: {userid || 'N/A'}</div>
+        {!practice && (
+          <div className="fixed bottom-2 left-2 z-30">
+            <div className="text-xs text-white/40 space-y-0.5">
+              <div>Room: {roomId || 'N/A'}</div>
+              <div>ID: {userid || 'N/A'}</div>
+            </div>
           </div>
-        </div>
+        )}
       </>
     );
   }

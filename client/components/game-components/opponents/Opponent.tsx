@@ -90,7 +90,7 @@ export const Opponent = ({
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
   // Starts from what we last heard (full for a fresh spawn, which is also what a
-  // respawn's re-mount reads), so a late joiner sees a stomper's stack at once.
+  // respawn's re-mount reads), so a late joiner sees a player's stack at once.
   const [health, setHealth] = useState(() => knownHealth(userId));
   const { fill, pips } = healthBar(health);
   const barColor = teammate ? TEAMMATE_COLOR : ENEMY_COLOR;

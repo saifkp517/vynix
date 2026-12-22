@@ -1,4 +1,4 @@
-// Stompers stack health past 100 (shared/potions.ts); wizards cannot.
+// Health boxes stack health past 100, for both roles (shared/potions.ts).
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
@@ -11,6 +11,7 @@ import { PotionsService } from './potions.service';
 import { PhysicsService } from '../physics/physics.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { terrainHeight } from '../../../../shared/terrain';
+import { LEVEL_2_STREAK, LEVEL_3_STREAK } from '../../../../shared/levels';
 import { healthBar } from '../../../../shared/healthBar';
 import {
   DROPS_PER_DEATH,
@@ -118,33 +119,18 @@ function harness() {
 }
 
 describe('stacking', () => {
-  it('lets a stomper go past 100 with every box, and a wizard not', async () => {
+  it.each(['stomper', 'wizard'] as const)('lets a %s go past 100 with every box', async (role) => {
     const h = harness();
-    h.join('stomper', { role: 'stomper' });
-    h.join('wizard', { role: 'wizard' });
-    await h.take('stomper');
-    await h.take('stomper');
-    expect(h.store.stomper.health).toBe(100 + 2 * HEAL_AMOUNT);
-    expect(h.events('healthRegen', 'stomper').pop()).toEqual({ id: 'stomper', health: 150 });
-    expect(h.events('playerHealthChanged', room).pop()).toEqual({ id: 'stomper', health: 150 });
-    h.store.wizard.health = 90;
-    await h.take('wizard');
-    expect(h.store.wizard.health).toBe(100);
-  });
-
-  it('leaves the box for a full wizard, but a full stomper takes it', async () => {
-    const h = harness();
-    h.join('wizard', { role: 'wizard' });
-    h.join('stomper', { role: 'stomper' });
-    h.stand('wizard', h.place());
-    await pass(300);
-    expect(h.boxes()).toHaveLength(1);
-    expect(h.store.wizard.health).toBe(100);
-    h.away('wizard');
-    h.stand('stomper', h.boxes()[0]);
-    await pass(150);
-    expect(h.boxes()).toHaveLength(0);
-    expect(h.store.stomper.health).toBe(125);
+    h.join('p', { role });
+    await h.take('p');
+    await h.take('p');
+    expect(h.store.p.health).toBe(100 + 2 * HEAL_AMOUNT);
+    expect(h.peakOf('p')).toBe(150);
+    expect(h.events('healthRegen', 'p').pop()).toEqual({ id: 'p', health: 150 });
+    expect(h.events('playerHealthChanged', room).pop()).toEqual({ id: 'p', health: 150 });
+    h.store.p.health = 90;
+    await h.take('p');
+    expect(h.store.p.health).toBe(115);
   });
 
   it('adds up two boxes picked up at once', async () => {
@@ -199,6 +185,36 @@ describe('direct hits on a stack', () => {
   });
 });
 
+describe('a level 3 wizard', () => {
+  it('takes 300 with a direct hit', async () => {
+    const h = harness();
+    h.join('wiz');
+    (h.combat as any).streaks.set('wiz', LEVEL_3_STREAK);
+    h.join('big', { role: 'wizard', health: 350 });
+    h.join('s', { role: 'stomper', health: 300 });
+    await h.hit('wiz', 'big');
+    expect(h.store.big.health).toBe(50);
+    expect(h.store.big.isDead).toBe(false);
+    await h.hit('wiz', 's');
+    expect(h.store.s.isDead).toBe(true);
+  });
+
+  it('triples splash too, and leaves level 2 as it was', async () => {
+    const h = harness();
+    h.join('wiz');
+    h.join('p', { health: 1000 });
+    const dealt = async (streak: number) => {
+      (h.combat as any).streaks.set('wiz', streak);
+      const before = h.store.p.health;
+      await h.hit('wiz', 'p', { directTargetId: null });
+      return before - h.store.p.health;
+    };
+    expect(await dealt(0)).toBe(30);
+    expect(await dealt(LEVEL_2_STREAK)).toBe(36);
+    expect(await dealt(LEVEL_3_STREAK)).toBe(90);
+  });
+});
+
 describe('regeneration', () => {
   it('never adds above 100 and never lowers a stack', async () => {
     const h = harness();
@@ -241,10 +257,10 @@ describe('the spill', () => {
     expect(h.store[id].isDead).toBe(true);
   }
 
-  it('spills a quarter of the peak even when the stack was worn down first', async () => {
+  it.each(['stomper', 'wizard'] as const)('of a %s is a quarter of the peak even when the stack was worn down first', async (role) => {
     const h = harness();
     h.join('killer');
-    h.join('s', { role: 'stomper', health: 100 });
+    h.join('s', { role, health: 100 });
     for (let i = 0; i < 20; i++) await h.take('s'); // 600
     expect(h.peakOf('s')).toBe(600);
     h.store.s.health = 130; // worn down by hits
@@ -280,7 +296,7 @@ describe('the spill', () => {
     expect(spilled.reduce((a, b) => a + b.amount!, 0)).toBe(500);
   });
 
-  it('drops no mana boxes, and no spill from a wizard or a stomper who never stacked', async () => {
+  it('drops no mana boxes, and no spill from anyone who never stacked', async () => {
     const h = harness();
     h.join('killer');
     h.join('w', { role: 'wizard' });

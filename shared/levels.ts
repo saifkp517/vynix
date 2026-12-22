@@ -10,8 +10,8 @@ export type StreakLevel = 1 | 2 | 3;
 export const LEVEL_2_STREAK = 2;
 export const LEVEL_3_STREAK = 4;
 
-/** Fireball damage multiplier per level (index = level). */
-export const LEVEL_DAMAGE = [1, 1, 1.2, 1.4];
+/** Fireball damage multiplier per level (index = level), direct hits and splash alike: a level 3 direct hit does 300. */
+export const LEVEL_DAMAGE = [1, 1, 1.2, 3];
 /** Health regen speed multiplier per level. */
 export const LEVEL_REGEN = [1, 1, 1.5, 2];
 /** Blast radius multiplier per level (of EXPLOSION_RADIUS, 6): 9, 10.8 and 13.5 units. */

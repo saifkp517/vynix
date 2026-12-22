@@ -1,6 +1,6 @@
 // Potions (rules and numbers in shared/potions.ts): the boxes in each room,
 // who takes them and everyone's timed effects. Health boxes drop where a player
-// dies, and a stomper's stack of extra health spills as more; speed, poison and invincibility boxes are placed at random
+// dies, and a stack of extra health spills as more; speed, poison and invincibility boxes are placed at random
 // walkable spots and replaced elsewhere some time after they are taken.
 // Anyone alive who comes near a box takes it, bots included.
 //
@@ -47,7 +47,7 @@ const PICKUP_TICK_MS = 150;
 /** Map boxes are kept at least this far apart where possible. */
 const SPOT_MIN_SPACING = 45;
 const MAX_HEALTH = 100;
-/** What a stomper's healing is capped at: more than anyone can collect, as the Redis script needs a number. */
+/** What healing from boxes is capped at: more than anyone can collect, as the Redis script needs a number. */
 const NO_CAP = 1e9;
 /** A box must be this close in height to the player passing it. */
 const PICKUP_HEIGHT = 5;
@@ -75,7 +75,7 @@ interface Effects {
   until: Partial<Record<MapPotionType, number>>;
 }
 
-/** The highest health a stomper reached in this life, and which life it is. */
+/** The highest health a player reached in this life, and which life it is. */
 interface Stack {
   roomId: string;
   peak: number;
@@ -251,7 +251,7 @@ export class PotionsService implements OnModuleDestroy {
 
   // ── Death ──────────────────────────────────────────────────────────────────
 
-  /** Clears the dead player's effects, poison and stack, and drops their boxes (and a stomper's spill). */
+  /** Clears the dead player's effects, poison and stack, and drops their boxes (and their stack's spill). */
   onDeath(roomId: string, id: string, level: StreakLevel, position: Point, server: Server): void {
     const active = this.effects.get(id);
     for (const effect of Object.keys(active?.until ?? {}) as MapPotionType[]) {
@@ -382,19 +382,15 @@ export class PotionsService implements OnModuleDestroy {
   }
 
   private async take(roomId: string, room: Room, id: string, player: Player, box: Box, server: Server): Promise<void> {
-    // Only a stomper has no limit; a wizard who is full leaves the box on the ground.
-    const stomper = player.role === 'stomper'; // no role (test harnesses) counts as wizard
-    if (box.type === 'heal' && !stomper && player.health >= MAX_HEALTH) return;
-
     room.boxes.delete(box.id); // taken, before anything is awaited
     let health: number | null = null;
     if (box.type === 'heal') {
       const life = this.stacks.get(id)?.life ?? 0;
-      // Atomic, so it never undoes a hit, revives the dead or passes the cap.
+      // Atomic, so it never undoes a hit or revives the dead.
       health = await this.redisService.healIfAlive(
         `player:${roomId}:${id}`,
         box.amount ?? HEAL_AMOUNT,
-        stomper ? NO_CAP : MAX_HEALTH,
+        NO_CAP,
       );
       if (health < 0) {
         room.boxes.set(box.id, box); // they died first: it stays
@@ -402,7 +398,7 @@ export class PotionsService implements OnModuleDestroy {
       }
       player.health = health;
       // Only if they have not died since the pickup began: the peak belongs to one life.
-      if (stomper && health > MAX_HEALTH && (this.stacks.get(id)?.life ?? 0) === life) {
+      if (health > MAX_HEALTH && (this.stacks.get(id)?.life ?? 0) === life) {
         const stack = this.stacks.get(id) ?? { roomId, peak: 0, life };
         stack.peak = Math.max(stack.peak, health);
         this.stacks.set(id, stack);

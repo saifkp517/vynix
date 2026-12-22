@@ -31,7 +31,7 @@ import type { StreakLevel } from '../../shared/levels';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { EventEmitter } from 'events';
 import { Vector3, type PositionalAudio } from 'three';
-import socket from '@/lib/socket';
+import { arenaSocket } from '@/lib/arenaSocket';
 import { emitPing } from '@/lib/arenaEmit';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
@@ -200,6 +200,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   }, []);
 
   useEffect(() => {
+    // Read once, so on() and off() always reach the same socket (the tutorial
+    // may take its stand-in out again before this effect cleans up).
+    const socket = arenaSocket();
+
     // --- connect: keep the local player's socket id in the store, current
     // across reconnects (socket.id is reassigned on every connect). Consumers
     // read it from the store instead of having it prop-drilled through the scene.

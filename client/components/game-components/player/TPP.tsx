@@ -35,6 +35,7 @@ import { climbStep } from '../../../../shared/terrain';
 import { useAudioListener } from '@/hooks/useAudioListener';
 import { usePlayerInput } from '@/hooks/usePlayerInput';
 import { useRoomStore } from '@/hooks/useRoomStore';
+import { takeTeleport } from '@/lib/teleport';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 
@@ -271,6 +272,18 @@ const Player: React.FC<PlayerProps> = ({
         const delta = frameDelta; // movement below runs in smaller steps
 
         setInputDead(playerDeadRef.current);
+
+        const teleport = takeTeleport();
+        if (teleport) {
+            playerPosition.current.set(teleport.x, teleport.y, teleport.z);
+            cameraAngles.current = { horizontal: teleport.yaw, vertical: 0 };
+            for (const velocity of [playerVelocity, horizontalVelocity, knockVelocity, reboundVelocity]) velocity.current.set(0, 0, 0);
+            smoothedHeadPosition.current = null;
+            lastCameraPivot.current = null;
+            groundedOnObstacleRef.current = false;
+            jumpRequested.current = false;
+            slam.current = null;
+        }
 
         // Shield follows the held input; dying or opening settings drops
         // it. Set locally first so casting stops at once, then tell the

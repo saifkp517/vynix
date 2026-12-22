@@ -17,7 +17,7 @@ const SPIN = 2;
 /** Leans the cube, so its spin shows from every side. */
 const TILT = 0.35;
 const GLOW_SIZE = 4.5;
-/** A box worth this much more than HEAL_AMOUNT (a stomper's spill) is drawn at the biggest size, MAX_SCALE times the usual. */
+/** A box worth this much more than HEAL_AMOUNT (spilled from a stack) is drawn at the biggest size, MAX_SCALE times the usual. */
 const BIG_BOX_EXTRA = 75;
 const MAX_SCALE = 1.8;
 

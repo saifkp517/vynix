@@ -252,7 +252,7 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
                                   player.health > 25 ? 'bg-orange-400' :
                                     'bg-red-400'
                                 }`}
-                              style={{ width: `${Math.max(0, Math.min(100, player.health))}%` }} // a stomper's stack goes past 100: stay in the box
+                              style={{ width: `${Math.max(0, Math.min(100, player.health))}%` }} // a stack goes past 100: stay in the box
                             />
                           </div>
                           <span className={`text-[10px] font-medium tabular-nums ${player.health > 50 ? 'text-gray-300' : 'text-red-300'

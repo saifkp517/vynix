@@ -1,82 +1,31 @@
 'use client'
 
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
-import { Canvas } from '@react-three/fiber';
-import { Vector3, Mesh, SRGBColorSpace, AudioListener } from 'three';
-import { PointerLockControls, Stats } from '@react-three/drei';
+import React, { useRef, useEffect, useCallback } from 'react';
+import { Stats } from '@react-three/drei';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 
-import type { Vegetation } from '../../types/types';
-
-
-import { useWhyDidYouUpdate } from '@/lib/utils';
 import socket from '@/lib/socket';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { useArenaSocket } from '@/hooks/useArenaSocket';
+import { useArenaStage } from '@/hooks/useArenaStage';
 import { useMatchLost } from '@/hooks/useMatchLost';
 import MatchLostScreen from '@/components/game-components/gameInfo/MatchLostScreen';
 
-
-import Player from '@/components/game-components/player/TPP';
-import Ground, { useGroundHeight } from '@/components/game-components/ground/Ground';
+import ArenaScene from '@/components/game-components/ArenaScene';
 import GameInfo from '@/components/game-components/gameInfo/GameInfo';
-import RemoteOpponents from '@/components/game-components/opponents/RemoteOpponents';
-import HitImpact from '@/components/game-components/player/HitImpact';
-import FireballRenderer from '@/components/game-components/fireball/FireballRenderer';
-import StompRenderer from '@/components/game-components/stomper/StompRenderer';
-import { PoisonNumbers } from '@/components/game-components/potions/PoisonNumbers';
-import { PotionBoxes } from '@/components/game-components/potions/PotionBoxes';
 import { PotionStatus } from '@/components/game-components/potions/PotionStatus';
-import KillCam from '@/components/game-components/player/KillCam';
 import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
-import { useIsTouch } from '@/hooks/useIsTouch';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
-import { getLoopingSound, stopAllSounds } from '@/lib/sound';
-import { getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
-
-interface Player {
-  id: string;
-  team?: string;
-  position?: Vector3;
-  velocity?: Vector3;
-}
-
-interface ComponentStatus {
-  name: string;
-  status: 'loading' | 'loaded' | 'failed' | 'unloaded';
-  details?: { loadTime?: number; error?: string };
-}
+import { stopAllSounds } from '@/lib/sound';
 
 const Game: React.FC = () => {
-  // Refs
-  const obstacles = useRef<Mesh[]>([]);
-  const playerDataRef = useRef<{ [playerId: string]: { user: any; position: Vector3; velocity: Vector3; cameraDirection: Vector3 } }>({});
-  const playerCenterRef = useRef<Vector3>(new Vector3());
-  const cameraDirectionRef = useRef<Vector3>(new Vector3(0, 0, 1));
   const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const crosshairRef = useRef<{ triggerHit: (damage?: number, killed?: boolean) => void; triggerBlock: () => void } | null>(null);
-  const controlsRef = useRef<any>(null);
-  const isTouch = useIsTouch();
-  const listenerRef = useRef<AudioListener>(new AudioListener());
-  const canvasContainerRef = useRef<HTMLDivElement>(null);
-  const killFeedRef = useRef<{ id: number; name: string; streak: number }[]>([]);
-  const listenersRef = useRef<((list: { id: number; name: string; streak: number }[]) => void)[]>([]);
-  const toastIdRef = useRef(0);
-  const killStreakRef = useRef(0);
-  const vegetationPositionsRef = useRef<Vegetation[] | undefined>(undefined);
-
-  // State
-  const [loadedComponents, setLoadedComponents] = useState<Map<string, string>>(new Map());
-  const [vegetationPositions, setVegetationPositions] = useState<Vegetation[] | undefined>(undefined);
-  const [spawnPoint, setSpawnPoint] = useState<Vector3>();
-
-  // Constants
-  const RESOLUTION_SCALE = 1.0;
-  const FOV = 105;
-  const TOAST_TIMEOUT = 3000;
+  // Refs shared with the scene, forest data, loading state, kill toasts.
+  const stage = useArenaStage();
+  const { playerDataRef, playerCenterRef, cameraDirectionRef, crosshairRef, isTouch, vegetationPositions, isGroundLoaded } = stage;
 
   const params = useParams<{ tag: string; id: string }>();
   const router = useRouter();
@@ -86,40 +35,14 @@ const Game: React.FC = () => {
   const roomId = params.id;
   const setRoomId = useRoomStore((s) => s.setRoomId);
 
-  // Defined ahead of useArenaSocket below — the hook fires it directly as
-  // onKillCredited when the local player gets a kill.
-  const showKillToast = useCallback((name: string) => {
-    const id = toastIdRef.current++;
-    killStreakRef.current++;
-    killFeedRef.current.push({ id, name, streak: killStreakRef.current });
-    listenersRef.current.forEach(cb => cb([...killFeedRef.current]));
-    setTimeout(() => {
-      killFeedRef.current = killFeedRef.current.filter(item => item.id !== id);
-      listenersRef.current.forEach(cb => cb([...killFeedRef.current]));
-    }, TOAST_TIMEOUT);
-  }, []);
-
   // Owns the server → client socket conversation for the match (see hooks/useArenaSocket.ts).
-  const {
-    hitTriggerRef,
-    pingRef,
-    smoothnessRef,
-    isPlayerDeadRef: isPlayerDead,
-    killerIdRef,
-    gameOver,
-    remotePlayerIds,
-    remoteSnapshotRef,
-    remoteDeathEvent,
-    remoteHitEvent,
-    remoteAbilityEvent,
-    remoteHealthEvent,
-    setRemoteWalkAudioRef,
-  } = useArenaSocket({
-    onLocalDeath: () => { killStreakRef.current = 0; },
+  const arena = useArenaSocket({
+    onLocalDeath: stage.resetKillStreak,
     playerDataRef,
     crosshairRef,
-    onKillCredited: showKillToast,
+    onKillCredited: stage.showKillToast,
   });
+  const { pingRef, isPlayerDeadRef: isPlayerDead, gameOver } = arena;
 
   // Not in this match any more (refresh, old link, dropped connection). The
   // final scores win if the match simply finished.
@@ -135,60 +58,7 @@ const Game: React.FC = () => {
     return () => setRoomId('');
   }, [roomId, setRoomId]);
 
-  // Handlers
-  const handleComponentStatusChange = useCallback((componentName: string, status: ComponentStatus['status'], details?: ComponentStatus['details']) => {
-    console.log(`Component ${componentName} is ${status}`, details);
-    setLoadedComponents(prev => new Map(prev).set(componentName, status));
-    if (componentName === 'Ground' && status === 'loaded') {
-      console.log('Ground is loaded! Starting minimal scene actions...');
-    }
-  }, []);
-
-  const handleAllComponentsLoaded = useCallback(() => {
-    console.log('All components loaded! Starting full scene actions...');
-  }, []);
-
-  const handlePlayerCenterUpdate = useCallback((center: Vector3, cameraDirection: Vector3) => {
-    playerCenterRef.current = center.clone();
-    cameraDirectionRef.current = cameraDirection.clone();
-  }, []);
-
-  const addObstacleRef = useCallback((ref: Mesh | null) => {
-    if (ref && !obstacles.current.includes(ref)) {
-      obstacles.current.push(ref);
-    }
-  }, []);
-
-  // Paired with addObstacleRef: without a way to remove a mesh, every
-  // tree/rock that ever scrolled into view stayed in the obstacles array
-  // forever — see useColliderRefs for the full story on why that happened
-  // and why it silently only got worse as a session went on.
-  const removeObstacleRef = useCallback((ref: Mesh) => {
-    const index = obstacles.current.indexOf(ref);
-    if (index !== -1) obstacles.current.splice(index, 1);
-  }, []);
-
-
   // Effects
-  // Touch devices request fullscreen on the first touch instead (TouchControls),
-  // since browsers only allow it from a user gesture.
-  useEffect(() => {
-    // useIsTouch is false on the first render, so also check the media query
-    // directly or phones would fire this (gesture-less, always rejected) too.
-    if (isTouch || window.matchMedia('(pointer: coarse)').matches) return;
-    document.documentElement.requestFullscreen?.().catch(() => {});
-  }, [isTouch]);
-
-
-  useEffect(() => {
-    fetch('/api/data')
-      .then(res => res.json())
-      .then(data => {
-        setVegetationPositions(data);
-        vegetationPositionsRef.current = data;
-      });
-  }, []);
-
   // Covers leaving the game by any path other than the handleGameOver flow
   // (closing the tab, in-app route change, back button) — stops looping
   // local sounds (walk, breeze) and, critically, disconnects the socket so
@@ -262,56 +132,7 @@ const Game: React.FC = () => {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [matchOver]);
 
-  useEffect(() => {
-    const sound = getLoopingSound('breeze');
-    sound.volume(1);
-    sound.play();
-    return () => {
-      sound.stop();
-    };
-  }, []);
-
-
-
-  // Memoized Components and Props
-  const PlayerWithGroundHeight = useMemo(() => {
-    const Component: React.FC<any> = (props) => {
-      const getGroundHeight = useGroundHeight();
-      return (
-        <Player
-          {...props}
-          spawnPoint={spawnPoint}
-          handlePlayerCenterUpdate={handlePlayerCenterUpdate}
-          playerDeadRef={isPlayerDead}
-          playerCenterRef={playerCenterRef}
-          controlsRef={controlsRef}
-          pingRef={pingRef}
-          getGroundHeight={getGroundHeight}
-        />
-      );
-    };
-    return React.memo(Component);
-  }, [handlePlayerCenterUpdate, roomId]);
-  //
-
-  const dpr = useMemo(() => getRenderResolution(), []);
-  const viewDistance = useMemo(() => getViewDistance(getGraphicsLevel()), []);
-  const groundProps = useMemo(() => ({
-    playerCenterRef,
-    addObstacleRef,
-    removeObstacleRef,
-    vegetationPositions: vegetationPositionsRef.current,
-    onComponentStatusChange: handleComponentStatusChange,
-    onAllComponentsLoaded: handleAllComponentsLoaded,
-  }), [addObstacleRef, removeObstacleRef, handleComponentStatusChange, handleAllComponentsLoaded, vegetationPositions]);
-
-
-  // Calculated Values
-  const canvasWidth = Math.floor(window.innerWidth * RESOLUTION_SCALE);
-  const canvasHeight = Math.floor(window.innerHeight * RESOLUTION_SCALE);
-  const scaleTransform = 1 / RESOLUTION_SCALE;
   const isReady = roomId && Array.isArray(vegetationPositions) && vegetationPositions.length > 0;
-  const isGroundLoaded = loadedComponents.get('Ground') === 'loaded';
 
   if (showLost) return <MatchLostScreen lost={matchLost} onExit={handleLostExit} />;
 
@@ -325,7 +146,7 @@ const Game: React.FC = () => {
       )}
       <ScorePopups />
       {!gameOver && <PotionStatus />}
-      <KillFeedRenderer subscribe={(cb: (list: { id: number; name: string; streak: number }[]) => void) => listenersRef.current.push(cb)} />
+      <KillFeedRenderer subscribe={stage.subscribeKillToasts} />
       {isReady ? (
         <>
           {process.env.NODE_ENV !== 'production' && <Stats />}
@@ -341,63 +162,14 @@ const Game: React.FC = () => {
             gameOver={gameOver}
             onExit={handleExit}
           />
-          <div
-            ref={canvasContainerRef}
-            style={{ width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}
-          >
-            <div style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, transform: `scale(${scaleTransform})`, transformOrigin: 'center center' }}>
-              <Canvas
-                gl={{
-                  antialias: false,
-                  alpha: true,
-                  powerPreference: 'high-performance',
-                  preserveDrawingBuffer: false,
-                  failIfMajorPerformanceCaveat: false,
-                  outputColorSpace: SRGBColorSpace,
-                }}
-                dpr={dpr}
-                frameloop={gameOver ? 'demand' : 'always'} // hold the last frame behind the scores
-                style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: 'pixelated' }}
-                camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
-              >
-                <ambientLight intensity={0.5} />
-                <Ground {...groundProps}>
-                  {/* Unmounted at game over: it re-captures the mouse on any click */}
-                  {!gameOver && !isTouch && <PointerLockControls ref={controlsRef} />}
-                  <PlayerWithGroundHeight
-                    obstacles={obstacles.current}
-                    listenerRef={listenerRef}
-                  />
-                  <RemoteOpponents
-                    smoothnessRef={smoothnessRef}
-                    playerDataRef={playerDataRef}
-                    listenerRef={listenerRef}
-                    playerCenterRef={playerCenterRef}
-                    playerIds={remotePlayerIds}
-                    snapshotRef={remoteSnapshotRef}
-                    deathEvent={remoteDeathEvent}
-                    hitEvent={remoteHitEvent}
-                    abilityEvent={remoteAbilityEvent}
-                    healthEvent={remoteHealthEvent}
-                    setAudioRef={setRemoteWalkAudioRef}
-                  />
-                  <KillCam
-                    isPlayerDead={isPlayerDead}
-                    killerIdRef={killerIdRef}
-                    playerDataRef={playerDataRef}
-                    controlsRef={controlsRef}
-                  />
-                  <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={hitTriggerRef} />
-                  <FireballRenderer />
-                  <StompRenderer />
-                  <PotionBoxes
-                    positionOf={(id) => (id === socket.id ? playerCenterRef.current : playerDataRef.current[id]?.position)}
-                  />
-                  <PoisonNumbers snapshotRef={remoteSnapshotRef} />
-                </Ground>
-              </Canvas>
-            </div>
-          </div>
+          <ArenaScene
+            stage={stage}
+            arena={arena}
+            roomId={roomId}
+            vegetationPositions={vegetationPositions}
+            captureMouse={!gameOver} // the exit button needs the mouse
+            paused={gameOver} // hold the last frame behind the scores
+          />
         </>
       ) : (
         <div className="text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">Joining room...</div>

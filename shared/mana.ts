@@ -18,7 +18,7 @@ export const FIREBALL_MANA_COST = 5;
 export const SHIELD_HIT_MANA_GAIN = 15;
 /**
  * ...where a normal direct hit is this much damage (DIRECT_HIT_DAMAGE at
- * level 1; keep in step with server/src/game/combat/explosion.ts).
+ * level 1; keep in step with shared/combat.ts).
  * Weaker splash earns proportionally less, a streak-empowered hit more.
  */
 export const SHIELD_REFERENCE_DAMAGE = 100;

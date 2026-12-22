@@ -12,12 +12,13 @@
 //   ping-check               page.tsx  { t: startTime, rtt }
 
 import type { Vector3 } from 'three';
-import socket from '@/lib/socket';
+import { arenaSocket } from '@/lib/arenaSocket';
 import { useRoomStore } from '@/hooks/useRoomStore';
 
 // socket.io queues emits while disconnected and replays them on the next connect,
 // which would leak this match's messages into the next one. Drop them instead.
 function send(event: string, payload: unknown) {
+  const socket = arenaSocket();
   if (socket.connected) socket.emit(event, payload);
 }
 

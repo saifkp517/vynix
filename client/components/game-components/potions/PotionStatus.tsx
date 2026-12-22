@@ -1,12 +1,12 @@
 // HUD: a line per effect on us, with its colour, name and seconds left.
 import React, { useEffect, useState } from 'react';
 
-import socket from '@/lib/socket';
+import { arenaSocket } from '@/lib/arenaSocket';
 import { usePotionsStore } from '@/lib/potions';
 import { EFFECT_COLOR, EFFECT_LABEL, EFFECT_NAMES } from '../../../../shared/potions';
 
 export const PotionStatus: React.FC = () => {
-  const effects = usePotionsStore((s) => s.effects[socket.id ?? '']);
+  const effects = usePotionsStore((s) => s.effects[arenaSocket().id ?? '']);
   // Counts down once a second; a new or ended effect shows at once through the store.
   const [, tick] = useState(0);
   useEffect(() => {

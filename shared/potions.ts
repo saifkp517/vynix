@@ -1,6 +1,6 @@
 // Potions: boxes hovering over the ground. Health boxes drop when a player
-// dies (a stomper's stack of extra health spills too); speed, poison and
-// invincibility appear rarely on the map and their effects last a while.
+// dies (a stack of extra health spills too); speed, poison and
+// invincibility appear on the map and their effects last a while.
 // Coming near a box takes it. Shared by the server (rules) and the client (looks).
 //
 // Self-contained (no imports), like shared/fireball.ts.
@@ -36,9 +36,8 @@ export const DROP_LIFETIME_MS = 20_000;
 export const DROP_SCATTER_MIN = 1.5;
 export const DROP_SCATTER_MAX = 4.5;
 
-// ── Stomper stacks ──
-// Only stompers can go past 100 health (a health box always adds its full
-// amount to them). Their direct hits are close range, so they take many.
+// ── Health stacks ──
+// A health box always adds its full amount, so anyone can go past 100 health.
 /** On death this share of the highest stack they had (peak health minus 100) spills as boxes. The rest leaves the match, so health stays scarce. */
 export const STACK_SPILL_SHARE = 0.25;
 /** The spill comes in at most this many boxes, together worth exactly the spill. */
@@ -59,11 +58,11 @@ export function spillAmounts(peakHealth: number): number[] {
 
 // ── Map potions ──
 /** How many of each are on the map at once. */
-export const MAP_POTION_COUNT: Record<MapPotionType, number> = { speed: 3, poison: 2, invincible: 1 };
+export const MAP_POTION_COUNT: Record<MapPotionType, number> = { speed: 6, poison: 4, invincible: 2 };
 /** After a pickup, another of that type appears somewhere else this long after. */
-export const MAP_POTION_RESPAWN_MS: Record<MapPotionType, number> = { speed: 30_000, poison: 45_000, invincible: 90_000 };
+export const MAP_POTION_RESPAWN_MS: Record<MapPotionType, number> = { speed: 15_000, poison: 22_500, invincible: 45_000 };
 /** Types missing when the match starts appear this long after it. */
-export const MAP_POTION_FIRST_SPAWN_MS: Partial<Record<MapPotionType, number>> = { invincible: 90_000 };
+export const MAP_POTION_FIRST_SPAWN_MS: Partial<Record<MapPotionType, number>> = { invincible: 45_000 };
 
 // ── Effects ──
 export const EFFECT_DURATION_MS: Record<MapPotionType, number> = { speed: 10_000, poison: 10_000, invincible: 10_000 };
@@ -100,6 +99,6 @@ export interface PotionBox {
   x: number;
   y: number;
   z: number;
-  /** Health in a heal box that is not worth HEAL_AMOUNT (a stomper's spill). */
+  /** Health in a heal box that is not worth HEAL_AMOUNT (spilled from a stack). */
   amount?: number;
 }

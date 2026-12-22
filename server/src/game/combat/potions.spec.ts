@@ -13,7 +13,7 @@ import { PhysicsService } from '../physics/physics.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { LEVEL_2_STREAK, LEVEL_3_STREAK } from '../../../../shared/levels';
 import { terrainHeight } from '../../../../shared/terrain';
-import { POTION_FLOAT_HEIGHT, type PotionBox, type PotionType } from '../../../../shared/potions';
+import { MAP_POTION_COUNT, MAP_POTION_FIRST_SPAWN_MS, MAP_POTION_RESPAWN_MS, POTION_FLOAT_HEIGHT, type PotionBox, type PotionType } from '../../../../shared/potions';
 
 Logger.overrideLogger(false);
 
@@ -202,13 +202,13 @@ describe('pickup', () => {
     expect(h.store.far.health).toBe(50);
   });
 
-  it('never heals past full, and two boxes at once add up', async () => {
+  it('heals past full, and two boxes at once add up', async () => {
     const h = harness();
     h.join('a', { health: 95 });
     h.stand('a', h.place('heal'));
     await pass(150);
-    expect(h.store.a.health).toBe(100);
-    expect(h.events('healthRegen', 'a')).toEqual([{ id: 'a', health: 100 }]);
+    expect(h.store.a.health).toBe(120);
+    expect(h.events('healthRegen', 'a')).toEqual([{ id: 'a', health: 120 }]);
 
     h.store.a.health = 30;
     h.away('a');
@@ -239,15 +239,15 @@ describe('pickup', () => {
     expect(h.events('potionTaken')).toHaveLength(0);
   });
 
-  it('leaves a box on the ground for a full wizard, and for one with no role', async () => {
+  it('gives a box to a full wizard, and to one with no role', async () => {
     const h = harness();
     h.join('a', { role: 'wizard' });
     h.join('b');
     for (const id of ['a', 'b']) {
       h.stand(id, h.place('heal'));
       await pass(300);
-      expect(h.boxes('heal')).toHaveLength(1);
-      expect(h.store[id].health).toBe(100);
+      expect(h.boxes('heal')).toHaveLength(0);
+      expect(h.store[id].health).toBe(125);
       h.away(id);
     }
   });
@@ -267,20 +267,22 @@ describe('expiry and respawn', () => {
     expect(h.events('potionsRemoved', room).flatMap((p) => p.spotIds).sort()).toEqual(ids.sort());
   });
 
-  it('starts with 3 speed and 2 poison, and adds invincibility after 90 s', async () => {
+  it('starts with every speed and poison box, and adds invincibility later', async () => {
     const h = harness();
     h.join('a');
-    expect(h.boxes('speed')).toHaveLength(3);
-    expect(h.boxes('poison')).toHaveLength(2);
+    expect(h.boxes('speed')).toHaveLength(MAP_POTION_COUNT.speed);
+    expect(h.boxes('poison')).toHaveLength(MAP_POTION_COUNT.poison);
     expect(h.boxes('invincible')).toHaveLength(0);
-    await pass(90_000);
-    expect(h.boxes('invincible')).toHaveLength(1);
+    await pass(MAP_POTION_FIRST_SPAWN_MS.invincible! - 1_000);
+    expect(h.boxes('invincible')).toHaveLength(0);
+    await pass(1_000);
+    expect(h.boxes('invincible')).toHaveLength(MAP_POTION_COUNT.invincible);
   });
 
   it.each([
-    ['speed', 30_000],
-    ['poison', 45_000],
-    ['invincible', 90_000],
+    ['speed', MAP_POTION_RESPAWN_MS.speed],
+    ['poison', MAP_POTION_RESPAWN_MS.poison],
+    ['invincible', MAP_POTION_RESPAWN_MS.invincible],
   ] as const)('replaces a taken %s box somewhere else after %i ms', async (type, delay) => {
     const h = harness();
     h.join('a');

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { Users, Trophy, Settings, X, Lock, Swords, Loader2, ChevronLeft, ChevronRight, GraduationCap } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
@@ -29,6 +30,7 @@ import {
   getRenderResolution,
   setRenderResolution,
 } from "@/lib/graphicsSettings";
+import { markTutorialSeen, takeFindMatch, tutorialSeen } from "@/lib/tutorial/progress";
 
 const LOBBY_TIPS = [
   "Staying away from fire for a while increases health over time.",
@@ -39,8 +41,9 @@ const LOBBY_TIPS = [
   "Wizard: aim for the body. A direct hit kills from any distance and earns bonus points, the edge of the blast barely hurts.",
   "Playing a Stomper? Get in close: your slam hits everyone around you, and the nearest take the most.",
   "Stomper: the farther you drop, the harder you hit. Leap off a treetop, hold fire to hang in the air, let go to slam.",
-  "Stomper: health boxes always add to your health, with no limit. Every extra hundred shows as a dot above your bar, and a direct hit takes one hundred.",
-  "Wizards heal only up to 100 and leave a health box when full. Stompers soak up every one, so a stomper with dots over its bar is loaded: a stack spills when it falls.",
+  "Health boxes always add to your health, with no limit. Every extra hundred shows as a dot above your bar.",
+  "Dots over an enemy's bar mean extra health. Take them down and part of it spills for you to grab.",
+  "Watch out for level 3 wizards: their fireballs do three times the damage, so a direct hit takes 300.",
 ];
 
 // The forest key art + darkening scrim behind the menu and the desktop-only gate.
@@ -146,6 +149,19 @@ function GameLoadoutMenuInner() {
       setDerivedUsername(`Guest_${Math.random().toString(36).slice(2, 8)}`);
     }
   }, [setDerivedUsername]);
+
+  // First visit: offer the tutorial until it is finished or waved away.
+  const [offerTutorial, setOfferTutorial] = useState(false);
+  useEffect(() => { setOfferTutorial(!tutorialSeen()); }, []);
+  const dismissTutorial = () => {
+    markTutorialSeen();
+    setOfferTutorial(false);
+  };
+
+  // "Find Match" on the tutorial's last screen lands here.
+  useEffect(() => {
+    if (username && takeFindMatch()) findMatch(username);
+  }, [username, findMatch]);
 
   const handleMatchmaking = () => {
     if (isMatchMaking) cancelMatch();
@@ -271,6 +287,18 @@ function GameLoadoutMenuInner() {
                 )}
               </div>
 
+              {offerTutorial && !isMatchMaking && (
+                <div className="flex items-center gap-2 rounded-2xl border border-emerald-400/40 bg-emerald-400/10 px-3 py-2">
+                  <p className="flex-1 text-xs text-neutral-200">New here? Learn the moves first.</p>
+                  <Link href="/tutorial" onClick={enterFullscreenOnTouch} className={`rounded-full bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-emerald-950 ${FOCUS_RING}`}>
+                    Play tutorial
+                  </Link>
+                  <button type="button" aria-label="Dismiss" onClick={dismissTutorial} className={`rounded-full p-1 text-neutral-400 hover:text-white ${FOCUS_RING}`}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               <RolePicker disabled={isMatchMaking} />
               <ModePicker disabled={isMatchMaking} />
 
@@ -311,6 +339,18 @@ function GameLoadoutMenuInner() {
                   Public rooms
                 </button>
               </div>
+
+              {isMatchMaking ? (
+                <button type="button" disabled className={`w-full flex items-center justify-center gap-2 ${ROOM_BUTTON}`}>
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  Tutorial
+                </button>
+              ) : (
+                <Link href="/tutorial" onClick={enterFullscreenOnTouch} className={`w-full flex items-center justify-center gap-2 ${ROOM_BUTTON} hover:bg-white/[0.08]`}>
+                  <GraduationCap className="h-3.5 w-3.5" />
+                  Tutorial
+                </Link>
+              )}
 
               {/* Account: optional, so it stays below Find Match */}
               <div className="flex items-center justify-center gap-4 text-xs text-neutral-400">

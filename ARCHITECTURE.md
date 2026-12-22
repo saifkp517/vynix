@@ -316,16 +316,16 @@ Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and
 
 - **Drops:** `tryKill` reads the victim's level (before the kill resets their streak) and `PotionsService.onDeath` scatters
   health boxes (`HEAL_AMOUNT` 25 each; there are no mana boxes) on the ground there, and clears the dead player's effects and poison. Drops expire after 20 s.
-- **Stomper stacks:** only a stomper can go past 100 health: they take a health box at any health, with no cap, and a box
-  counts for its own `amount` (spilled boxes carry one; `PotionBox.amount`, absent = `HEAL_AMOUNT`). Wizards heal up to 100 and
-  leave the box when full. The stack is just `health` above 100: a direct hit still subtracts 100, regeneration stops at 100
-  and never lowers a stack. `PotionsService` keeps each stomper's peak health this life (`stacks`, with a life count so a pickup
+- **Health stacks:** either role can go past 100 health: a health box is taken at any health, with no cap, and
+  counts for its own `amount` (spilled boxes carry one; `PotionBox.amount`, absent = `HEAL_AMOUNT`).
+  The stack is just `health` above 100: a direct hit subtracts 100 (times `LEVEL_DAMAGE`, so 300 at level 3), regeneration stops at 100
+  and never lowers a stack. `PotionsService` keeps each player's peak health this life (`stacks`, with a life count so a pickup
   still in flight at death leaves nothing for the next life) and on death spills `STACK_SPILL_SHARE` (a quarter) of peak minus 100
   as at most 8 extra boxes, scattered 3 to 12 units out (`spillAmounts` in `shared/potions.ts`). The rest leaves the match.
 - **Map potions:** speed, poison and invincibility are placed at random walkable spots; a taken one reappears elsewhere later
-  (invincibility also first appears 90 s into the match).
+  (invincibility also first appears 45 s into the match).
 - **Pickup:** every 150 ms, along the path each player moved since the last check, so nobody runs past a box. Coming within
-  `POTION_PICKUP_RADIUS` (8) takes it at once; the client then flies it to that player in 0.2 s (`pullBox`). A box is taken before anything is awaited. Health is added with `healIfAlive` (capped at 100 for a wizard, uncapped for a stomper).
+  `POTION_PICKUP_RADIUS` (8) takes it at once; the client then flies it to that player in 0.2 s (`pullBox`). A box is taken before anything is awaited. Health is added with `healIfAlive` (uncapped).
 - **Effects:** speed is applied by the client to itself (and by bots on the server). Invincible players are pushed but take no
   damage. A damaging hit from someone with the poison effect poisons the target; a shield-blocked one doesn't. Poison damage
   runs on the regen tick (`CombatService.tickPoison`), goes through shields, and sends the victim `healthRegen` rather than
