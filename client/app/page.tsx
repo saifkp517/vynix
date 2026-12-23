@@ -18,6 +18,7 @@ import { Identity, Nav } from "@/components/menu/Header";
 import { SettingsScreen } from "@/components/settings/SettingsScreen";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { useFriendsStore, useLobbyConnection } from "@/hooks/useFriendsStore";
+import { useLandingAnalytics } from "@/hooks/useLandingAnalytics";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { requestGameFullscreen } from "@/lib/fullscreen";
@@ -31,6 +32,8 @@ function enterFullscreenOnTouch() {
 }
 
 export default function Menu() {
+  useLandingAnalytics();
+
   const {
     status: matchmakingStatus,
     isMatchmaking,
