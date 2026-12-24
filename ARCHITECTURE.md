@@ -19,7 +19,7 @@ traces the causal chain covered in §3–§9b below: the socket.io connection, e
 each path writes to.
 
 **Everything** between client and server (position, shooting, health, room state) goes over one
-`socket.io` connection. Redis is scratch space for *the current match only* and is wiped when a room
+`socket.io` connection. The match itself lives in the server's memory and is forgotten when a room
 ends. Optional accounts, and logged-in players' match results, live in SQLite behind a small REST API (§3).
 
 ---
@@ -59,7 +59,7 @@ plus a callsign. Logged-in players also have an `accountId`.
 **Accounts** (`server/src/accounts/`): passwords are hashed with scrypt, one at a time to limit memory.
 Signing up or logging in returns a random session token, valid for 30 days; only its hash is stored. The
 client keeps it in `localStorage` (`client/lib/accounts.ts`) and sends it as a Bearer header and in the
-socket handshake (`auth.token`). The match's Redis player record gets `accountId`, which is removed from
+socket handshake (`auth.token`). The match's player record gets `accountId`, which is removed from
 `roomSnapshot`. If the database can't be opened, account endpoints return 503 and guests can still play.
 
 Nothing checks that guest callsigns are unique or that a socket came from the real client; the CORS origin
@@ -246,7 +246,7 @@ joinSocketToRoom (per player):
                                           ◄────── MatchmakingService.enrollPlayer
                                                     → PhysicsService.getSpawnPosition (safe, ≥70
                                                       units from other players)
-                                                    → PlayersService.setPlayerInRoom (Redis)
+                                                    → PlayersService.setPlayerInRoom
                                                     → PhysicsService.updatePlayerCell (grid)
                                                   socket.join(roomId)
 'spawnPoint', 'roomAssigned',
@@ -265,7 +265,7 @@ TPP.tsx (client player controller)
   socket.emit('updatePositionAndCamera', { position, velocity, cameraDirection, roomId })
                                           ──────► GameGateway.handleUpdatePositionAndCamera
                                                     MovementService.process(...)
-                                                      PlayersService.updatePlayerInRoom (Redis)
+                                                      PlayersService.updatePlayerInRoom
                                                       PhysicsService.updatePlayerCell (grid)
                                                       PhysicsService.recordPosition (lag-comp
                                                         history buffer, 400ms window)
@@ -296,13 +296,13 @@ Gun.tsx: raycast from camera, build { rayOrigin, rayDirection, muzzleOrigin }
                                                         top-canopy crown, trunk cylinder
                                                         → occluded? skip (hill/tree blocked it)
                                                       target invincible? emit 'hitBlocked', skip
-                                                      else: -10 health (Redis hIncrBy), stamp
+                                                      else: -10 health , stamp
                                                         lastHitAt (resets regen clock)
 'hit' { rayOrigin, health }      ◄────── (victim only — authoritative health, not client-guessed)
 'playerHitReaction'              ◄────── (room — visible hit-react)
 'youHit'                          ◄────── (shooter only — crosshair marker)
                                                     health <= 0?
-                                                      tryKill: Redis WATCH/MULTI, 3 retries
+                                                      kill: synchronous, so no double count
                                                         (prevents double-kill on simultaneous hits)
 'youDied'                         ◄────── (victim)
 'playerDead'                      ◄────── (room — kill feed)
@@ -364,7 +364,7 @@ RoomsService.scheduleEnd's setTimeout fires (match length after the start; quick
     BotsService.stopRoom, CombatService.stopRegen
     save each logged-in player's result to SQLite (AccountsService.saveMatchResult)
     emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
-  RoomsService.removeRoom(roomId) — wipes ALL Redis state for this room
+  RoomsService.removeRoom(roomId) — forgets the room and its players
 ```
 
 Results are also saved, marked unfinished, when a logged-in player leaves early or when the startup sweep
@@ -456,7 +456,7 @@ stops working (a startup warning logs why, nothing else breaks).
 
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| **Redis**                                                           | `rooms` SET, `roomPlayers:{roomId}` SET, `roomMeta:{roomId}` HASH (kind, match id, start time/duration; host, visibility and length for player-made rooms), `player:{roomId}:{socketId}` HASH (position/velocity/health/kills/deaths/etc, bots included), `waitPool` SET                                      | Per-match — wiped by`RoomsService.removeRoom` at game-over                                               | `RedisService` wrapper, used by every game/* service                   |
+| **Server memory** | `RoomsService.rooms` (kind, match id, start; host, visibility and length for player-made rooms), `PlayersService.rooms` (position/health/kills/deaths/etc, bots included), wait pools, plus what each combat service keeps per player | Per match, forgotten by `RoomsService.removeRoom`. Logged-in players' results so far go to SQLite every 15 s and on shutdown, so a crash loses little | Synchronous services, live objects |
 | **SQLite** | `accounts`, `sessions`, `match_results`, `friendships`, `stat_matches`, `stat_stays` (§5e) | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
@@ -465,14 +465,14 @@ stops working (a startup warning logs why, nothing else breaks).
 spatial grid and lag-compensation history are plain JS `Map`s inside one Node process.
 Running more than one `server-nest` instance (for horizontal scaling) would silently break
 proximity broadcasts and hit detection for players split across instances — there's no
-cross-instance sync for this state. Redis holds the player data, but not the grid.
+cross-instance sync for this state. The players are in memory too (`PlayersService`).
 
 ---
 
 ## 8. Bots — how they fit into the real-time loop
 
 Bots are not a separate simulation bolted on the side — they are ordinary `Player{ isBot: true }`
-Redis records with **no socket and no `SocketStateService` entry**, driven by a per-room
+`Player` records with **no socket and no `SocketStateService` entry**, driven by a per-room
 `setInterval` (`BotsService`, 250ms tick) that calls the same `MovementService.move`,
 `FireballService.castFireball`, `StompService.startSlam`/`stomp` and `ManaService` a real client's
 socket events end up in. So bots are bound by the same cooldowns, mana and drop measurement as real
@@ -493,7 +493,7 @@ bot-specific code anywhere in `client/`.
 ## 9. Known architectural gaps (worth knowing before you build on top of these)
 
 - **No horizontal scaling.** §7 — the spatial grid, position history, and bot state are all
-  single-process memory. Scaling past one server instance needs this moved to Redis or a shared
+  single-process memory. Scaling past one server instance needs this moved to a shared
   store first.
 - **Match timers don't survive a restart.** `RoomsService.scheduleEnd` is a plain
   `setTimeout` — a crash mid-match loses the game-over timer, and the eventual `gameOver` emit.

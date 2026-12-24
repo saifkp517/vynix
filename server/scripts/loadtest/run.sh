@@ -6,7 +6,7 @@
 #   SEND_MS=16 MEASURE_S=60 server/scripts/loadtest/run.sh 5
 #
 # The players are the game's own bots, over real connections (see bots.ts). It uses
-# its own Redis, database and build, all thrown away: no running server is touched.
+# its own database and build, all thrown away: no running server is touched.
 # Settings: PLAYERS (a room, 10), SEND_MS (50), WARMUP_S (8), MEASURE_S (30).
 set -euo pipefail
 
@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
 steps=("$@"); [ $# -gt 0 ] || steps=(1 5 10)
 export PLAYERS=${PLAYERS:-10} SEND_MS=${SEND_MS:-50} WARMUP_S=${WARMUP_S:-8} MEASURE_S=${MEASURE_S:-30}
-port=4100 redis_port=6390
+port=4100
 rooms_per_process=2
 
 # Inside node_modules so the build finds its packages, and git ignores it.
@@ -23,17 +23,15 @@ rm -rf "$work"; mkdir -p "$work"
 
 # The server gets cores to itself, as it would away from its players.
 cpus=$(nproc)
-if [ "$cpus" -ge 8 ]; then on_server="taskset -c 0,1" on_redis="taskset -c 2,3" on_bots="taskset -c 4-$((cpus - 1))"
-else on_server="" on_redis="" on_bots=""; echo "Fewer than 8 CPUs: the bots will compete with the server."; fi
+if [ "$cpus" -ge 8 ]; then on_server="taskset -c 0,1" on_bots="taskset -c 4-$((cpus - 1))"
+else on_server="" on_bots=""; echo "Fewer than 8 CPUs: the bots will compete with the server."; fi
 
 pids=()
 stop() { [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; pids=(); }
 trap stop EXIT
 trap 'exit 130' INT TERM
 
-for p in $port $redis_port; do
-  if (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; then echo "Port $p is in use."; exit 1; fi
-done
+if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "Port $port is in use."; exit 1; fi
 
 echo "Building the server..."
 node_modules/.bin/tsc -p tsconfig.build.json --outDir "$work/build" --incremental false --declaration false
@@ -47,12 +45,8 @@ echo "|---|---|---|---|---|---|---|---|"
 for rooms in "${steps[@]}"; do
   dir=$work/$rooms-rooms; mkdir -p "$dir"
 
-  $on_redis redis-server --port $redis_port --bind 127.0.0.1 --save '' --appendonly no >"$dir/redis.log" 2>&1 &
-  pids+=($!)
-  until redis-cli -p $redis_port ping >/dev/null 2>&1; do sleep 0.1; done
-
   # The same settings as the VPS (deploy/setup-vps.sh).
-  NODE_ENV=production PORT=$port REDIS_URL=redis://127.0.0.1:$redis_port ACCOUNTS_DB=$dir/accounts.sqlite \
+  NODE_ENV=production PORT=$port ACCOUNTS_DB=$dir/accounts.sqlite \
     $on_server node --max-old-space-size=128 "$here/serve.cjs" "$work/build" "$dir/server.jsonl" >"$dir/server.log" 2>&1 &
   server=$!; pids+=($server)
   until (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do

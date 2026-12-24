@@ -15,32 +15,12 @@ This guide explains how to run the project in **development** and **production**
 On Linux, you need:
 
 * Node.js / Bun
-* Redis
-
-Install Redis:
-
-```bash
-sudo apt update
-sudo apt install redis-server -y
-sudo systemctl enable redis
-sudo systemctl start redis
-```
 
 ---
 
 ## 2. Environment Variables
 
-Create `server/.env`:
-
-```env
-REDIS_URL=redis://127.0.0.1:6379
-```
-
-### Notes
-
-* `REDIS_URL` should point to your Redis server (default is localhost)
-
----
+The server needs none. It reads `server/.env` if there is one:
 
 * `ACCOUNTS_DB` (optional) is the accounts database file; the default is `server/data/accounts.sqlite`
 

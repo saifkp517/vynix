@@ -42,8 +42,6 @@ flowchart TB
   Terrain["TerrainService
   deterministic height(x,z)
   simplex noise, seed 12345, cached"]
-  Redis[("Redis
-  player hashes · room sets/meta")]
 
   Client --> Gateway
   Gateway --> SocketState
@@ -65,8 +63,6 @@ flowchart TB
   Movement --> Physics
   Combat --> Players
   Combat --> Physics
-  Combat --> Redis
-  Players --> Redis
   Bots --> Players
   Bots --> Physics
   Physics -. "occlusion: terrain,
@@ -84,13 +80,12 @@ flowchart TB
   class Matchmaking,Rooms,SocketState,Movement,Combat,Players,Physics service;
   class Bots bot;
   class Terrain terrain;
-  class Redis data;
 ```
 
 Green = real client path through `GameGateway`. Amber = bot path — `BotsService` drives bots
 through the same `MovementService`/`CombatService` calls a real client's socket events would
 trigger, just invoked directly on its own per-room tick. Purple = `TerrainService`. Both main paths
-bottom out in `PlayersService`/`PhysicsService`/`Redis`.
+bottom out in `PlayersService`/`PhysicsService`.
 
 ---
 
@@ -106,7 +101,7 @@ Client (socket.io game events)
       → MatchmakingService            [requestMatchmaking / cancelMatchmaking]
           → RoomsService              [room existence / creation / 10-min game timer]
           → PhysicsService            [spawn point, obstacle-safe]
-          → PlayersService            [persist player to Redis]
+          → PlayersService            [store the player]
           → BotsService.fillRoom      [trickles bots in on a room create]
           → CombatService.startRegen  [per-room regen loop starts alongside bots]
       → MovementService                [updatePositionAndCamera]
@@ -116,12 +111,11 @@ Client (socket.io game events)
           → PhysicsService            [lag-compensated raycast vs vertical capsule,
                                         terrain/canopy/top-canopy/trunk occlusion]
           → PlayersService            [read room players]
-          → RedisService               [atomic health/kill/death writes]
 
 RoomsService.scheduleEnd (match length after the start)
   → BotsService.stopRoom + CombatService.stopRegen
   → emits `gameOver` to the room
-  → RoomsService.removeRoom              [wipes Redis room state]
+  → RoomsService.removeRoom              [forgets the room's state]
 
 BotsService (no socket — driven by its own setInterval, not GameGateway)
   → started by GameGateway.handleRequestMatchmaking via BotsService.fillRoom
@@ -141,7 +135,11 @@ CombatService.handleShoot
     and trunk cylinders — all real cover now, not terrain-only)
 ```
 
-Everything ultimately bottoms out in `RedisService` (ephemeral, per-match). Nothing is stored durably.
+All live match state is in this one process's memory: `PlayersService` holds the players, `RoomsService`
+the rooms, each other service what it needs per room or player. **Reads return live objects, not
+copies**, and none of these services is async: a check and the change that follows it must never have an
+`await` between them. What must survive a crash goes to SQLite every `CHECKPOINT_MS` (15 s) and once
+more on shutdown (`GameGateway.beforeApplicationShutdown`).
 
 ---
 
@@ -156,7 +154,7 @@ always in the service it calls, not this file.
 
 | Function                                          | Socket event in                       | Events out                                                                                                                              | Calls                                                                                                                                                                |
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `afterInit`                                      | —                                       | —                                                                                                                                        | `reconcileGhostPlayers` — sweeps Redis player/room state left over from a previous process's crash/restart before accepting new connections |
+| `afterInit` | — | — | Starts the radar and checkpoint timers |
 | `handleConnection` | connect | — | Sets a fallback `Guest_xxxxxx` name, then `SocketStateService.add`. No auth: every connection is accepted |
 | `handleDisconnect`                              | disconnect                            | `playerLeft`, `playerDisconnected`                                                                                                  | `SocketStateService.remove`, `PhysicsService.removeFromGrid`, `MatchmakingService.removeFromWaitPool`, `PlayersService.deletePlayer`, `reapIfNoRealPlayersLeft`         |
 | `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
@@ -183,18 +181,16 @@ client can still render an accurate countdown.
 
 ### `MatchmakingService` — `src/game/matchmaking/matchmaking.service.ts`
 
-**What it is:** Owns the Redis wait-pool (`waitPool` SET) and turns a socket into a persisted
+**What it is:** Owns the wait pools (one per mode) and turns a socket into a persisted
 `Player`. Does **not** touch socket.io directly — the Gateway does emits.
 
 | Function                                                      | Purpose                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `addToWaitPool` / `removeFromWaitPool` / `getPoolCount` | Basic pool membership (Redis SET `waitPool`)                                                                                                                                                                                                                                                                                                        |
-| `drainPool`                                                 | Atomically empties the pool via `SPOP`                                                                                                                                                                                                                                                                                                              |
+| `addToWaitPool` / `removeFromWaitPool` | Basic pool membership |
+| `drainPool` | Empties a pool and returns who was in it |
 | `enrollPlayer`                                              | Gets a spawn point from `PhysicsService`, builds a `Player`, persists via `PlayersService.setPlayerInRoom`, **and registers the socket in the spatial grid** via `PhysicsService.updatePlayerCell` |
 
-**Ghost/reap sweeps (not in the diagram above):** `GameGateway.afterInit` runs
-`reconcileGhostPlayers` once at boot — Redis player/room state has no TTL and outlives a process
-restart, but live Socket.IO connections don't, so anything left over from before boot is deleted.
+**Reaping (not in the diagram above):**
 `GameGateway.handleDisconnect` calls `reapIfNoRealPlayersLeft` after a real player leaves — if the
 room now has bots only, it tears the room down (`BotsService.destroyRoom` + `RoomsService.removeRoom`)
 rather than paying tick/network cost for bots fighting nobody. `BotsService.tickRoom` has the same
@@ -208,12 +204,12 @@ check as a third backstop for paths neither of the above can see.
 
 | Function                          | Purpose                                                                                                                                                                                                                                     |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createRoom`                     | New UUID, added to `rooms` SET                                                                                                                                                                                                             |
+| `createRoom`                     | New 4-digit number and its `RoomMeta`                                                                                                                                                                                                             |
 | `getAllRooms`                    | Lists all rooms with player counts                                                                                                                                                                                                          |
 | `findAvailableRoom`              | Returns a room with `playerCount < MAX_PLAYERS` (20). `MIN_PLAYERS_TO_START` is now **1** — a solo player can start a match on their own (bots fill the rest); this is a change from the old ≥2 requirement.                          |
-| `removeRoom`                     | Deletes all `player:{roomId}:*` keys + `roomPlayers:{roomId}` + `roomMeta:{roomId}` + removes from `rooms` SET                                                                                                                        |
-| `setRoomStart` / `getRoomStart` | Persists/reads `{ startTime, duration }` into `roomMeta:{roomId}` — lets a client that joins mid-match (or reconnects) render an accurate countdown instead of assuming the match just started                                        |
-| `scheduleEnd`                | `setTimeout` → calls the caller's `onExpiry` callback **first** (while player data is still in Redis, so it can still be read), **then** wipes the room's Redis state via `removeRoom`                       |
+| `removeRoom` | Forgets the room and its players, then calls the `onRemoved` hook |
+| `setRoomStart` / `getRoomStart` | Stores/reads `{ startTime, duration }` in the room's `RoomMeta` — lets a client that joins mid-match (or reconnects) render an accurate countdown instead of assuming the match just started                                        |
+| `scheduleEnd`                | `setTimeout` → calls the caller's `onExpiry` callback **first** (while the players can still be read), **then** forgets the room via `removeRoom`                       |
 
 Constants live in `rooms.constants.ts`: `MAX_PLAYERS = 20`, `MIN_PLAYERS_TO_START = 1`.
 
@@ -221,30 +217,26 @@ Constants live in `rooms.constants.ts`: `MAX_PLAYERS = 20`, `MIN_PLAYERS_TO_STAR
 
 ### `PlayersService` — `src/game/players/players.service.ts`
 
-**What it is:** The only place that reads/writes individual player state in Redis. Pure data
-layer — no matchmaking/combat/movement logic, just CRUD + (de)serialization.
+**What it is:** Every room's `Player` objects, in memory. Pure data layer: no matchmaking, combat or
+movement logic.
 
-| Function                  | Purpose                                                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `setPlayerInRoom`       | Adds socketId to `roomPlayers:{roomId}` SET, writes full `Player` hash to `player:{roomId}:{socketId}`                        |
-| `getPlayerFromRoom`     | Single player read + deserialize (returns `null` if missing)                                                                      |
-| `updatePlayerInRoom`    | Partial hash update (used by movement/regen/heal)                                                                                    |
-| `deletePlayer`          | Removes from room SET + deletes hash                                                                                               |
-| `getAllPlayersFromRoom` | Batch read via Redis **pipeline** (all players in one round trip)                                                                 |
+| Function | Purpose |
+| --- | --- |
+| `setPlayerInRoom` / `deletePlayer` / `clearRoom` | Add, remove, forget a whole room |
+| `getPlayerFromRoom` / `getAllPlayersFromRoom` | The live objects (the record around them is the caller's own) |
+| `updatePlayerInRoom` | Merges fields into a player; nothing happens if they left |
+| `healIfAlive` | Adds health up to a cap, never to the dead |
 
-`position`/`velocity`/`cameraDirection` are stored as JSON strings inside the hash; everything
-else is a plain string field. Deserialization defaults missing `lastHitAt`/`invincibleUntil`/
-`abilityCooldownUntil` for players persisted before those fields existed, so old Redis data
-doesn't crash the server on read. If a player looks "corrupted" in Redis, check
-`serializePlayer`/`deserializePlayer` first.
+Because the objects are live, give a player a **new** `Vector3` rather than changing their position in
+place, and copy a player before removing fields to send them (`GameGateway.joinSocketToRoom`).
 
 ---
 
 ### `PhysicsService` — `src/game/physics/physics.service.ts`
 
 **What it is:** Pure spatial math, the in-memory proximity grid, per-socket position history (for
-lag compensation), and world-geometry occlusion (terrain + tree canopy + tree trunk). No Redis
-calls except reading player positions (via `PlayersService`) to pick spawn points. **The grid and
+lag compensation), and world-geometry occlusion (terrain + tree canopy + tree trunk). It reads
+player positions (via `PlayersService`) to pick spawn points. **The grid and
 position history live in process memory — none of this works if you ever run more than one
 server instance.**
 
@@ -322,8 +314,8 @@ health regen and the invincibility ability, all enforced server-side.
 
 | Function                                               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `handleShoot`                                         | Emits `playerShot` once to nearby players, rewinds real shooters' targets via `PhysicsService.getPositionAt` (bots skip this), hit-tests with `rayIntersectsVerticalCapsule`, vetoes via `isPathOccluded` (terrain + canopy + trunk), applies `-10` health, stamps `lastHitAt` (resets regen), respects `invincibleUntil` (emits `hitBlocked` instead of damaging), calls `tryKill` at 0 health. Also emits `hit` (targeted, victim's own HUD) and roomwide `playerHealthChanged` (`{id, health}` — everyone's health-bar overlay for the victim) on every hit |
-| `tryKill` (private)                                    | Redis `WATCH`/`MULTI` optimistic-lock loop (3 retries) so two simultaneous killing blows can't double-count a kill. **Does not remove the victim from the spatial grid** — grid membership only drives movement broadcast fan-out, and removing it early would freeze the killer's KillCam mid-chase                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `handleShoot`                                         | Emits `playerShot` once to nearby players, rewinds real shooters' targets via `PhysicsService.getPositionAt` (bots skip this), hit-tests with `rayIntersectsVerticalCapsule`, vetoes via `isPathOccluded` (terrain + canopy + trunk), applies `-10` health, stamps `lastHitAt` (resets regen), respects `invincibleUntil` (emits `hitBlocked` instead of damaging), calls `kill` at 0 health. Also emits `hit` (targeted, victim's own HUD) and roomwide `playerHealthChanged` (`{id, health}` — everyone's health-bar overlay for the victim) on every hit |
+| `kill` (private) | Everything that happens when health runs out: scores, assists, drops, events, respawn. Synchronous from the `isDead` check to the last change, so two blasts can't both claim a kill. **Does not remove the victim from the spatial grid**, which only drives movement broadcast fan-out: removing it early would freeze the killer's KillCam mid-chase |
 | `scheduleRespawn` (private)                            | `setTimeout(5000)` → new spawn point, resets health/isDead/`lastHitAt`, emits `spawnPoint` + `playerRespawned` (now includes `health: 100` so health-bar overlays reset too) |
 | `startRegen(roomId, server)` / `stopRegen(roomId)` | Per-room `setInterval` (100ms tick) healing real (non-bot, non-dead) players 1hp/tick once 10s (`REGEN_IDLE_MS`) have passed since `lastHitAt`, capped at 100. Targeted emit (`healthRegen`) to the healing player, plus a roomwide `playerHealthChanged` so the health-bar overlay climbs too. Lifecycle mirrors `BotsService.roomIntervals` — started alongside `botsService.fillRoom`, stopped alongside `botsService.stopRoom`                                                                                                                                                                                                                                                                                    |
 | `activateInvincibility(roomId, playerId, server)` | Press-to-use: 5s damage immunity, 10s cooldown, both enforced server-side against `Player.invincibleUntil`/`abilityCooldownUntil` so a modified client can't spam it. Broadcasts `abilityActivated` roomwide (others render the shield); rejects with `abilityOnCooldown` (targeted) if still on cooldown                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -334,8 +326,8 @@ Shooter is excluded from self-damage by comparing **socket IDs**. Shooter argume
 
 **Bots heal in `tickRegen` like players** — same idle delay, rate and level scaling, same roomwide
 `playerHealthChanged` and heal glow (`healingIn` includes them for late joiners). Only the targeted
-`healthRegen` is skipped for them (no socket). The health write is `RedisService.healIfAlive`, one
-atomic Lua step (no heal for a dead or removed player, capped at 100, never overwrites a concurrent hit).
+`healthRegen` is skipped for them (no socket). Healing goes through
+`PlayersService.healIfAlive` (no heal for a dead or removed player, capped at 100).
 
 ---
 
@@ -406,48 +398,19 @@ indistinguishable from guests in the live game), and `BOT_MAX_ENGAGERS_PER_TARGE
 
 ---
 
-### `RedisService` — `src/game/redis/redis.service.ts`
-
-Thin camelCase wrapper around `ioredis`, including `watch`/`unwatch`/`multi`/`pipeline` passthroughs
-for `CombatService`'s optimistic-lock kill claim and `PlayersService`'s batch reads. No business
-logic — add a one-line passthrough here for any new Redis command rather than injecting raw
-`ioredis` elsewhere.
-
 ### `SocketStateService` — `src/game/socket-state/socket-state.service.ts`
 
-In-memory `Map<socketId, Socket>` for "who's currently connected." Intentionally **not** in Redis.
+In-memory `Map<socketId, Socket>` for "who's currently connected." 
 Backs the `debug:connections` socket event.
 
 ### `GameController` — `src/game/game.controller.ts`
 
 Empty controller — no routes today.
 
-### `GameService` — `src/game/game.service.ts`
-
-**Not gameplay logic.** A startup self-test (`OnModuleInit`) that exercises Rooms/Players/
-Matchmaking services against throwaway Redis keys and prints PASS/FAIL diagnostics, then cleans up
-after itself.
-Safe to delete before shipping to prod.
-
 ### `GameLoggerService` — `src/common/logger/game-logger.service.ts`
 
 Thin wrapper around Nest's built-in `Logger`. Still **not injected anywhere** — dead code, or
 intended for future use. Most services use `console.log`/`console.error` directly.
-
----
-
-## Redis keys, at a glance
-
-| Key                            | Type            | Written by                                                                                                                                                                                 | Read by                                                                                                                                |
-| ------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `rooms`                       | SET of roomId   | `RoomsService.createRoom`                                                                                                                                                                 | `RoomsService.getAllRooms/findAvailableRoom`, `RoomsService.removeRoom`                                                              |
-| `roomPlayers:{roomId}`        | SET of socketId | `PlayersService.setPlayerInRoom/deletePlayer`                                                                                                                                             | `RoomsService` (for counts), `PlayersService.getAllPlayersFromRoom`                                                                  |
-| `roomMeta:{roomId}`           | HASH            | `RoomsService.setRoomStart`                                                                                                                                                               | `RoomsService.getRoomStart` (mid-match join countdown)                                                                                |
-| `player:{roomId}:{socketId}`  | HASH            | `PlayersService.setPlayerInRoom/updatePlayerInRoom`, `CombatService` (health/kills/deaths/isDead/position on respawn, `lastHitAt` on every hit and on respawn, health on regen tick, `invincibleUntil`/`abilityCooldownUntil` on ability use) | `PlayersService.getPlayerFromRoom/getAllPlayersFromRoom`, `CombatService` (`tickRegen` reads `lastHitAt`/`health`/`isBot`; `handleShoot` reads `invincibleUntil`) |
-| `player:{roomId}:{botId}`     | HASH            | Same as above — bots are ordinary `Player` hashes (`isBot: 'true'`, `socketId` = `bot-<uuid>`/`Guest_<uuid>`) written by `BotsService.spawnBot`                                        | Same readers as real players — nothing filters bots out                                                                              |
-| `waitPool`                    | SET of socketId | `MatchmakingService.addToWaitPool/removeFromWaitPool/drainPool`                                                                                                                          | `MatchmakingService.getPoolCount`                                                                                                    |
-
-Kills and deaths live only in these hashes and are wiped by `removeRoom` at game-over.
 
 ---
 
@@ -484,7 +447,7 @@ Kills and deaths live only in these hashes and are wiped by `removeRoom` at game
   not scaled by `BOT_VENGEANCE_RATE`), `BOT_FIGHT_BACK_HEALTH` and `BOT_RECOVERED_HEALTH`.
 - **"Player's health isn't regenerating"** → check `CombatService.regenIntervals` has an entry for
   that room (set by `startRegen`, wired in `GameGateway.handleRequestMatchmaking` alongside
-  `botsService.fillRoom`); then check `lastHitAt` on the player's Redis hash — regen only kicks in
+  `botsService.fillRoom`); then check `lastHitAt` on the player — regen only kicks in
   `REGEN_IDLE_MS` (10s) after the *last* hit. Bots heal through the same tick.
 - **"Someone's floating health bar isn't updating / is stale"** → that's client state driven by
   the roomwide `playerHealthChanged` event (see `CombatService.handleShoot`/`tickRegen` above);

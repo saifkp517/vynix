@@ -80,20 +80,17 @@ GW -->|"match started, player moved,\nyou got hit, someone died ..."| CONN
 %% ============================ DATA STORES ============================
 subgraph STORES["🗄️ Where things are stored"]
   direction TB
-  REDIS[("REDIS\nLive match state\n(cleared when match ends)")]
   MEM[("IN-MEMORY (server RAM)\nWorking memory\n(who's near whom, bot behavior)")]
   POSJSON[("STATIC FILE (POS.json)\nTree map\n(where trees are placed)")]
 end
 
-CREATE --> REDIS
-BOTS --> REDIS
-START --> REDIS
-ENROLL --> REDIS
+CREATE --> MEM
+BOTS --> MEM
+START --> MEM
 ENROLL --> MEM
-MOVE --> REDIS
 MOVE --> MEM
 REWIND --> MEM
 OCCL --> POSJSON
-DMG --> REDIS
-KILL --> REDIS
-WIPE -.->|"clears"| REDIS
+DMG --> MEM
+KILL --> MEM
+WIPE -.->|"clears"| MEM

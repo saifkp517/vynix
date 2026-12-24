@@ -28,7 +28,7 @@ const result = {
   // The dead send nothing, as in the real client.
   movesPerLivingPlayerPerS: total('moves') / (total('aliveMs') / 1000),
   fireballs: total('fireballs'), stomps: total('stomps'), deaths: total('deaths'),
-  disconnects: total('disconnects'), lateTicks: total('lateTicks'),
+  disconnects: total('disconnects'),
   busiestBotProcessCpu: Math.max(...bots.map((b) => b.cpu)),
 };
 writeFileSync(`${dir}/result.json`, JSON.stringify(result, null, 2));

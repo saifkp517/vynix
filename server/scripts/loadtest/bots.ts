@@ -61,11 +61,10 @@ interface Room {
   id: string;
   bots: Map<string, Bot>;
   potions: Map<string, { id: string; type: string; x: number; z: number }>;
-  ticking: boolean;
 }
 
 const bots = new Map<string, Bot>();
-const count = { sent: 0, moves: 0, received: 0, fireballs: 0, stomps: 0, deaths: 0, lateTicks: 0, disconnects: 0, aliveMs: 0 };
+const count = { sent: 0, moves: 0, received: 0, fireballs: 0, stomps: 0, deaths: 0, disconnects: 0, aliveMs: 0 };
 let pings: number[] = [];
 
 function send(bot: Bot, event: string, payload?: unknown) {
@@ -100,11 +99,11 @@ function arrive(bot: Bot) {
 
 let spawned: Player | null = null; // the last bot BotsService made, see newBrain
 const players = {
-  getAllPlayersFromRoom: async (roomId: string) => roomPlayers(roomId),
-  setPlayerInRoom: async (player: Player) => void (spawned = player),
+  getAllPlayersFromRoom: (roomId: string) => roomPlayers(roomId),
+  setPlayerInRoom: (player: Player) => void (spawned = player),
 };
 const movement = {
-  move: async (_s: unknown, _r: string, mover: { id: string }, position: Vector3, _v: Vector3, camera: Vector3) => {
+  move: (_s: unknown, _r: string, mover: { id: string }, position: Vector3, _v: Vector3, camera: Vector3) => {
     const bot = bots.get(mover.id)!;
     const now = performance.now();
     bot.from = positionNow(bot, now);
@@ -118,7 +117,7 @@ const movement = {
   },
 };
 const combat = {
-  setShield: async (_r: string, id: string, up: boolean) => {
+  setShield: (_r: string, id: string, up: boolean) => {
     const bot = bots.get(id)!;
     bot.player.shieldUp = up;
     send(bot, 'setShield', { roomId: bot.room.id, up });
@@ -131,7 +130,7 @@ const combat = {
   },
 };
 const fireballs = {
-  castFireball: async ({ id }: { id: string }, cast: object) => {
+  castFireball: ({ id }: { id: string }, cast: object) => {
     const bot = bots.get(id)!;
     count.fireballs++;
     bot.mana -= FIREBALL_MANA_COST; // the server corrects it
@@ -144,7 +143,7 @@ const stomps = {
     arrive(bot);
     send(bot, 'slam', { roomId: bot.room.id });
   },
-  stomp: async (_r: string, { id }: { id: string }) => {
+  stomp: (_r: string, { id }: { id: string }) => {
     const bot = bots.get(id)!;
     count.stomps++;
     bot.mana -= STOMP_MANA_COST;
@@ -178,14 +177,14 @@ const brain = new BotsService(
 // The parts of BotsService the game reaches through its own room loop.
 const inner = brain as unknown as {
   botStates: Map<string, { roomId: string }>;
-  spawnBot(roomId: string, server: unknown): Promise<void>;
-  tickBot(roomId: string, id: string, bot: Player, all: [string, Player][], cluster: Vector3, server: unknown): Promise<void>;
+  spawnBot(roomId: string, server: unknown): void;
+  tickBot(roomId: string, id: string, bot: Player, all: [string, Player][], cluster: Vector3, server: unknown): void;
   computeClusterCentroid(all: Player[]): Vector3;
 };
 
 /** A new bot as the game makes them (speed, aim, nerve), before it has a connection. */
-async function newBrain() {
-  await inner.spawnBot('none', nobody);
+function newBrain() {
+  inner.spawnBot('none', nobody);
   const player = spawned!;
   const state = inner.botStates.get(player.socketId)!;
   inner.botStates.delete(player.socketId);
@@ -228,7 +227,7 @@ async function hostToken(index: number): Promise<string> {
 }
 
 async function addPlayer(room: Room | null, index: number): Promise<Room> {
-  const { player, state } = await newBrain();
+  const { player, state } = newBrain();
   const socket = await connect(room ? undefined : await hostToken(index));
   const id = socket.id!;
   socket.on('disconnect', () => count.disconnects++);
@@ -283,7 +282,7 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
     const made = await ask<{ room: { roomId: string } }>(socket, 'rooms:create', {
       minutes: MATCH_MINUTES, visibility: 'public', mode: 'ffa',
     });
-    room = { id: made.room.roomId, bots: new Map(), potions: new Map(), ticking: false };
+    room = { id: made.room.roomId, bots: new Map(), potions: new Map() };
     rooms.set(room.id, room);
   }
   Object.assign(player, { socketId: id, room: room.id });
@@ -296,17 +295,11 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
 }
 
 /** One decision for every living bot in the room: BotsService.tickRoom without its housekeeping. */
-async function tickRoom(room: Room) {
-  if (room.ticking) return void count.lateTicks++;
-  room.ticking = true;
-  try {
-    const all = Object.entries(roomPlayers(room.id));
-    const cluster = inner.computeClusterCentroid(all.map(([, p]) => p));
-    for (const [id, player] of all) {
-      if (!player.isDead) await inner.tickBot(room.id, id, player, all, cluster, nobody);
-    }
-  } finally {
-    room.ticking = false;
+function tickRoom(room: Room) {
+  const all = Object.entries(roomPlayers(room.id));
+  const cluster = inner.computeClusterCentroid(all.map(([, p]) => p));
+  for (const [id, player] of all) {
+    if (!player.isDead) inner.tickBot(room.id, id, player, all, cluster, nobody);
   }
 }
 
@@ -330,7 +323,7 @@ async function main() {
     for (let i = 0; i < PLAYERS; i++) room = await addPlayer(room, FIRST_ROOM + r);
     await ask([...room!.bots.values()][0].socket, 'rooms:start');
     // Spread out, as rooms started by people would be.
-    setTimeout(() => setInterval(() => void tickRoom(room!), BOT_TICK_MS), Math.random() * BOT_TICK_MS);
+    setTimeout(() => setInterval(() => tickRoom(room!), BOT_TICK_MS), Math.random() * BOT_TICK_MS);
     for (const bot of room!.bots.values()) {
       bot.nextSendAt = performance.now() + Math.random() * SEND_MS;
       send(bot, 'requestPotions');

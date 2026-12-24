@@ -3,7 +3,7 @@
 #   bash setup-vps.sh "<deploy public key>"
 #
 # Made for a server that already runs something else: it has its own Node copy,
-# users, folder and Redis database, and does not touch the web server.
+# users and folder, and does not touch the web server.
 set -euo pipefail
 
 key=${1:?usage: setup-vps.sh "<deploy public key>"}
@@ -16,13 +16,6 @@ base=/opt/vynix
 if ! systemctl is-active --quiet vynix && ss -Hltn "sport = :$port" | grep -q .; then
     echo "Port $port is already used by another program; nothing was changed." >&2
     exit 1
-fi
-
-if ! ss -Hltn "sport = :6379" | grep -q .; then
-    # Keep Ubuntu from restarting the other app's services after the install.
-    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-    apt-get update
-    apt-get install -y --no-install-recommends redis-server
 fi
 
 # vynix runs the game; vynix-deploy only uploads releases and restarts it.
@@ -60,12 +53,12 @@ fi
 cat > /etc/systemd/system/vynix.service <<UNIT
 [Unit]
 Description=Zentra game server
-After=network.target redis-server.service
+After=network.target
 
 [Service]
 User=vynix
 WorkingDirectory=$base/current/server
-Environment=NODE_ENV=production PORT=$port REDIS_URL=redis://127.0.0.1:6379/1 ACCOUNTS_DB=/var/lib/vynix/accounts.sqlite
+Environment=NODE_ENV=production PORT=$port ACCOUNTS_DB=/var/lib/vynix/accounts.sqlite
 # Optional secrets (such as STATS_KEY) live in /etc/vynix.env, which this script never writes.
 EnvironmentFile=-/etc/vynix.env
 # Accounts live here, outside the releases that deploys delete.
@@ -74,10 +67,12 @@ StateDirectoryMode=0700
 ExecStart=/usr/local/lib/vynix/node --max-old-space-size=128 dist/server/src/main
 Restart=always
 RestartSec=3
+# On stop, the game saves the running matches first; that takes well under a second.
+TimeoutStopSec=10
 # If memory runs out, restart the game rather than hurt the other app.
 MemoryMax=220M
 OOMScoreAdjust=500
-# Only the local web server and Redis may talk to it.
+# Only the local web server may talk to it.
 IPAddressDeny=any
 IPAddressAllow=localhost
 NoNewPrivileges=true

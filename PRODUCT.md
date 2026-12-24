@@ -52,8 +52,8 @@ FSM as real players) is a supporting differentiator.
 - Existing stack: Next.js 15 (canary) App Router, React 19, React Three Fiber / drei / rapier,
   Tailwind v4, Radix primitives, framer-motion, GSAP, Zustand, socket.io-client.
   Design work extends this stack rather than choosing one.
-- All client–server traffic is a single socket.io connection multiplexing ~11 event flows. Redis holds
-  per-match state only and is wiped at game over. Accounts and logged-in players' match results
+- All client–server traffic is a single socket.io connection multiplexing ~11 event flows. The
+  server's memory holds match state. Accounts and logged-in players' match results
   (kills, deaths, assists, score) are kept in SQLite; no endpoint or screen exposes results yet.
 - No horizontal scaling: the server's spatial grid and lag-comp history are single-process
   memory. This caps concurrent load and is a known architectural limit, not a design concern
