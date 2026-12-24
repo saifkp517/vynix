@@ -39,7 +39,7 @@ function harness() {
   const join = (id: string, z: number, team?: Team, extra: Partial<Player> = {}) =>
     (store[id] = {
       playerId: id, room, username: id, position: new Vector3(0, 200, z), velocity: new Vector3(), team,
-      health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false,
+      health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false, life: 1,
       ...extra,
     });
 

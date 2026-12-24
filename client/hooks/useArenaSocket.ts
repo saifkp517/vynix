@@ -9,9 +9,8 @@
  * Outbound emits live in lib/arenaEmit.ts.
  * Lobby traffic lives in useMatchmaking.ts — do not add to it.
  *
- * NOT here: the navigation guards in page.tsx (unmount debounced-disconnect,
- * beforeunload, popstate). Those are browser/navigation concerns, not socket
- * protocol.
+ * NOT here: getting into the arena and back into it (useMatchLost.ts), and the
+ * navigation guards in page.tsx (leaving on unmount, popstate).
  */
 
 import { playSound } from '@/lib/sound';
@@ -32,7 +31,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { EventEmitter } from 'events';
 import { Vector3, type PositionalAudio } from 'three';
 import { arenaSocket } from '@/lib/arenaSocket';
-import { emitPing } from '@/lib/arenaEmit';
+import { emitPing, setArenaLive } from '@/lib/arenaEmit';
+import { rememberRun } from '@/lib/run';
+import { requestTeleport } from '@/lib/teleport';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
@@ -118,6 +119,18 @@ export interface UseArenaSocket {
    *  resetting to full) — drives how many orbs circle each Opponent. */
   remoteHealthEvent: EventEmitter;
   setRemoteWalkAudioRef: (userId: string, audio: PositionalAudio) => void;
+}
+
+/** How we stand as we enter the arena or return to it. */
+interface VisitResumed {
+  position: { x: number; y: number; z: number };
+  cameraDirection: { x: number; y: number; z: number };
+  health: number;
+  mana: number;
+  isDead: boolean;
+  respawnMs: number;
+  killerId?: string;
+  killerName?: string;
 }
 
 /** Mana and status belong to one match: clear them when it ends or the page unmounts. */
@@ -234,6 +247,40 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       clearTimeout(respawnFallback);
       respawnFallback = setTimeout(comeBack, RESPAWN_TIMEOUT);
     };
+
+    // --- visitResumed: we are in the arena, just now or again after a lost
+    // connection. First of a full snapshot, so all that was here before goes:
+    // while we were away we heard nothing.
+    const handleVisitResumed = (own: VisitResumed) => {
+      for (const id of [...remotePlayerIdsRef.current]) removeRemotePlayer(id);
+      deadPlayersRef.current.clear();
+      resetFireballs();
+      resetMatchState();
+      useLevelsStore.getState().reset();
+
+      useManaStore.getState().set(own.mana);
+      useGameInfoStore.getState().setHealth(own.health);
+      useGameInfoStore.getState().setKillerName(own.isDead ? (own.killerName ?? null) : null);
+      useRoomStore.getState().setSpawnPoint(new Vector3(own.position.x, own.position.y, own.position.z));
+      clearTimeout(respawnFallback);
+      isPlayerDeadRef.current = own.isDead;
+      killerIdRef.current = own.isDead ? (own.killerId ?? null) : null;
+      if (own.isDead) {
+        respawnFallback = setTimeout(comeBack, own.respawnMs + RESPAWN_TIMEOUT);
+      } else {
+        const { x, z } = own.cameraDirection;
+        requestTeleport({ ...own.position, yaw: Math.atan2(-x, -z) });
+      }
+      // TPP takes the teleport before it next sends a position.
+      setArenaLive(true);
+    };
+    const handleRoomAssigned = (payload: { roomId: string; playerId: string; resumeToken?: string; boot?: string; room?: unknown }) => {
+      usePlayerStore.getState().setPlayerId(payload.playerId);
+      rememberRun(payload);
+    };
+    const handleRoomSnapshot = ({ roomPlayers }: { roomPlayers: Record<string, Player> }) =>
+      useRoomStore.getState().setPlayers(Object.values(roomPlayers));
+    const handleGameStarted = (timing: { startTime: number; duration: number }) => useRoomStore.getState().setMatchTiming(timing);
 
     // --- playerDead: broadcast to the whole room. One listener, all four
     // effects from landmine 1 now live here: killcam capture (B2),
@@ -547,6 +594,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     };
 
     socket.on('pong-check', handlePong);
+    socket.on('visitResumed', handleVisitResumed);
+    socket.on('roomAssigned', handleRoomAssigned);
+    socket.on('roomSnapshot', handleRoomSnapshot);
+    socket.on('gameStarted', handleGameStarted);
     socket.on('youDied', handleYouDied);
     socket.on('playerDead', handlePlayerDead);
     socket.on('scored', handleScored);
@@ -593,6 +644,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       clearInterval(pingInterval);
       clearTimeout(respawnFallback);
       socket.off('pong-check', handlePong);
+      socket.off('visitResumed', handleVisitResumed);
+      socket.off('roomAssigned', handleRoomAssigned);
+      socket.off('roomSnapshot', handleRoomSnapshot);
+      socket.off('gameStarted', handleGameStarted);
       socket.off('youDied', handleYouDied);
       socket.off('playerDead', handlePlayerDead);
       socket.off('scored', handleScored);
@@ -662,6 +717,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * event               | payload (rough)                                  | current owner
  * --------------------|-------------------------------------------------|------------------------
  * pong-check          | clientTime: number                              | useArenaSocket → pingRef / smoothnessRef
+ * visitResumed        | { position, cameraDirection, health, mana,       | useArenaSocket — on entering and on every return:
+ *                     |   isDead, respawnMs, killerId, killerName }     |   clears all, then roomAssigned, roomSnapshot,
+ *                     |                                                 |   gameStarted etc. follow as in the lobby
  * youDied             | —                                               | useArenaSocket → isPlayerDeadRef (+ respawn timer)
  * playerDead          | { killerId, victimId, killerName,               | useArenaSocket — killcam, Scoreboard
  *                     |   victimName }                                  |   tally/feed, GameInfo killer name,

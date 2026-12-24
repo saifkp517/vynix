@@ -2,7 +2,7 @@ import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from
 import { randomUUID } from 'node:crypto';
 
 import { FriendsService } from '../../accounts/friends.service';
-import { corsOrigins } from '../../cors-origins';
+import { gatewayOptions } from '../gateway/gateway-options';
 import { GameGateway, type RoomInfo } from '../gateway/game.gateway';
 import { PlayersService } from '../players/players.service';
 import { type PlayerSocket } from '../players/players.types';
@@ -24,7 +24,7 @@ const SERVER_FULL = 'All rooms are in use right now. Try again in a few minutes.
  * through the ack: `{ error }` or a result. No bots are ever added to them.
  * Running quick matches are public too: listed and joined here, bots included.
  */
-@WebSocketGateway({ cors: { origin: corsOrigins, credentials: true } })
+@WebSocketGateway(gatewayOptions)
 export class RoomsGateway {
   constructor(
     private readonly rooms: RoomsService,
@@ -47,7 +47,7 @@ export class RoomsGateway {
     if (meta?.kind !== 'quick') return null;
     const start = this.rooms.getRoomStart(roomId);
     if (!start) return null;
-    const players = Object.values(this.players.getAllPlayersFromRoom(roomId));
+    const players = Object.values(this.players.getEveryoneInRoom(roomId));
     const botCount = players.filter((p) => p.isBot).length;
     if (players.length === botCount) return null; // about to be removed
     return {
@@ -68,7 +68,7 @@ export class RoomsGateway {
   @SubscribeMessage('rooms:create')
   create(
     @ConnectedSocket() socket: PlayerSocket,
-    @MessageBody() body: { minutes?: unknown; visibility?: unknown; mode?: unknown },
+    @MessageBody() body: { minutes?: unknown; visibility?: unknown; mode?: unknown; resumeToken?: unknown },
   ) {
     const hostAccountId = socket.accountId;
     if (!hostAccountId) return { error: 'Log in to create a room.' };
@@ -78,20 +78,12 @@ export class RoomsGateway {
     if (visibility !== 'public' && visibility !== 'private') return { error: 'Pick public or private.' };
     if (!isRoomMode(mode)) return { error: 'Pick free for all or teams.' };
 
-    return this.rooms.exclusive(async () => {
+    return this.rooms.exclusive(() => {
       const open = this.rooms.getAllRooms();
-      for (const { roomId } of open) {
-        // Another tab of the same account; this tab's own room is left below.
-        if (roomId === socket.data.roomId) continue;
-        if (this.rooms.getMeta(roomId)?.hostAccountId === hostAccountId) {
-          return { error: `You’re already hosting room ${roomId}.` };
-        }
-      }
       if (open.length >= MAX_OPEN_ROOMS || this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) {
         return { error: SERVER_FULL };
       }
-      await this.game.leaveCurrentRoom(socket);
-      if (!socket.connected) return { error: 'Disconnected.' };
+      this.game.leaveForAnother(socket, body.resumeToken);
 
       const playerId = randomUUID();
       const roomId = this.rooms.createRoom(mode, {
@@ -114,16 +106,17 @@ export class RoomsGateway {
   @SubscribeMessage('rooms:join')
   join(
     @ConnectedSocket() socket: PlayerSocket,
-    @MessageBody() body: { roomId?: unknown; username?: unknown },
+    @MessageBody() body: { roomId?: unknown; username?: unknown; resumeToken?: unknown },
   ) {
     const roomId = body?.roomId;
     if (typeof roomId !== 'string' || !/^\d{4}$/.test(roomId)) return { error: 'That room has closed.' };
 
-    return this.rooms.exclusive(async () => {
+    return this.rooms.exclusive(() => {
       const meta = this.rooms.getMeta(roomId);
       // A quick match is joinable only while it runs: anyone may, just as Find Match would put them there.
       if (!meta || (meta.kind === 'quick' && !meta.startTime)) return { error: 'That room has closed.' };
-      if (socket.data.roomId === roomId) return { room: this.game.describeRoom(roomId) };
+      // Their own place in it, on this connection or another: carry on.
+      if (this.game.resumeIn(socket, roomId, body.resumeToken)) return { room: this.game.describeRoom(roomId) };
 
       const me = socket.accountId;
       if (meta.visibility === 'private') {
@@ -132,29 +125,15 @@ export class RoomsGateway {
           return { error: 'This room is private. Only the host’s friends can join.' };
         }
       }
-      const inRoom = Object.values(this.players.getAllPlayersFromRoom(roomId));
-      if (inRoom.length >= MAX_PLAYERS) return { error: 'That room is full.' };
+      if (this.players.countPlayers(roomId) >= MAX_PLAYERS) return { error: 'That room is full.' };
       if (meta.kind === 'custom' && this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
-      if (me && inRoom.some((p) => p.accountId === me)) {
-        return { error: 'You’re already in this room in another tab.' };
-      }
       const nameError = this.game.setGuestName(socket, body.username);
       if (nameError) return { error: nameError };
 
-      await this.game.leaveCurrentRoom(socket);
-      if (!socket.connected) return { error: 'Disconnected.' };
+      this.game.leaveForAnother(socket, body.resumeToken);
       this.game.joinSocketToRoom(socket, roomId);
       return { room: this.game.describeRoom(roomId) };
     });
-  }
-
-  /** For a match page that may have been refreshed: is this socket still in the match? */
-  @SubscribeMessage('match:status')
-  status(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { roomId?: unknown }) {
-    const roomId = body?.roomId;
-    const meta = typeof roomId === 'string' ? this.rooms.getMeta(roomId) : null;
-    if (!meta?.startTime) return { status: 'ended' };
-    return { status: socket.data.roomId === roomId ? 'in' : 'running' };
   }
 
   // Players across all player-made rooms, not counting `socket`, who is about to move.
@@ -216,8 +195,8 @@ export class RoomsGateway {
 
   @SubscribeMessage('rooms:leave')
   leave(@ConnectedSocket() socket: PlayerSocket) {
-    return this.rooms.exclusive(async () => {
-      await this.game.leaveCurrentRoom(socket);
+    return this.rooms.exclusive(() => {
+      this.game.leaveCurrentRoom(socket);
       return { ok: true };
     });
   }

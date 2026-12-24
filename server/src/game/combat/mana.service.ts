@@ -30,6 +30,8 @@ interface ManaState {
   activityAt: number;
   /** What the owner was last told (whole mana + lock), to skip redundant sends. */
   sentMana: number;
+  /** Their connection dropped: nothing refills until they are back. */
+  paused?: boolean;
   /** The orb level the room was last told. */
   orb: OrbLevel;
 }
@@ -72,6 +74,11 @@ export class ManaService implements OnModuleDestroy {
 
   canSpend(id: string, amount: number, now = Date.now()): boolean {
     return this.manaOf(id, now) >= amount;
+  }
+
+  /** The orb level the room sees. */
+  orbOf(id: string): OrbLevel {
+    return this.states.get(id)?.orb ?? 3;
   }
 
   /** Orbs that aren't full, for someone who has just arrived. */
@@ -135,6 +142,12 @@ export class ManaService implements OnModuleDestroy {
     this.send(id, s, server);
   }
 
+  /** Stops the refill while a player is away, and starts it again from there. */
+  setPaused(id: string, paused: boolean, now = Date.now()): void {
+    const s = this.states.get(id);
+    if (s) this.refresh(s, now).paused = paused;
+  }
+
   /** Tells a player their own mana, and the room their orb level if it changed. */
   resync(id: string, server: Server, now = Date.now()): void {
     const s = this.states.get(id);
@@ -164,7 +177,8 @@ export class ManaService implements OnModuleDestroy {
   /** Brings regeneration up to `now`. */
   private refresh(s: ManaState, now: number): ManaState {
     if (now > s.at) {
-      s.mana = manaAfterRegen(s.mana, s.at, now, s.activityAt);
+      if (s.paused) s.activityAt += now - s.at; // the wait for fast refills stands still too
+      else s.mana = manaAfterRegen(s.mana, s.at, now, s.activityAt);
       s.at = now;
     }
     return s;

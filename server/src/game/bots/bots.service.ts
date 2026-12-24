@@ -238,7 +238,7 @@ export class BotsService implements OnModuleDestroy {
    * not await the trickle itself — callers get control back immediately.
    */
   fillRoom(roomId: string, targetCount: number, server: Server): void {
-    const players = this.playersService.getAllPlayersFromRoom(roomId);
+    const players = this.playersService.getEveryoneInRoom(roomId);
     const botsNeeded = targetCount - Object.keys(players).length;
 
     if (botsNeeded <= 0) return;
@@ -297,7 +297,7 @@ export class BotsService implements OnModuleDestroy {
 
   /** Sends surplus bots away and returns the side that needs one more, if any. */
   private settleTeams(roomId: string): Team | null {
-    const players = Object.entries(this.playersService.getAllPlayersFromRoom(roomId))
+    const players = Object.entries(this.playersService.getEveryoneInRoom(roomId))
       .filter(([id]) => !this.botStates.get(id)?.leaving);
     const real = countTeams(players.map(([, p]) => p).filter((p) => !p.isBot));
     const seats = Math.max(BOT_TEAM_FILL_TARGET, real.blue, real.orange);
@@ -386,6 +386,7 @@ export class BotsService implements OnModuleDestroy {
       isBot: true,
       lastHitAt: Date.now(), // a fresh bot heals only after the usual quiet spell, like a player
       shieldUp: false,
+      life: 1,
     };
 
     this.playersService.setPlayerInRoom(bot);
@@ -499,7 +500,8 @@ export class BotsService implements OnModuleDestroy {
     // room down instead of quietly grinding bot-vs-bot forever. This is the
     // same reap GameGateway.reapIfNoRealPlayersLeft does on disconnect — this
     // just covers every path that check can't see.
-    const hasRealPlayer = entities.some(([, p]) => !p.isBot);
+    // Someone who dropped may still return, so they count.
+    const hasRealPlayer = Object.values(this.playersService.getEveryoneInRoom(roomId)).some((p) => !p.isBot);
     if (!hasRealPlayer) {
       this.destroyRoom(roomId);
       this.roomsService.removeRoom(roomId);

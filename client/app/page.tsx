@@ -20,6 +20,7 @@ import { useAccountStore } from "@/hooks/useAccountStore";
 import { useFriendsStore, useLobbyConnection } from "@/hooks/useFriendsStore";
 import { useLandingAnalytics } from "@/hooks/useLandingAnalytics";
 import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
+import { useRunToReturnTo } from "@/hooks/useRunToReturnTo";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { markTutorialSeen, takeFindMatch, tutorialSeen } from "@/lib/tutorial/progress";
@@ -80,6 +81,8 @@ export default function Menu() {
   useEffect(() => { if (room) setScreen("home"); }, [room]);
   // Logged out: there is no friends list to show.
   useEffect(() => { if (!account) setScreen((s) => (s === "friends" ? "home" : s)); }, [account]);
+
+  const runToReturnTo = useRunToReturnTo(!isMatchmaking && !room);
 
   const inLobby = isMatchmaking && !!roomId;
   const view = room ? "room" : inLobby ? "lobby" : screen;
@@ -173,6 +176,8 @@ export default function Menu() {
         searching={isMatchmaking}
         status={matchmakingStatus}
         error={matchmakingError}
+        runToReturnTo={runToReturnTo}
+        onReturn={enterFullscreenOnTouch}
         offerTutorial={offerTutorial}
         onPlayTutorial={enterFullscreenOnTouch}
         onDismissTutorial={dismissTutorial}

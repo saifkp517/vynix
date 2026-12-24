@@ -122,7 +122,7 @@ function player(id: string, at: { x: number; z: number }, extra: Partial<Player>
     deaths: 0,
     cameraDirection: new Vector3(0, 0, 1),
     lastHitAt: 0,
-    shieldUp: false,
+    shieldUp: false, life: 1,
     ...extra,
   };
 }

@@ -63,7 +63,31 @@ socket handshake (`auth.token`). The match's player record gets `accountId`, whi
 `roomSnapshot`. If the database can't be opened, account endpoints return 503 and guests can still play.
 
 Nothing checks that guest callsigns are unique or that a socket came from the real client; the CORS origin
-list only restrains browsers. A reconnect gets a new socket id and is therefore a new player.
+list only restrains browsers.
+
+### Visits: dropping out and coming back
+
+A player is not a connection. Joining a room starts a **visit** (`VisitsService`, `server/src/game/visits/`), whose
+random id is the `playerId`: the key of all game state and public to the room, so it proves nothing. A returning
+player proves themselves by account when logged in, else by the secret `resumeToken` that `roomAssigned` gave them
+alone. The server keeps its hash; the client keeps it in `localStorage` (`client/lib/run.ts`). Never broadcast,
+log or record it.
+
+| Time away | The player |
+| --- | --- |
+| 0–20 s (`BODY_STAYS_MS`) | Stands still (`Player.away`): no shield, healing or mana refill, and can be killed. Returns to the same spot |
+| 20–60 s | No body (`Player.bodyGone`): not in `getAllPlayersFromRoom`, but still in `getEveryoneInRoom` with their seat and everything they had. Returns far from everyone |
+| over 60 s (`VISIT_KEPT_MS`) | The visit ends (`GameGateway.endVisit`) |
+
+- `handleDisconnect` → `goAway` → `removeBody` → `endVisit`; `resumeVisit` stops the clocks. A timer checks that the
+  absence it was set for is still going on. Someone who died while away respawns when they return.
+- **Leave** (`rooms:leave`, entering another arena) ends the visit at once, or after 5 s with the body left behind
+  if they fought in the last 5 s.
+- **The newest tab to enter an arena takes over** (Find Match, joining, opening the match page; not merely connecting).
+  The old one gets `replaced`, says so, and does not reconnect.
+- Pings (`gateway-options.ts`) notice a silent drop within 15 s.
+- The match page (`useMatchLost`) shows "Reconnecting…" and asks `arena:resume` on each connect. Until it is
+  answered, `arenaEmit` sends nothing: the page may be somewhere else than the server has it.
 
 ---
 
@@ -82,7 +106,8 @@ Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceServ
 | `rooms:list` | — | public player-made rooms and running quick matches (these carry `botCount`); the client polls every 3 s while the list is open |
 | `rooms:create` | `{ minutes, visibility, mode }` | logged-in only, one hosted room per account; `mode` is `ffa` (default) or `teams` |
 | `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests. For a quick match the reply's `room` is null and the client goes straight in |
-| `match:status` | `{ roomId }` | `in`, `running` (without you) or `ended`; the match page asks on load and, if you're out, says so and returns to the lobby (`useMatchLost`) |
+| `arena:resume` | `{ roomId, resumeToken? }` | the match page on opening and after every reconnect: `in` (after sending everything about the arena, `visitResumed` first) or `over`, with `boot`, this run of the server |
+| `arena:current` | `{ resumeToken? }` | for the lobby: the run this person could return to, or null |
 | `rooms:setTeam` | `{ team }` | switch sides in the waiting room of a teams room; refused when that side is full or the match has started |
 | `rooms:start` / `rooms:leave` | — | start: host only, 2+ players, and in teams at least one on each side |
 
@@ -94,8 +119,8 @@ a waiting room and goes to the match on `gameStarted`.
 - **Room numbers are 4 digits and reused.** Anything kept per room must be dropped in
   `GameGateway.clearRoom`, which runs on every `RoomsService.removeRoom`. Saved results use
   `roomMeta.matchId` (a UUID) instead.
-- Everything that creates, joins, starts, leaves or ends a room runs through `RoomsService.exclusive`, one
-  at a time. Don't nest it.
+- What creates, joins, starts, leaves or ends a room runs through `RoomsService.exclusive`, one
+  at a time. Don't nest it. Dropping out and returning don't: they never wait for anything.
 - In-match events use the room the socket is in, never the payload's, and are ignored until the match starts.
 - When the host leaves, the logged-in player who has waited longest takes over. With only guests left, a
   waiting room closes and a running match continues without a host. Unstarted rooms close after 30 minutes.
@@ -380,7 +405,7 @@ not linked from the lobby and is marked noindex; it asks for the key once, keeps
 server opens the database.
 
 `GameGateway` calls `StatsService` at: `afterInit` (start counting bytes), `startMatch`, `joinSocketToRoom`,
-`leaveCurrentRoom`, the end-of-time callback, and `clearRoom`. Per-room memory is dropped in `clearRoom` and
+`resumeVisit`, `endVisit`, the end-of-time callback, and `clearRoom`. Per-room memory is dropped in `clearRoom` and
 keyed by room number, with `roomMeta.matchId` as the permanent id. Nothing is written until the room is
 removed, in one transaction, so a server crash loses the matches running at that moment. Stats errors are
 caught inside the service; without a database it does nothing.

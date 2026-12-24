@@ -32,6 +32,19 @@ export interface Player {
     // (cameraDirection), and the player can't fire while it's up.
     // Set by CombatService.setShield; dropped on death.
     shieldUp: boolean;
+    // Counts this player's lives, from 1. A timer set in one life must not act in the next.
+    life: number;
+    // When this life ended, and who ended it.
+    diedAt?: number;
+    killedBy?: { id: string; name: string };
+    // Last time they hit someone or were hit. Leaving soon after leaves the body behind.
+    lastFoughtAt?: number;
+    // Their connection dropped (VisitsService): the body still stands there and
+    // can be killed, but nothing heals or refills.
+    away?: boolean;
+    // Away so long that the body is gone too. PlayersService leaves them out of
+    // getAllPlayersFromRoom; their seat and this record wait for them.
+    bodyGone?: boolean;
 }
 
 export interface ShooterIdentity {

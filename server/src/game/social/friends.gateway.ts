@@ -2,7 +2,7 @@ import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from
 
 import { FriendsService } from '../../accounts/friends.service';
 import { RateLimiter } from '../../accounts/rate-limiter';
-import { corsOrigins } from '../../cors-origins';
+import { gatewayOptions } from '../gateway/gateway-options';
 import { GameGateway } from '../gateway/game.gateway';
 import { type PlayerSocket } from '../players/players.types';
 import { PresenceService } from './presence.service';
@@ -10,7 +10,7 @@ import { PresenceService } from './presence.service';
 const LOG_IN = { error: 'Log in to use friends.' };
 
 /** Friends over the game socket. Every handler replies through the ack: `{ error }` or a result. */
-@WebSocketGateway({ cors: { origin: corsOrigins, credentials: true } })
+@WebSocketGateway(gatewayOptions)
 export class FriendsGateway {
   private readonly requests = new RateLimiter(30, 60 * 60_000);
 

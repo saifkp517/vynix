@@ -50,11 +50,21 @@ export class PlayersService {
     if (room) delete room[playerId];
   }
 
-  /** The players are live, the record holding them is the caller's own. */
+  /**
+   * Everyone with a body in the arena: who can be seen, hit, ranked. Leaves out
+   * players who dropped a while ago but may still return (Player.bodyGone).
+   * The players are live, the record holding them is the caller's own.
+   */
   getAllPlayersFromRoom(roomId: string): Record<string, Player> {
+    return Object.fromEntries(Object.entries(this.rooms.get(roomId) ?? {}).filter(([, p]) => !p.bodyGone));
+  }
+
+  /** Everyone with a seat, body or not: for counting real players and for saving. */
+  getEveryoneInRoom(roomId: string): Record<string, Player> {
     return { ...this.rooms.get(roomId) };
   }
 
+  /** Seats taken. */
   countPlayers(roomId: string): number {
     return Object.keys(this.rooms.get(roomId) ?? {}).length;
   }

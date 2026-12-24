@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import socket from "@/lib/socket";
 import { lobbyRequest, type RoomInfo } from "@/lib/lobby";
+import { flushLeave, forgetRun, handOverRun, leaveRun, rememberRun, resumeToken } from "@/lib/run";
 import { useRoomStore, Player } from "./useRoomStore";
 import { usePlayerStore } from "./usePlayerStore";
 
@@ -56,7 +57,9 @@ export function useMatchmaking() {
     // Room is assigned as soon as the player is placed — this does NOT mean the
     // match is full yet. Bots trickle in afterward; the redirect effect below
     // waits for the player count to hit MATCH_SIZE.
-    const handleRoomAssigned = ({ roomId, playerId, room }: { roomId: string; playerId: string; room?: RoomInfo }) => {
+    const handleRoomAssigned = (assigned: { roomId: string; playerId: string; resumeToken?: string; boot?: string; room?: RoomInfo }) => {
+      const { roomId, playerId, room } = assigned;
+      rememberRun(assigned);
       usePlayerStore.getState().setPlayerId(playerId);
       setRoom(room ?? null);
       useRoomStore.getState().setTeamScores(null); // the server sends them if there are teams
@@ -99,6 +102,13 @@ export function useMatchmaking() {
       setError(message);
     };
 
+    // Still in an arena from before: carry on there at once.
+    const handleVisitResumed = () => setJoinedQuick(true);
+    const handleReplaced = () => {
+      handOverRun();
+      reset("You entered an arena in another tab.");
+    };
+
     const handleSpawnPoint = (spawnPoint: any) => {
       useRoomStore.getState().setSpawnPoint(spawnPoint);
     };
@@ -125,6 +135,8 @@ export function useMatchmaking() {
     socket.on("playerJoined", handlePlayerJoined);
     socket.on("cancelledMatchmaking", handleCancelledMatchmaking);
     socket.on("matchmakingRejected", handleMatchmakingRejected);
+    socket.on("visitResumed", handleVisitResumed);
+    socket.on("replaced", handleReplaced);
     socket.on("spawnPoint", handleSpawnPoint);
     socket.on("gameStarted", handleGameStarted);
     socket.on("teamScores", handleTeamScores);
@@ -141,6 +153,8 @@ export function useMatchmaking() {
       socket.off("playerJoined", handlePlayerJoined);
       socket.off("cancelledMatchmaking", handleCancelledMatchmaking);
       socket.off("matchmakingRejected", handleMatchmakingRejected);
+      socket.off("visitResumed", handleVisitResumed);
+      socket.off("replaced", handleReplaced);
       socket.off("spawnPoint", handleSpawnPoint);
       socket.off("gameStarted", handleGameStarted);
       socket.off("teamScores", handleTeamScores);
@@ -177,10 +191,12 @@ export function useMatchmaking() {
   // These throw an Error with a message to show. The server's `roomAssigned`
   // event, not the reply, is what puts us in the room.
   const createRoom = useCallback(async (minutes: number, visibility: "public" | "private", mode: RoomMode) => {
-    await lobbyRequest("rooms:create", { minutes, visibility, mode });
+    flushLeave();
+    await lobbyRequest("rooms:create", { minutes, visibility, mode, resumeToken: resumeToken() });
   }, []);
   const joinRoom = useCallback(async (roomId: string, username: string) => {
-    const { room } = await lobbyRequest<{ room: RoomInfo | null }>("rooms:join", { roomId, username });
+    flushLeave();
+    const { room } = await lobbyRequest<{ room: RoomInfo | null }>("rooms:join", { roomId, username, resumeToken: resumeToken() });
     if (room) return;
     // Only player-made rooms are described: this is a quick match, already running.
     setError(null);
@@ -196,7 +212,7 @@ export function useMatchmaking() {
   }, []);
   const leaveRoom = useCallback(() => {
     reset();
-    void lobbyRequest("rooms:leave").catch(() => {});
+    leaveRun();
   }, [reset]);
 
   const findMatch = useCallback((username: string) => {
@@ -205,7 +221,8 @@ export function useMatchmaking() {
     setJoinedQuick(false);
     setError(null);
     if (!socket.connected) socket.connect();
-    socket.emit("requestMatchmaking", { username, mode: usePlayerStore.getState().mode });
+    flushLeave();
+    socket.emit("requestMatchmaking", { username, mode: usePlayerStore.getState().mode, resumeToken: resumeToken() });
     setIsMatchmaking(true);
     setStatus("Searching...");
     // Only if still searching: a rejection or a found room may have come first.
@@ -213,6 +230,7 @@ export function useMatchmaking() {
   }, []);
 
   const cancelMatch = useCallback(() => {
+    forgetRun();
     socket.emit("cancelMatchmaking");
     reset();
   }, [reset]);

@@ -25,7 +25,7 @@ function player(id: string, extra: Partial<Player> = {}): Player {
     deaths: 0,
     cameraDirection: new Vector3(0, 0, 1),
     lastHitAt: NOW - 20 * SECOND,
-    shieldUp: false,
+    shieldUp: false, life: 1,
     ...extra,
   };
 }

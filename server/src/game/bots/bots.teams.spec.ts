@@ -27,6 +27,7 @@ function harness() {
   const store: Record<string, Player> = {};
   const players = {
     getAllPlayersFromRoom: () => ({ ...store }),
+    getEveryoneInRoom: () => ({ ...store }),
     setPlayerInRoom: (p: Player) => void (store[p.playerId] = p),
     deletePlayer: (_r: string, id: string) => void delete store[id],
   };

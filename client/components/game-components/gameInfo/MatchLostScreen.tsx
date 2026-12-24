@@ -7,18 +7,19 @@ import type { MatchLost } from "@/hooks/useMatchLost";
 
 const REDIRECT_SECONDS = 5;
 
-/** Says why there is no match here, then goes back to the lobby by itself. */
+/** Says why there is no match here, then (mostly) goes back to the lobby by itself. */
 export default function MatchLostScreen({ lost, onExit }: { lost: MatchLost; onExit: () => void }) {
   const [seconds, setSeconds] = useState(REDIRECT_SECONDS);
 
   useEffect(() => {
+    if (lost.stay) return;
     if (seconds <= 0) {
       onExit();
       return;
     }
     const timer = setTimeout(() => setSeconds((s) => s - 1), 1000);
     return () => clearTimeout(timer);
-  }, [seconds, onExit]);
+  }, [seconds, onExit, lost.stay]);
 
   return (
     <div className="fixed inset-0 flex flex-col items-center gap-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] font-sans text-white sm:pb-[max(1.875rem,env(safe-area-inset-bottom))] sm:short:pb-2">
@@ -28,9 +29,11 @@ export default function MatchLostScreen({ lost, onExit }: { lost: MatchLost; onE
           <h1 className="font-display text-2xl font-medium">{lost.title}</h1>
           <p className="mt-2 text-sm text-neutral-300">{lost.detail}</p>
         </div>
-        <p className="mt-4 text-center text-sm tabular-nums text-neutral-300">
-          Returning to the lobby{seconds > 0 ? ` in ${seconds}…` : "…"}
-        </p>
+        {!lost.stay && (
+          <p className="mt-4 text-center text-sm tabular-nums text-neutral-300">
+            Returning to the lobby{seconds > 0 ? ` in ${seconds}…` : "…"}
+          </p>
+        )}
       </div>
       <div className={`${BAR} relative`}>
         <button type="button" autoFocus onClick={onExit} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>

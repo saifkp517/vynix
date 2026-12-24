@@ -210,6 +210,11 @@ export class PotionsService implements OnModuleDestroy {
     return (this.effects.get(id)?.until[effect] ?? 0) > now;
   }
 
+  /** Their body is gone from the arena, so the poison in it stops. Timed effects run on. */
+  bodyGone(roomId: string, id: string, server: Server): void {
+    if (this.poisoned.delete(id)) server.to(roomId).emit('playerEffect', { id, effect: 'poisoned', durationMs: 0 });
+  }
+
   /** Movement speed multiplier from active effects (bots use it; clients apply their own). */
   speedMultiplier(id: string): number {
     return this.has(id, 'speed') ? SPEED_MULTIPLIER : 1;
@@ -348,13 +353,13 @@ export class PotionsService implements OnModuleDestroy {
     const boxes = [...room.boxes.values()];
     if (!boxes.length) return;
     const players = this.playersService.getAllPlayersFromRoom(roomId);
-    if (Object.keys(players).length === 0) {
+    if (this.playersService.countPlayers(roomId) === 0) {
       this.stopRoom(roomId); // room was torn down
       return;
     }
 
     for (const [id, player] of Object.entries(players)) {
-      if (player.isDead) {
+      if (player.isDead || player.away) {
         room.seen.delete(id);
         continue;
       }

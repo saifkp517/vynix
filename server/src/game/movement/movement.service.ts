@@ -45,6 +45,13 @@ export class MovementService {
     for (const id of entered) this.introduce(server, roomId, id, mover.id);
   }
 
+  /** Shows a player everyone near them, for a page that has just opened: those standing still would stay unseen. */
+  introduceNearby(server: Server, roomId: string, to: string): void {
+    for (const id of Object.keys(this.playersService.getAllPlayersFromRoom(roomId))) {
+      if (id !== to) this.introduce(server, roomId, id, to);
+    }
+  }
+
   /** Shows `to` where `id` is now: someone standing still (a healing bot) sends no moves of their own. */
   private introduce(server: Server, roomId: string, id: string, to: string): void {
     const player = this.playersService.getPlayerFromRoom(roomId, id);

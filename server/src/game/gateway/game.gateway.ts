@@ -1,7 +1,6 @@
 import { isRoomMode, teamForNewcomer, type RoomMode } from '../../../../shared/teams';
 import { PotionsService } from '../combat/potions.service';
 import { ManaService } from '../combat/mana.service';
-import { corsOrigins } from '../../cors-origins';
 import {
     ConnectedSocket,
     MessageBody,
@@ -18,6 +17,7 @@ import { Vector3 } from 'three';
 import { randomUUID } from 'node:crypto';
 
 import { AccountsService, type MatchResult } from '../../accounts/accounts.service';
+import { gatewayOptions } from './gateway-options';
 import { SocketStateService } from '../socket-state/socket-state.service';
 import { MatchmakingService } from '../matchmaking/matchmaking.service';
 import { RoomsService } from '../rooms/rooms.service';
@@ -29,6 +29,8 @@ import { StompService } from '../combat/stomp.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
 import { type Player, type PlayerSocket } from '../players/players.types';
+import { LEAVE_COMBAT_WINDOW_MS, VISIT_KEPT_MS } from '../visits/visits.constants';
+import { type Visit, VisitsService } from '../visits/visits.service';
 import { PresenceService } from '../social/presence.service';
 import { StatsService, type StatSocket } from '../../stats/stats.service';
 import { ReplaysService } from '../../stats/replays.service';
@@ -37,6 +39,8 @@ import { BOT_FILL_TARGET } from '../bots/bots.constants';
 
 const QUICK_MATCH_MS = 10 * 60_000;
 const RADAR_MS = 1000;
+/** This run of the server. */
+const BOOT_ID = randomUUID();
 /** How much of a running match a crash can lose. */
 const CHECKPOINT_MS = 15_000;
 
@@ -55,6 +59,29 @@ export interface RoomInfo {
     maxPlayers: number;
     mode: RoomMode;
 }
+
+/** What a player on their way back is told first; everything else in the arena follows as for a newcomer. */
+export interface VisitResumed {
+    position: { x: number; y: number; z: number };
+    cameraDirection: { x: number; y: number; z: number };
+    health: number;
+    mana: number;
+    isDead: boolean;
+    /** While dead: until they respawn. */
+    respawnMs: number;
+    killerId?: string;
+    killerName?: string;
+}
+
+/** A player as the others may see them. */
+const publicPlayer = (player: Player) => ({
+    ...player,
+    // undefined fields aren't sent
+    accountId: undefined,
+    away: undefined,
+    bodyGone: undefined,
+    lastFoughtAt: undefined,
+});
 
 const statSocket = (socket: PlayerSocket): StatSocket => ({
     id: socket.data.playerId!,
@@ -79,12 +106,7 @@ interface CastFireballPayload {
 }
 
 @Injectable()
-@WebSocketGateway({
-    cors: {
-        origin: corsOrigins,
-        credentials: true,
-    },
-})
+@WebSocketGateway(gatewayOptions)
 export class GameGateway
     implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, BeforeApplicationShutdown {
     @WebSocketServer()
@@ -107,6 +129,7 @@ export class GameGateway
         private readonly presence: PresenceService,
         private readonly stats: StatsService,
         private readonly replays: ReplaysService,
+        private readonly visits: VisitsService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
@@ -126,7 +149,7 @@ export class GameGateway
         const results = [...this.started].flatMap((roomId) => {
             const meta = this.roomsService.getMeta(roomId);
             if (!meta) return [];
-            return Object.values(this.playersService.getAllPlayersFromRoom(roomId)).flatMap((player) =>
+            return Object.values(this.playersService.getEveryoneInRoom(roomId)).flatMap((player) =>
                 this.resultOf(meta.matchId, player, false),
             );
         });
@@ -170,11 +193,12 @@ export class GameGateway
         this.presence.remove(socket);
         this.matchmakingService.removeFromWaitPool(socket.id);
 
-        this.roomsService
-            .exclusive(() => this.leaveCurrentRoom(socket))
-            .catch((err) => {
-                console.error(`[Gateway] Failed to clean up player ${socket.id}:`, err);
-            });
+        const visit = this.visits.playedBy(socket);
+        if (visit) {
+            // Nothing to come back to in a waiting room.
+            if (this.started.has(visit.roomId)) this.goAway(visit);
+            else this.endVisit(visit);
+        }
 
         console.log(
             `[Gateway] Disconnected: ${socket.id} (${this.socketState.count()} total)`,
@@ -194,7 +218,8 @@ export class GameGateway
     // (broadcasting bot movement/combat to nobody) for no reason — tear it
     // down, bots included, the moment the last real player leaves.
     private reapIfNoRealPlayersLeft(roomId: string): boolean {
-        const remaining = this.playersService.getAllPlayersFromRoom(roomId);
+        // Those who dropped and may return count too.
+        const remaining = this.playersService.getEveryoneInRoom(roomId);
         if (Object.values(remaining).some((p) => !p.isBot)) return false;
 
         this.botsService.destroyRoom(roomId);
@@ -248,9 +273,10 @@ export class GameGateway
     async handleRequestMatchmaking(
         @ConnectedSocket() socket: PlayerSocket,
         // Just the callsign from pages loaded before quick matches had modes.
-        @MessageBody() body: string | { username?: unknown; mode?: unknown },
+        @MessageBody() body: string | { username?: unknown; mode?: unknown; resumeToken?: unknown },
     ) {
-        const { username, mode } = typeof body === 'object' && body ? body : { username: body, mode: 'ffa' };
+        const { username, mode, resumeToken } =
+            typeof body === 'object' && body ? body : { username: body, mode: 'ffa', resumeToken: undefined };
         const nameError = this.setGuestName(socket, username);
         if (nameError) {
             socket.emit('matchmakingRejected', { message: nameError });
@@ -258,12 +284,19 @@ export class GameGateway
         }
 
         socket.emit('searchingForMatch');
-        await this.roomsService.exclusive(() => this.findQuickMatch(socket, isRoomMode(mode) ? mode : 'ffa'));
+        await this.roomsService.exclusive(() => this.findQuickMatch(socket, isRoomMode(mode) ? mode : 'ffa', resumeToken));
     }
 
-    private async findQuickMatch(socket: PlayerSocket, mode: RoomMode): Promise<void> {
-        await this.leaveCurrentRoom(socket);
+    private findQuickMatch(socket: PlayerSocket, mode: RoomMode, resumeToken: unknown): void {
         if (!socket.connected) return;
+        // Still playing this elsewhere, or dropped out of it: carry on rather than start over.
+        const visit = this.visits.find(socket, resumeToken);
+        const meta = visit && this.roomsService.getMeta(visit.roomId);
+        if (visit && visit.socket !== socket && meta?.kind === 'quick' && meta.mode === mode && meta.startTime) {
+            this.resumeVisit(visit, socket);
+            return;
+        }
+        this.leaveForAnother(socket, resumeToken);
 
         // Path A: an active room with space exists — join it directly
         const existingRoomId = this.roomsService.findAvailableRoom(mode);
@@ -462,7 +495,7 @@ export class GameGateway
         // Before anything below sends its first event.
         this.replays.matchStarted(roomId, startTime, durationMs, () => {
             const meta = this.roomsService.getMeta(roomId);
-            const players = this.playersService.getAllPlayersFromRoom(roomId);
+            const players = this.playersService.getEveryoneInRoom(roomId);
             return meta && {
                 matchId: meta.matchId,
                 kind: meta.kind,
@@ -481,7 +514,7 @@ export class GameGateway
         this.roomsService.scheduleEnd(roomId, () => {
             this.stats.timeIsUp(roomId);
             const meta = this.roomsService.getMeta(roomId);
-            const players = Object.values(this.playersService.getAllPlayersFromRoom(roomId));
+            const players = Object.values(this.playersService.getEveryoneInRoom(roomId));
             if (meta) this.accountsService.saveMatchResults(players.flatMap((p) => this.resultOf(meta.matchId, p, true)));
             // With the final totals: the client disconnects right after this.
             this.server.to(roomId).emit('gameOver', { teamScores: this.combatService.teamScoresOf(roomId) });
@@ -518,6 +551,7 @@ export class GameGateway
         this.potionsService.stopRoom(roomId);
         this.manaService.stopRoom(roomId);
         this.physicsService.clearRoom(roomId);
+        this.visits.clearRoom(roomId);
         const sockets = this.socketsIn(roomId);
         this.server.in(roomId).socketsLeave(roomId);
         for (const socket of sockets) {
@@ -526,9 +560,19 @@ export class GameGateway
         }
     }
 
-    /** Unties a socket from the player it was playing as. */
+    /** Makes a socket the one that plays a visit, and lets it hear the room. */
+    private attach(socket: PlayerSocket, visit: Visit): void {
+        void socket.join(visit.roomId);
+        void socket.join(visit.id); // what server.to(playerId) reaches
+        socket.data.roomId = visit.roomId;
+        socket.data.playerId = visit.id;
+        socket.data.joinedAt = visit.joinedAt;
+    }
+
+    /** Unties a socket from the player it was playing as: it neither moves them nor hears the room any more. */
     private detach(socket: PlayerSocket): void {
-        const { playerId } = socket.data;
+        const { roomId, playerId } = socket.data;
+        if (roomId) void socket.leave(roomId);
         if (playerId) void socket.leave(playerId);
         socket.data.roomId = undefined;
         socket.data.playerId = undefined;
@@ -548,7 +592,6 @@ export class GameGateway
     describeRoom(roomId: string): RoomInfo | null {
         const meta = this.roomsService.getMeta(roomId);
         if (meta?.kind !== 'custom') return null;
-        const players = this.playersService.getAllPlayersFromRoom(roomId);
         return {
             roomId,
             hostId: meta.hostId ?? '',
@@ -557,7 +600,7 @@ export class GameGateway
             durationMs: meta.durationMs!,
             status: meta.startTime ? 'playing' : 'waiting',
             startTime: meta.startTime,
-            playerCount: Object.keys(players).length,
+            playerCount: this.playersService.countPlayers(roomId),
             maxPlayers: MAX_PLAYERS,
             mode: meta.mode,
         };
@@ -573,38 +616,225 @@ export class GameGateway
         return null;
     }
 
+    // ─────────────────────── VISITS: AWAY, BACK, GONE ───────────────────────
+
     /**
-     * Takes a socket out of its room, if it is in one: saves a running match's
-     * result, tells the others, hands over the host role, and removes the room
-     * when no real players are left. Call inside `exclusive`.
+     * Their connection dropped (or the tab closed) in a running match. The body
+     * stays for BODY_STAYS_MS and can be killed; the life waits VISIT_KEPT_MS.
      */
-    async leaveCurrentRoom(socket: PlayerSocket): Promise<void> {
-        const { roomId, playerId } = socket.data;
-        if (!roomId || !playerId) return;
-        this.stats.playerLeft(roomId, playerId);
-        this.detach(socket);
-        await socket.leave(roomId);
-        this.forgetInMatch(playerId);
+    private goAway(visit: Visit): void {
+        const player = this.playersService.getPlayerFromRoom(visit.roomId, visit.id);
+        if (!player) return;
+        this.standDown(visit, player);
+        this.visits.goAway(
+            visit,
+            () => this.removeBody(visit, player),
+            () => this.endVisit(visit),
+        );
+        this.presence.statusChanged(visit.accountId);
+    }
+
+    /** Nobody is moving this body any more: it stops, its shield drops, and nothing heals or refills. */
+    private standDown(visit: Visit, player: Player): void {
+        const { roomId, id } = visit;
+        this.combatService.setShield(roomId, id, false, this.server);
+        player.away = true;
+        this.manaService.setPaused(id, true);
+        this.server.to(roomId).emit('playerStopped', { userId: id });
+        if (player.isDead) return;
+        this.movementService.move(
+            this.server, roomId, { id, username: visit.username }, player.position, new Vector3(), player.cameraDirection,
+        );
+    }
+
+    /** Away too long to stand around. The seat and the life are kept. */
+    private removeBody(visit: Visit, player: Player): void {
+        const { roomId, id } = visit;
+        player.bodyGone = true;
+        this.physicsService.removeFromGrid(id);
+        this.stompService.forgetPlayer(id);
+        this.potionsService.bodyGone(roomId, id, this.server);
+        this.combatService.bodyGone(roomId, id, this.server);
+        this.server.to(roomId).emit('playerLeft', { id });
+        this.server.to(roomId).emit('playerDisconnected', id, visit.username);
+    }
+
+    /** Puts `socket` in the place of whoever played this visit before: the same player after a drop, or in a newer tab. */
+    private resumeVisit(visit: Visit, socket: PlayerSocket): void {
+        const { roomId, id } = visit;
+        const player = this.playersService.getPlayerFromRoom(roomId, id);
+        if (!player) return;
+        this.matchmakingService.removeFromWaitPool(socket.id);
+        if (visit.socket) this.replaceSocket(visit.socket);
+        const away = visit.away;
+        this.visits.attach(visit, socket);
+        socket.username = visit.username;
+        this.attach(socket, visit);
+        this.stats.reconnected(roomId, statSocket(socket));
+
+        const now = Date.now();
+        player.away = undefined;
+        // The wait before healing stood still too.
+        if (away) player.lastHitAt += now - Math.max(away.since, player.lastHitAt);
+        this.manaService.setPaused(id, false);
+        const returned = !!player.bodyGone;
+        if (returned) this.returnBody(visit, player);
+
+        this.sendVisit(socket, visit);
+        if (returned) this.announceReturn(socket, visit, player);
+        // Their respawn waited if it came due while they were away.
+        if (player.isDead) this.combatService.scheduleRespawn(roomId, id, player, this.server);
+        this.presence.statusChanged(visit.accountId);
+    }
+
+    /** Everything the match page needs: how they stand, then the arena around them. */
+    private sendVisit(socket: PlayerSocket, visit: Visit): void {
+        const { roomId, id } = visit;
+        const player = this.playersService.getPlayerFromRoom(roomId, id);
+        if (!player) return;
+        const resumed: VisitResumed = {
+            position: player.position,
+            cameraDirection: player.cameraDirection,
+            health: player.health,
+            mana: Math.floor(this.manaService.manaOf(id)),
+            isDead: player.isDead,
+            respawnMs: player.isDead ? this.combatService.respawnsInMs(player) : 0,
+            killerId: player.killedBy?.id,
+            killerName: player.killedBy?.name,
+        };
+        socket.emit('visitResumed', resumed);
+        this.sendRoomState(socket, visit, player.position);
+        if (!player.isDead) this.movementService.introduceNearby(this.server, roomId, id);
+    }
+
+    /** Their old body is gone: the same life goes on far from everyone. */
+    private returnBody({ roomId, id }: Visit, player: Player): void {
+        player.bodyGone = undefined;
+        if (player.isDead) return; // the respawn finds them a place
+        const position = this.physicsService.getSpawnPosition(roomId);
+        this.playersService.updatePlayerInRoom(roomId, id, { position, velocity: new Vector3() });
+        this.physicsService.updatePlayerCell(roomId, id, position);
+    }
+
+    /** To everyone else they come back as a newcomer would, but with what they had. */
+    private announceReturn(socket: PlayerSocket, { roomId, id, username }: Visit, player: Player): void {
+        const others = this.server.to(roomId).except(socket.id);
+        others.emit('playerJoined', { ...publicPlayer(player), id });
+        others.emit('playerLevel', { id, level: this.combatService.levelOf(id), username });
+        others.emit('orbLevel', { id, level: this.manaService.orbOf(id) });
+        for (const effect of this.potionsService.snapshotFor(roomId, [id]).effects) others.emit('playerEffect', effect);
+        this.combatService.updateKing(roomId, this.server);
+    }
+
+    /** A newer tab plays on in this one's place. It is told why, and must not reconnect by itself. */
+    private replaceSocket(old: PlayerSocket): void {
+        old.emit('replaced');
+        this.detach(old);
+    }
+
+    /** Takes a socket out of the visit it plays, on the player's own wish. Call inside `exclusive`. */
+    leaveCurrentRoom(socket: PlayerSocket): void {
+        const visit = this.visits.playedBy(socket);
+        if (visit) this.leave(visit);
+    }
+
+    /**
+     * Someone is about to enter another room: whatever they still play, here or
+     * in another tab, ends. Call inside `exclusive`.
+     */
+    leaveForAnother(socket: PlayerSocket, resumeToken: unknown): void {
+        const visit = this.visits.find(socket, resumeToken);
+        if (!visit) return;
+        if (visit.socket && visit.socket !== socket) this.replaceSocket(visit.socket);
+        this.leave(visit);
+    }
+
+    // Leaving in the middle of a fight leaves the body in it for a moment.
+    private leave(visit: Visit): void {
+        const player = this.playersService.getPlayerFromRoom(visit.roomId, visit.id);
+        const fighting = Date.now() - (player?.lastFoughtAt ?? 0) < LEAVE_COMBAT_WINDOW_MS;
+        if (!player || player.isDead || player.bodyGone || !fighting || !this.started.has(visit.roomId)) {
+            this.endVisit(visit);
+            return;
+        }
+        if (visit.socket) this.detach(visit.socket);
+        this.standDown(visit, player);
+        this.visits.startLeaving(visit, () => this.endVisit(visit));
+        this.presence.statusChanged(visit.accountId);
+    }
+
+    /**
+     * Ends a visit: saves a running match's result, tells the others, hands over
+     * the host role, and removes the room when no real players are left.
+     */
+    private endVisit(visit: Visit): void {
+        const { roomId, id } = visit;
+        const { socket } = visit;
+        if (!this.visits.end(visit)) return;
+        this.stats.playerLeft(roomId, id);
+        if (socket) this.detach(socket);
+        this.forgetInMatch(id);
 
         const meta = this.roomsService.getMeta(roomId);
+        const player = this.playersService.getPlayerFromRoom(roomId, id);
         if (meta?.startTime) {
-            const player = this.playersService.getPlayerFromRoom(roomId, playerId);
             this.accountsService.saveMatchResults(this.resultOf(meta.matchId, player, false));
         }
-        this.playersService.deletePlayer(roomId, playerId);
-        this.server.to(roomId).emit('playerLeft', { id: playerId });
-        this.server.to(roomId).emit('roomNotice', { name: socket.username, joined: false });
-        // Match pages listen for this one.
-        this.server.to(roomId).emit('playerDisconnected', playerId, socket.username);
+        this.playersService.deletePlayer(roomId, id);
+        if (!player?.bodyGone) {
+            this.server.to(roomId).emit('playerLeft', { id });
+            // Match pages listen for this one.
+            this.server.to(roomId).emit('playerDisconnected', id, visit.username);
+        }
+        this.server.to(roomId).emit('roomNotice', { name: visit.username, joined: false });
 
         if (this.reapIfNoRealPlayersLeft(roomId)) {
             // nothing left to hand over
         } else if (meta?.kind === 'quick' && meta.mode === 'teams') {
             void this.botsService.balanceTeams(roomId, this.server);
-        } else if (meta?.kind === 'custom' && meta.hostId === playerId) {
+        } else if (meta?.kind === 'custom' && meta.hostId === id) {
             this.replaceHost(roomId, !!meta.startTime);
         }
-        this.presence.statusChanged(socket.accountId);
+        this.presence.statusChanged(visit.accountId);
+    }
+
+    /**
+     * The match page asks on opening and after every reconnect: may this socket
+     * play in this room? Takes the visit over from an older tab if need be.
+     */
+    @SubscribeMessage('arena:resume')
+    handleResume(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { roomId?: unknown; resumeToken?: unknown }) {
+        const visit = this.visits.find(socket, body?.resumeToken);
+        // `boot` tells a browser that kept trying whether the server restarted meanwhile.
+        if (!visit || visit.roomId !== body?.roomId || !this.started.has(visit.roomId)) return { status: 'over', boot: BOOT_ID };
+        // On the same connection too: the page opened after the lobby heard the news.
+        if (visit.socket !== socket) this.resumeVisit(visit, socket);
+        else this.sendVisit(socket, visit);
+        return { status: 'in', boot: BOOT_ID };
+    }
+
+    /** True if this person already plays in this room; an older tab of theirs is replaced. Call inside `exclusive`. */
+    resumeIn(socket: PlayerSocket, roomId: string, resumeToken: unknown): boolean {
+        const visit = this.visits.find(socket, resumeToken);
+        if (visit?.roomId !== roomId) return false;
+        if (visit.socket !== socket) this.resumeVisit(visit, socket);
+        return true;
+    }
+
+    /** For the lobby: a run this person dropped out of, or plays in another tab, and could carry on here. */
+    @SubscribeMessage('arena:current')
+    handleCurrent(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { resumeToken?: unknown }) {
+        const visit = this.visits.find(socket, body?.resumeToken);
+        const mode = visit && this.roomsService.getMeta(visit.roomId)?.mode;
+        if (!visit || !mode || visit.socket === socket || !this.started.has(visit.roomId)) return { visit: null };
+        return {
+            visit: {
+                roomId: visit.roomId,
+                mode,
+                // Missing while another tab is playing it.
+                endsInMs: visit.away ? Math.max(0, visit.away.since + VISIT_KEPT_MS - Date.now()) : undefined,
+            },
+        };
     }
 
     // The logged-in player who has been in the room longest takes over. With only
@@ -639,7 +869,7 @@ export class GameGateway
         const team =
             meta?.mode === 'teams'
                 ? teamForNewcomer(
-                      Object.values(this.playersService.getAllPlayersFromRoom(roomId)).filter((p) => !p.isBot),
+                      Object.values(this.playersService.getEveryoneInRoom(roomId)).filter((p) => !p.isBot),
                       this.combatService.teamScoresOf(roomId),
                   )
                 : undefined;
@@ -651,39 +881,10 @@ export class GameGateway
             team,
         );
 
-        socket.join(roomId);
-        socket.join(playerId); // what server.to(playerId) reaches
-        socket.data.roomId = roomId;
-        socket.data.playerId = playerId;
-        socket.data.joinedAt = Date.now();
+        const { visit, resumeToken } = this.visits.start(playerId, roomId, socket);
+        this.attach(socket, visit);
         this.stats.playerJoined(roomId, statSocket(socket));
-
-        socket.emit('spawnPoint', spawnPoint);
-        // `room` only for player-made rooms, which show a waiting room instead of filling up.
-        socket.emit('roomAssigned', { roomId, playerId, room: this.describeRoom(roomId) ?? undefined });
-
-        const roomStart = this.roomsService.getRoomStart(roomId);
-        if (roomStart) socket.emit('gameStarted', roomStart);
-        const teamScores = this.combatService.teamScoresOf(roomId);
-        if (teamScores) socket.emit('teamScores', teamScores);
-
-        const roomPlayers =
-            this.playersService.getAllPlayersFromRoom(roomId);
-        socket.emit('roomSnapshot', {
-            // Account ids stay on the server; undefined fields aren't sent.
-            roomPlayers: Object.fromEntries(
-                Object.entries(roomPlayers).map(([id, player]) => [id, { ...player, accountId: undefined }]),
-            ),
-        });
-        // Potion boxes and active potion effects in the room.
-        socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
-        // Streak levels of players already in the room (rune rings, fireball colours).
-        for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
-            socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });
-        }
-        // Who is king and who is healing right now (the broadcasts happened before this socket joined).
-        socket.emit('kingChanged', this.combatService.kingOf(roomId) ?? { id: null });
-        for (const id of this.combatService.healingIn(roomId)) socket.emit('playerRegen', { id, on: true });
+        this.sendRoomState(socket, visit, spawnPoint, resumeToken);
 
         // BUG-09 fix: broadcast actual spawn position, not Vector3(0,0,0)
         socket.to(roomId).emit('playerJoined', {
@@ -701,5 +902,38 @@ export class GameGateway
         // Shown on screen. Separate from playerJoined, which bots send too.
         socket.to(roomId).emit('roomNotice', { name: socket.username, joined: true });
         this.presence.statusChanged(socket.accountId);
+    }
+
+    /** Everything a player needs to know about the room they are in, themselves included. */
+    private sendRoomState(socket: PlayerSocket, visit: Visit, spawnPoint: Vector3, resumeToken?: string): void {
+        const { roomId } = visit;
+        socket.emit('spawnPoint', spawnPoint);
+        // `room` only for player-made rooms, which show a waiting room instead of filling up.
+        // `resumeToken` is secret, and goes to this socket alone.
+        socket.emit('roomAssigned', {
+            roomId, playerId: visit.id, resumeToken, boot: BOOT_ID, room: this.describeRoom(roomId) ?? undefined,
+        });
+
+        const roomStart = this.roomsService.getRoomStart(roomId);
+        if (roomStart) socket.emit('gameStarted', roomStart);
+        const teamScores = this.combatService.teamScoresOf(roomId);
+        if (teamScores) socket.emit('teamScores', teamScores);
+
+        const roomPlayers = this.playersService.getAllPlayersFromRoom(roomId);
+        socket.emit('roomSnapshot', {
+            roomPlayers: Object.fromEntries(
+                Object.entries(roomPlayers).map(([id, player]) => [id, publicPlayer(player)]),
+            ),
+        });
+        // Potion boxes and active potion effects in the room.
+        socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
+        for (const orb of this.manaService.orbsIn(roomId)) socket.emit('orbLevel', orb);
+        // Streak levels of players already in the room (rune rings, fireball colours).
+        for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
+            socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });
+        }
+        // Who is king and who is healing right now (the broadcasts happened before this socket joined).
+        socket.emit('kingChanged', this.combatService.kingOf(roomId) ?? { id: null });
+        for (const id of this.combatService.healingIn(roomId)) socket.emit('playerRegen', { id, on: true });
     }
 }

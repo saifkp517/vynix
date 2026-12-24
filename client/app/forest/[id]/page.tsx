@@ -1,15 +1,16 @@
 'use client'
 
-import React, { useRef, useEffect, useCallback } from 'react';
+import React, { useEffect, useCallback } from 'react';
 import { Stats } from '@react-three/drei';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 
-import socket from '@/lib/socket';
+import { cancelLeave, findAnotherArena, leaveRun, leaveRunSoon } from '@/lib/run';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { useArenaSocket } from '@/hooks/useArenaSocket';
 import { useArenaStage } from '@/hooks/useArenaStage';
 import { useMatchLost } from '@/hooks/useMatchLost';
+import { Reconnecting } from '@/components/game-components/gameInfo/Reconnecting';
 import MatchLostScreen from '@/components/game-components/gameInfo/MatchLostScreen';
 
 import ArenaScene from '@/components/game-components/ArenaScene';
@@ -22,7 +23,6 @@ import GameLoading from '@/components/game-components/loading-page/loading-page'
 import { stopAllSounds } from '@/lib/sound';
 
 const Game: React.FC = () => {
-  const disconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Refs shared with the scene, forest data, loading state, kill toasts.
   const stage = useArenaStage();
   const { playerDataRef, playerCenterRef, cameraDirectionRef, crosshairRef, isTouch, vegetationPositions, isGroundLoaded } = stage;
@@ -44,12 +44,14 @@ const Game: React.FC = () => {
   });
   const { pingRef, isPlayerDeadRef: isPlayerDead, gameOver } = arena;
 
-  // Not in this match any more (refresh, old link, dropped connection). The
-  // final scores win if the match simply finished.
-  const matchLost = useMatchLost(roomId);
+  // Gets us in, and back in. The final scores win if the match simply finished.
+  const { entered, reconnecting, lost: matchLost, findAnother } = useMatchLost(roomId);
   const showLost = !!matchLost && !gameOver;
   const matchOver = gameOver || showLost;
-  const handleLostExit = useCallback(() => router.replace('/'), [router]);
+  const handleLostExit = useCallback(() => {
+    if (findAnother) findAnotherArena();
+    router.replace('/');
+  }, [router, findAnother]);
 
   // Publish roomId to the store so lib/arenaEmit can read it without it being
   // prop-drilled through the scene.
@@ -58,59 +60,20 @@ const Game: React.FC = () => {
     return () => setRoomId('');
   }, [roomId, setRoomId]);
 
-  // Effects
-  // Covers leaving the game by any path other than the handleGameOver flow
-  // (closing the tab, in-app route change, back button) — stops looping
-  // local sounds (walk, ambience) and, critically, disconnects the socket so
-  // the server's handleDisconnect fires. The socket is a singleton reused
-  // across the app (see lib/socket.ts), so without this a client-side route
-  // change (e.g. router.push('/')) leaves it connected — the server never
-  // learns the player left, the room never gets torn down, and its bots
-  // keep ticking against a "player" who's actually gone. The home page
-  // already reconnects on mount if disconnected, so this is safe there.
-  //
-  // Debounced rather than immediate: React StrictMode (on by default in
-  // `next dev`) mounts this effect, fires its cleanup, then mounts again —
-  // a synthetic double-invoke to catch missing cleanup, not a real
-  // navigation. An immediate disconnect() here fired on that synthetic
-  // cleanup and dropped the player moments after joining. Delaying it lets
-  // the guaranteed-immediate remount cancel the pending disconnect; a real
-  // unmount (no remount coming) lets it fire.
+  // Leaving by any in-app way (the exit button, the back button) is pressing
+  // Leave, and says so to the server. Closing or refreshing the tab runs none
+  // of this: the run waits a minute for the player to return.
   useEffect(() => {
-    if (disconnectTimeoutRef.current) {
-      clearTimeout(disconnectTimeoutRef.current);
-      disconnectTimeoutRef.current = null;
-    }
-
+    cancelLeave();
     return () => {
       stopAllSounds();
-      // Only this connection: the lobby may have opened a new one by then.
-      const leavingId = socket.id;
-      disconnectTimeoutRef.current = setTimeout(() => {
-        if (socket.connected && socket.id === leavingId) socket.disconnect();
-      }, 100);
+      leaveRunSoon();
     };
   }, []);
 
-  // Warns on tab close/refresh while a match is in progress. Browser-native
-  // confirm dialog only — its text is ignored by modern browsers, which show
-  // their own generic "leave site?" wording; the returnValue assignment is
-  // what actually triggers the prompt.
-  useEffect(() => {
-    if (matchOver) return;
-
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [matchOver]);
-
-  // Warns on the browser back button too. Next's router navigates this away
-  // client-side (no unload), so beforeunload alone never fires for it — we
-  // push a guard entry onto history and intercept the resulting popstate.
+  // Warns on the browser back button, the one accidental way out that can't be
+  // undone. Next's router navigates this away client-side, so we push a guard
+  // entry onto history and intercept the resulting popstate.
   // Confirmed: pop the guard for real (skip it, then let the follow-up
   // back happen once, landing one entry before this page). Cancelled:
   // push the guard back so the user stays put.
@@ -120,8 +83,9 @@ const Game: React.FC = () => {
     window.history.pushState(null, '', window.location.href);
 
     const handlePopState = () => {
-      const confirmed = window.confirm('Leave the match? Your progress in this round will be lost.');
+      const confirmed = window.confirm('Leave the arena? This run ends here.');
       if (confirmed) {
+        leaveRun(); // now: the page behind may be another site, which runs no cleanup here
         window.history.back();
       } else {
         window.history.pushState(null, '', window.location.href);
@@ -139,11 +103,12 @@ const Game: React.FC = () => {
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
       {isTouch && <RotateToLandscape />}
-      {!isGroundLoaded && (
+      {!(isGroundLoaded && (entered || gameOver)) && (
         <div className="fixed inset-0 z-50">
           <GameLoading />
         </div>
       )}
+      {reconnecting && entered && !gameOver && <Reconnecting onLeave={handleExit} />}
       <ScorePopups />
       {!gameOver && <PotionStatus />}
       <KillFeedRenderer subscribe={stage.subscribeKillToasts} />
@@ -167,7 +132,7 @@ const Game: React.FC = () => {
             arena={arena}
             roomId={roomId}
             vegetationPositions={vegetationPositions}
-            captureMouse={!gameOver} // the exit button needs the mouse
+            captureMouse={!gameOver && !reconnecting} // their buttons need the mouse
             paused={gameOver} // hold the last frame behind the scores
           />
         </>

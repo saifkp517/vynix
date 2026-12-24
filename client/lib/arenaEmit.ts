@@ -19,7 +19,14 @@ import { useRoomStore } from '@/hooks/useRoomStore';
 // which would leak this match's messages into the next one. Drop them instead.
 function send(event: string, payload: unknown) {
   const socket = arenaSocket();
-  if (socket.connected) socket.emit(event, payload);
+  if (live && socket.connected) socket.emit(event, payload);
+}
+
+// Off while the match page is getting (back) into its arena (hooks/useMatchLost.ts):
+// after a dropped connection this page may be somewhere else than the server has us.
+let live = true;
+export function setArenaLive(on: boolean) {
+  live = on;
 }
 
 // The arena page publishes roomId on mount. If it's missing, the match isn't

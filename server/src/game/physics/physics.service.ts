@@ -876,21 +876,16 @@ export class PhysicsService {
     const MIN_DISTANCE = 70;
     const MAX_ATTEMPTS = 50;
 
+    // No spot that far off in a crowded arena: the farthest one tried.
+    let best: Vector3 | null = null;
+    let bestDistance = -1;
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       const candidate = this.randomSpawnPoint();
-      let safe = true;
-
-      for (const player of playerList) {
-        if (this.distance3D(candidate, player.position) < MIN_DISTANCE) {
-          safe = false;
-          break;
-        }
-      }
-
-      if (safe) return candidate;
+      const nearest = Math.min(...playerList.map((p) => this.distance3D(candidate, p.position)));
+      if (nearest >= MIN_DISTANCE) return candidate;
+      if (nearest > bestDistance) [best, bestDistance] = [candidate, nearest];
     }
-
-    return this.randomSpawnPoint();
+    return best!;
   }
 
   // ── Raycasting ────────────────────────────────────────────────────────────────

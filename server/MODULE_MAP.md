@@ -156,7 +156,8 @@ always in the service it calls, not this file.
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `afterInit` | — | — | Starts the radar and checkpoint timers |
 | `handleConnection` | connect | — | Sets a fallback `Guest_xxxxxx` name, then `SocketStateService.add`. No auth: every connection is accepted |
-| `handleDisconnect`                              | disconnect                            | `playerLeft`, `playerDisconnected`                                                                                                  | `SocketStateService.remove`, `PhysicsService.removeFromGrid`, `MatchmakingService.removeFromWaitPool`, `PlayersService.deletePlayer`, `reapIfNoRealPlayersLeft`         |
+| `handleDisconnect` | disconnect | `playerStopped`; later `playerLeft`, `playerDisconnected` | `goAway`: starts the visit's clocks (`VisitsService`). See ARCHITECTURE.md, Visits |
+| `handleResume` / `handleCurrent` | `arena:resume` / `arena:current` | `visitResumed` and the whole room state | `resumeVisit`, `sendVisit` |
 | `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
 | `handleCancelMatchmaking`                       | `cancelMatchmaking`                 | `cancelledMatchmaking`                                                                                                                | `MatchmakingService.removeFromWaitPool`                                                                                                                            |
 | `handleUpdatePositionAndCamera`                 | `updatePositionAndCamera`           | `playerMoved` (to nearby only)                                                                                                        | `MovementService.process`                                                                                                                                          |
@@ -166,7 +167,7 @@ always in the service it calls, not this file.
 | `handleDebugConnections` / `handlePing`       | `debug:connections` / `ping-check` | same, targeted                                                                                                                          | `SocketStateService.count`                                                                                                                                          |
 | `joinSocketToRoom` (private helper)             | —                                    | `spawnPoint`, `roomAssigned`, `gameStarted` (if room already running), `roomSnapshot`, `playerJoined`                             | `MatchmakingService.enrollPlayer`, `RoomsService.getRoomStart`, `PlayersService.getAllPlayersFromRoom`                                                              |
 
-**Login is optional.** A player is identified by `socket.id`; `socket.username` is their account name if
+**Login is optional.** A player is identified by their visit's `playerId`, not by the socket; `socket.username` is their account name if
 logged in, else the callsign sent with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
 
 **Quick matches last 10 minutes** (`QUICK_MATCH_MS`; player-made rooms choose 5-20), not the 60s in earlier builds.
@@ -191,7 +192,7 @@ client can still render an accurate countdown.
 | `enrollPlayer`                                              | Gets a spawn point from `PhysicsService`, builds a `Player`, persists via `PlayersService.setPlayerInRoom`, **and registers the socket in the spatial grid** via `PhysicsService.updatePlayerCell` |
 
 **Reaping (not in the diagram above):**
-`GameGateway.handleDisconnect` calls `reapIfNoRealPlayersLeft` after a real player leaves — if the
+`GameGateway.endVisit` calls `reapIfNoRealPlayersLeft` after a real player's visit ends — if the
 room now has bots only, it tears the room down (`BotsService.destroyRoom` + `RoomsService.removeRoom`)
 rather than paying tick/network cost for bots fighting nobody. `BotsService.tickRoom` has the same
 check as a third backstop for paths neither of the above can see.
@@ -223,7 +224,8 @@ movement logic.
 | Function | Purpose |
 | --- | --- |
 | `setPlayerInRoom` / `deletePlayer` / `clearRoom` | Add, remove, forget a whole room |
-| `getPlayerFromRoom` / `getAllPlayersFromRoom` | The live objects (the record around them is the caller's own) |
+| `getPlayerFromRoom` / `getAllPlayersFromRoom` | The live objects (the record around them is the caller's own). "All" is everyone with a body |
+| `getEveryoneInRoom` / `countPlayers` | Also those who dropped and may return: for seats, real-player counts and saving |
 | `updatePlayerInRoom` | Merges fields into a player; nothing happens if they left |
 | `healIfAlive` | Adds health up to a cap, never to the dead |
 

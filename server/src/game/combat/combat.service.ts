@@ -83,7 +83,7 @@ export class CombatService {
   }
 
   /** Re-reads the scoreboard and announces a new king. `leftId` is a player on their way out. */
-  private updateKing(roomId: string, server: Server, leftId?: string): void {
+  updateKing(roomId: string, server: Server, leftId?: string): void {
     const room = this.playersService.getAllPlayersFromRoom(roomId);
     const current = this.kings.get(roomId) ?? null;
     const best = pickKing(
@@ -146,6 +146,13 @@ export class CombatService {
     for (const hits of this.recentHits.values()) hits.delete(playerId);
   }
 
+  /** Someone who dropped a while ago loses their body, not their life: what clung to it goes, the crown too. */
+  bodyGone(roomId: string, playerId: string, server: Server): void {
+    this.recentHits.delete(playerId);
+    this.healing.get(roomId)?.delete(playerId);
+    this.updateKing(roomId, server);
+  }
+
   private noteHit(victimId: string, attackerId: string): void {
     let hits = this.recentHits.get(victimId);
     if (!hits) this.recentHits.set(victimId, (hits = new Map()));
@@ -160,10 +167,10 @@ export class CombatService {
   }
 
   /** Kill bookkeeping: the killer's streak grows (bounty on a level 3), the victim's resets. */
-  private recordKill(roomId: string, killer: ShooterIdentity, victimId: string, victimName: string, server: Server): void {
+  private recordKill(roomId: string, killer: ShooterIdentity, killerIsHere: boolean, victimId: string, victimName: string, server: Server): void {
     const victimLevel = this.levelOf(victimId);
     this.setStreak(roomId, victimId, 0, victimName, server);
-    if (killer.id === victimId) return;
+    if (killer.id === victimId || !killerIsHere) return;
     let streak = (this.streaks.get(killer.id) ?? 0) + 1;
     if (victimLevel === 3) streak = Math.max(streak, LEVEL_2_STREAK);
     this.setStreak(roomId, killer.id, streak, killer.username, server);
@@ -221,7 +228,7 @@ export class CombatService {
 
     for (const [playerId, player] of Object.entries(players)) {
       // Bots heal like players: same delay, rate and level scaling.
-      if (player.isDead) continue;
+      if (player.isDead || player.away) continue;
       if (player.health >= MAX_HEALTH) continue;
       const regen = LEVEL_REGEN[this.levelOf(playerId)];
       // Higher levels also start healing sooner after a hit.
@@ -257,7 +264,7 @@ export class CombatService {
   private tickPoison(roomId: string, players: Record<string, Player>, server: Server): void {
     for (const { victimId, poison } of this.potionsService.takeDuePoison(roomId)) {
       const player = players[victimId];
-      if (!player || player.isDead || !players[poison.by.id] || this.potionsService.isInvincible(victimId)) continue;
+      if (!player || player.isDead || !this.playersService.getPlayerFromRoom(roomId, poison.by.id) || this.potionsService.isInvincible(victimId)) continue;
       const health = this.hurt(player, POISON_DAMAGE);
       this.manaService.noteHit(roomId, victimId);
       this.noteHit(victimId, poison.by.id);
@@ -271,7 +278,7 @@ export class CombatService {
   /** Takes `damage` off a player's health, which restarts the wait before it regenerates. Returns what is left. */
   private hurt(player: Player, damage: number): number {
     player.health = Math.max(0, player.health - damage);
-    player.lastHitAt = Date.now();
+    player.lastHitAt = player.lastFoughtAt = Date.now();
     return player.health;
   }
 
@@ -398,6 +405,8 @@ export class CombatService {
       else server.to(id).emit('knockback', { impulse: { x: impulse.x, y: impulse.y, z: impulse.z } });
     }
 
+    const attacker = result.hits.length ? this.playersService.getPlayerFromRoom(roomId, caster.id) : null;
+    if (attacker) attacker.lastFoughtAt = Date.now();
     for (const { id: playerId, damage } of result.hits) {
       const player = players[playerId];
       const newHealth = this.hurt(player, damage);
@@ -470,7 +479,8 @@ export class CombatService {
 
     // Scoring, decided before anything changes: whether the victim was #1
     // and level 3, the kill's style, and who gets an assist.
-    const room = this.playersService.getAllPlayersFromRoom(roomId);
+    // Those who dropped too: a hit they landed earlier is still theirs.
+    const room = this.playersService.getEveryoneInRoom(roomId);
     // Read before recordKill resets the victim's streak: it also sizes their drop.
     const victimLevel = this.levelOf(playerId);
     const bonuses = killBonuses({
@@ -484,6 +494,8 @@ export class CombatService {
 
     player.isDead = true;
     player.shieldUp = false;
+    player.diedAt = Date.now();
+    player.killedBy = { id: shooter.id, name: shooter.username };
     player.deaths++;
     const killer = room[shooter.id]; // missing if they left before it landed
     if (killer) {
@@ -535,24 +547,36 @@ export class CombatService {
       ],
       server,
     );
-    this.recordKill(roomId, shooter, playerId, player.username, server);
+    this.recordKill(roomId, shooter, !!killer, playerId, player.username, server);
     this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
     this.updateKing(roomId, server);
     this.scheduleRespawn(roomId, playerId, player, server);
     return true;
   }
 
-  private scheduleRespawn(roomId: string, playerId: string, player: Player, server: Server): void {
+  /** Until a dead player is due back. */
+  respawnsInMs(player: Player): number {
+    return Math.max(0, (player.diedAt ?? 0) + RESPAWN_DELAY_MS - Date.now());
+  }
+
+  /**
+   * Brings a dead player back RESPAWN_DELAY_MS after their death. If they are
+   * away by then nothing happens: call it again when they return.
+   */
+  scheduleRespawn(roomId: string, playerId: string, player: Player, server: Server): void {
+    const { life } = player;
     setTimeout(() => {
       try {
-        // Skip if they left, or the match ended (and its number was reused).
-        if (!player.isDead || this.playersService.getPlayerFromRoom(roomId, playerId) !== player) return;
+        // Skip if they left, are back already, or the room is gone (and its number reused).
+        if (!player.isDead || player.life !== life || player.away) return;
+        if (this.playersService.getPlayerFromRoom(roomId, playerId) !== player) return;
 
         // The player's own client stands them there too ('playerRespawned').
         const newPos = player.isBot && !player.team
           ? this.physicsService.getSpawnPosition(roomId)
           : this.physicsService.getRespawnPosition(roomId, playerId, player.team);
 
+        player.life++;
         player.isDead = false;
         player.health = MAX_HEALTH;
         player.position = newPos;
@@ -568,6 +592,6 @@ export class CombatService {
       } catch (err) {
         console.error(`[Combat] Respawn failed for ${playerId}:`, err);
       }
-    }, RESPAWN_DELAY_MS);
+    }, this.respawnsInMs(player));
   }
 }

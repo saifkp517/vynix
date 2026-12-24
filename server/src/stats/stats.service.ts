@@ -161,7 +161,24 @@ export class StatsService {
     }
   }
 
-  /** A real player left the room, or disconnected. */
+  /** The same stay goes on over a new connection: count that one's bytes from here. */
+  reconnected(roomId: string, socket: StatSocket): void {
+    try {
+      const stay = this.live.get(roomId)?.open.get(socket.id);
+      if (!stay) return;
+      const before = stay.meter?.ok ? stay.meter.read() : null;
+      const meter = this.meters.get(socket.conn as object);
+      const at = meter?.ok ? meter.read() : null;
+      // What the old connection used is carried over in the new one's starting point.
+      stay.sent0 = (at?.sent ?? 0) - ((before?.sent ?? 0) - stay.sent0);
+      stay.received0 = (at?.received ?? 0) - ((before?.received ?? 0) - stay.received0);
+      stay.meter = before ? meter : undefined;
+    } catch (err) {
+      this.logger.warn(`Stats: reconnect not recorded: ${String(err)}`);
+    }
+  }
+
+  /** A real player's visit ended. */
   playerLeft(roomId: string, playerId: string, now = Date.now()): void {
     try {
       const match = this.live.get(roomId);

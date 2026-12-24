@@ -1,61 +1,112 @@
 import { useEffect, useState } from "react";
+import { setArenaLive } from "@/lib/arenaEmit";
+import { currentRun, forgetRun, handOverRun, resumeToken } from "@/lib/run";
 import socket from "@/lib/socket";
-import { lobbyRequest } from "@/lib/lobby";
 import { stopAllSounds } from "@/lib/sound";
 
 export interface MatchLost {
   title: string;
   detail: string;
+  /** Don't go back to the lobby by itself: the player is looking at something else. */
+  stay?: boolean;
 }
 
-const ENDED: MatchLost = { title: "This match has ended", detail: "Everyone left or time ran out." };
-const LEFT: MatchLost = { title: "You’re no longer in this match", detail: "Refreshing or leaving the page takes you out." };
-const DROPPED: MatchLost = { title: "Connection lost", detail: "You were taken out of the match." };
-const RESTARTING: MatchLost = { title: "The server is restarting", detail: "Your result so far was saved. Try again in a minute." };
+export interface Connection {
+  /** We are in the arena and have been told everything about it. */
+  entered: boolean;
+  /** Was in, dropped out, trying to get back. */
+  reconnecting: boolean;
+  /** No way back, and why. */
+  lost: MatchLost | null;
+  /** The server restarted, so a new arena is as good as the old one. */
+  findAnother: boolean;
+}
+
+const ENDED: MatchLost = { title: "This run is over", detail: "You were away for more than a minute, or the match has ended." };
+const REPLACED: MatchLost = { title: "Playing in another tab", detail: "You entered an arena in a newer tab or window, which took over from this one.", stay: true };
+const RESTARTED: MatchLost = { title: "The server restarted", detail: "Your score was saved." };
+
+const ANSWER_MS = 6000;
+const RETRY_MS = 1000;
 
 /**
- * Why the match page has no match to show, or null while all is well. The
- * server drops a player as soon as their socket goes, so a refresh, an old link
- * or a lost connection would otherwise leave them alone in an empty forest.
+ * Gets this page into its arena, and back in after every lost connection, for
+ * as long as the server says there is something to return to (about a minute).
  */
-export function useMatchLost(roomId: string): MatchLost | null {
-  const [lost, setLost] = useState<MatchLost | null>(null);
+export function useMatchLost(roomId: string): Connection {
+  const [state, setState] = useState<Connection>({ entered: false, reconnecting: false, lost: null, findAnother: false });
 
   useEffect(() => {
     let live = true;
-    const lose = (reason: MatchLost) => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    // Nothing we do counts until the server has told us where we stand.
+    setArenaLive(false);
+
+    const lose = (lost: MatchLost, findAnother = false) => {
       if (!live) return;
+      live = false;
+      clearTimeout(retry);
+      setArenaLive(false);
       stopAllSounds();
       document.exitPointerLock?.(); // the exit button needs the mouse
-      setLost((current) => current ?? reason);
-      // Nothing left to play on this connection. Closing it now, not when the
-      // page unmounts, means a new match started right after can't be cut off.
+      setState({ entered: false, reconnecting: false, lost, findAnother });
+    };
+
+    // Asked on opening the page and after each reconnect. Everything about the
+    // arena comes before the answer (useArenaSocket listens).
+    const enter = async () => {
+      clearTimeout(retry);
+      let reply: { status: "in" | "over"; boot: string };
+      try {
+        reply = await socket.timeout(ANSWER_MS).emitWithAck("arena:resume", { roomId, resumeToken: resumeToken() });
+      } catch {
+        // No answer: if the connection is gone, 'connect' brings us back here.
+        if (live && socket.connected) retry = setTimeout(enter, RETRY_MS);
+        return;
+      }
+      if (!live) return;
+      if (reply.status === "in") {
+        setState({ entered: true, reconnecting: false, lost: null, findAnother: false });
+        return;
+      }
+      const run = currentRun();
+      const restarted = run?.roomId === roomId && !!run.boot && run.boot !== reply.boot;
+      if (run?.roomId === roomId) forgetRun();
+      lose(restarted ? RESTARTED : ENDED, restarted && !run?.custom);
+    };
+
+    const onDisconnect = (reason: string) => {
+      if (!live) return;
+      setArenaLive(false);
+      stopAllSounds();
+      document.exitPointerLock?.(); // for the Leave button
+      setState((s) => ({ ...s, reconnecting: true }));
+      // socket.io retries by itself, except after these two.
+      if (reason === "io server disconnect" || reason === "io client disconnect") {
+        retry = setTimeout(() => socket.connect(), RETRY_MS);
+      }
+    };
+    const onReplaced = () => {
+      handOverRun();
+      lose(REPLACED);
+      // The newer tab has it now. Coming back by ourselves would take it over again.
       socket.disconnect();
     };
 
-    lobbyRequest<{ status: "in" | "running" | "ended" }>("match:status", { roomId })
-      .then(({ status }) => {
-        if (status !== "in") lose(status === "running" ? LEFT : ENDED);
-      })
-      .catch(() => {
-        // Connected but no answer isn't proof we're out, so keep playing.
-        if (!socket.connected) lose(DROPPED);
-      });
-
-    const onDisconnect = (reason: string) => {
-      // Our own disconnects are game over and leaving the page.
-      if (reason !== "io client disconnect") lose(DROPPED);
-    };
-    // Sent just before the server stops, so it comes before the disconnect.
-    const onRestarting = () => lose(RESTARTING);
+    socket.on("connect", enter);
     socket.on("disconnect", onDisconnect);
-    socket.on("serverRestarting", onRestarting);
+    socket.on("replaced", onReplaced);
+    if (socket.connected) void enter();
+    else socket.connect();
     return () => {
       live = false;
+      clearTimeout(retry);
+      setArenaLive(true);
+      socket.off("connect", enter);
       socket.off("disconnect", onDisconnect);
-      socket.off("serverRestarting", onRestarting);
+      socket.off("replaced", onReplaced);
     };
   }, [roomId]);
 
-  return lost;
+  return state;
 }

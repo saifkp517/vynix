@@ -48,7 +48,7 @@ function harness() {
     spawned++;
     return (store[id] = {
       playerId: id, room, username: id, position: new Vector3(5000 + spawned * 100, 50, 5000), velocity: new Vector3(),
-      health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false,
+      health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false, life: 1,
       ...extra,
     });
   };

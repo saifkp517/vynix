@@ -65,6 +65,7 @@ export class MatchmakingService {
       health: 100,
       lastHitAt: Date.now(),
       shieldUp: false,
+      life: 1,
     };
 
     this.playersService.setPlayerInRoom(player);

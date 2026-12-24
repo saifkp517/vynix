@@ -33,7 +33,7 @@ function player(id: string, x: number, z: number, extra: Partial<Player> = {}): 
     velocity: new Vector3(),
     health: 100, isDead: false, kills: 0, deaths: 0,
     cameraDirection: new Vector3(0, 0, -1),
-    lastHitAt: 0, shieldUp: false,
+    lastHitAt: 0, shieldUp: false, life: 1,
     ...extra,
   };
 }
