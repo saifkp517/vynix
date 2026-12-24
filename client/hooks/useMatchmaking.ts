@@ -8,12 +8,6 @@ import { usePlayerStore } from "./usePlayerStore";
 
 export const MATCH_SIZE = 5;
 
-/** Tells the server which role to put us in the next match with. Send it right before any request to join one. */
-function sendRole() {
-  if (!socket.connected) socket.connect();
-  socket.emit("setRole", usePlayerStore.getState().role);
-}
-
 /**
  * Owns the entire lobby-side socket conversation (flow C0–C1):
  *  - opens the socket + emits `requestMatchmaking` / `cancelMatchmaking`
@@ -83,7 +77,6 @@ export function useMatchmaking() {
           velocity: player.velocity,
           cameraDirection: player.cameraDirection,
           username: player.username,
-          role: player.role,
           team: player.team,
           isDead: player.isDead ?? false,
           kills: player.kills ?? 0,
@@ -182,11 +175,9 @@ export function useMatchmaking() {
   // These throw an Error with a message to show. The server's `roomAssigned`
   // event, not the reply, is what puts us in the room.
   const createRoom = useCallback(async (minutes: number, visibility: "public" | "private", mode: RoomMode) => {
-    sendRole();
     await lobbyRequest("rooms:create", { minutes, visibility, mode });
   }, []);
   const joinRoom = useCallback(async (roomId: string, username: string) => {
-    sendRole();
     const { room } = await lobbyRequest<{ room: RoomInfo | null }>("rooms:join", { roomId, username });
     if (room) return;
     // Only player-made rooms are described: this is a quick match, already running.
@@ -207,11 +198,11 @@ export function useMatchmaking() {
   }, [reset]);
 
   const findMatch = useCallback((username: string) => {
-    sendRole();
     useRoomStore.getState().setPlayers([]);
     setRoomId(null);
     setJoinedQuick(false);
     setError(null);
+    if (!socket.connected) socket.connect();
     socket.emit("requestMatchmaking", { username, mode: usePlayerStore.getState().mode });
     setIsMatchmaking(true);
     setStatus("Searching...");

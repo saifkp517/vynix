@@ -2,7 +2,7 @@
 // here by useArenaSocket via useGameInfoStore; outbound emits go through
 // lib/arenaEmit.ts. This file no longer touches the socket directly.
 import React, { RefObject, useEffect, useRef, useState } from 'react';
-import { Heart, Shield, Settings, X, Droplet } from 'lucide-react';
+import { Footprints, Heart, Shield, Settings, X, Droplet } from 'lucide-react';
 import { Vector3 } from 'three';
 
 import { setInputUiBlocked } from '@/lib/input';
@@ -10,6 +10,7 @@ import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
 import { RoomNotices } from './RoomNotices';
 import { GameOverSequence, MatchTimer } from './GameOverSequence';
+import { CastCooldownRing } from '../hud/CastCooldownRing';
 import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
 import { SensitivitySlider } from '@/components/settings/SensitivitySlider';
@@ -18,7 +19,9 @@ import { LevelBanner } from '../levels/LevelBanner';
 import { useGameInfoStore } from '@/hooks/useGameInfoStore';
 import { HealthPips } from '../HealthPips';
 import { healthBar } from '../../../../shared/healthBar';
-import { useManaStore } from '@/lib/mana';
+import { useCanAfford, useManaStore } from '@/lib/mana';
+import { slamCooldownRemaining } from '@/lib/stomps';
+import { STOMP_MANA_COST } from '../../../../shared/stomp';
 import { useNoManaPulse } from '@/hooks/useNoManaPulse';
 import { MANA_COLOR, MANA_MAX } from '../../../../shared/mana';
 import { useRoomStore } from '@/hooks/useRoomStore';
@@ -81,6 +84,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     const killerName = useGameInfoStore((s) => s.killerName);
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
     const mana = useManaStore((s) => s.mana);
+    const canSlam = useCanAfford(STOMP_MANA_COST);
     const manaRowRef = useRef<HTMLDivElement>(null);
     useNoManaPulse(manaRowRef, 'shake');
     const hitSeq = useGameInfoStore((s) => s.hitSeq);
@@ -334,7 +338,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
           )}
         </div>
 
-        {/* Bottom Center Bar - Health, Mana, Shield */}
+        {/* Bottom Center Bar - Health, Mana, Slam, Shield */}
         <div className="fixed bottom-4 left-1/2 transform -translate-x-1/2 z-30">
           <div className="flex items-center space-x-3 bg-black/50 rounded-3xl px-4 py-1.5">
             <div className="flex flex-col gap-1 text-white/90">
@@ -355,7 +359,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                   />
                 </div>
               </div>
-              {/* Mana: fireballs spend it, blocked hits drain the shield's share of it. */}
+              {/* Mana: fireballs and slams spend it, blocked hits earn some. */}
               <div ref={manaRowRef} className="flex items-center space-x-1.5">
                 <Droplet size={14} style={{ color: MANA_COLOR }} />
                 <span className="text-sm font-bold tabular-nums w-9 text-right">{Math.floor(mana)}</span>
@@ -372,6 +376,20 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
             </div>
 
             <div className="w-px h-4 bg-white/15" />
+
+            {/* Slam: a ring drains while it recharges. Touch screens show it on the button. */}
+            {!isTouch && (
+              <>
+                <div className={`flex items-center space-x-1.5 ${canSlam && !shieldUp ? 'text-white/80' : 'text-white/35'}`}>
+                  <span className="relative flex h-6 w-6 items-center justify-center">
+                    <Footprints size={14} />
+                    <CastCooldownRing remaining={slamCooldownRemaining} size={26} stroke={2.5} style={{ position: 'absolute', left: -1, top: -1 }} />
+                  </span>
+                  <span className="text-xs">E</span>
+                </div>
+                <div className="w-px h-4 bg-white/15" />
+              </>
+            )}
 
             <div className="flex items-center space-x-1.5">
               <Shield size={14} className={shieldUp ? 'text-sky-300' : 'text-white/40'} />

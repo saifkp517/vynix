@@ -305,7 +305,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // --- playerJoined: append the new player to the room store; Scoreboard
     // reads from there.
     const handlePlayerJoined = (player: Player & { id: string }) => {
-      // The server calls it `id`; the store looks players up by socketId (their role, score).
+      // The server calls it `id`; the store looks players up by socketId (their name, score).
       useRoomStore.getState().addPlayers([{ ...player, socketId: player.id }]);
     };
 
@@ -436,7 +436,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       if (level === 3) {
         levels.announce({ text: me ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
       } else if (me) {
-        levels.announce({ text: `Level 2: ${usePlayerStore.getState().role === 'stomper' ? 'stomps' : 'fireballs'} empowered`, level, at: Date.now() });
+        levels.announce({ text: 'Level 2: attacks empowered', level, at: Date.now() });
       }
     };
 
@@ -466,7 +466,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // manaChanged — our own mana, after a spend and while it regenerates
     // (the server tells nobody else).
     const handleManaChanged = ({ mana }: { mana: number }) => useManaStore.getState().set(mana);
-    // orbLevel — how full another wizard's mana looks; drives their orb.
+    // orbLevel — how full another player's mana looks; drives their orb.
     const handleOrbLevel = ({ id, level }: { id: string; level: OrbLevel }) => setOrbLevel(id, level);
     // playerRegen / kingChanged — roomwide status: who is healing, who is king.
     const handlePlayerRegen = ({ id, on }: { id: string; on: boolean }) => useStatusStore.getState().setHealing(id, on);

@@ -130,7 +130,7 @@ describe('no friendly fire', () => {
 
   it('a stomp hurts only the other side', async () => {
     const h = harness();
-    h.join('me', 0, 'orange', { role: 'stomper' });
+    h.join('me', 0, 'orange');
     h.join('mate', 5, 'orange');
     h.join('enemy', -5, 'blue');
     expect(await h.stomps.stomp(room, { id: 'me', username: 'me' }, h.server)).toBe(true);
@@ -140,7 +140,7 @@ describe('no friendly fire', () => {
 
   it('poisoned attacks do not poison teammates', async () => {
     const h = harness();
-    h.join('me', 0, 'blue', { role: 'stomper' });
+    h.join('me', 0, 'blue');
     h.join('mate', 5, 'blue');
     h.join('enemy', -5, 'orange');
     (h.potions as any).effects.set('me', { roomId: room, until: { poison: Date.now() + 10_000 } });
@@ -150,7 +150,7 @@ describe('no friendly fire', () => {
 
   it('changes nothing without teams: everyone nearby is hit', async () => {
     const h = harness();
-    h.join('me', 0, undefined, { role: 'stomper' });
+    h.join('me', 0, undefined);
     h.join('a', 5);
     h.join('b', -5);
     await h.stomps.stomp(room, { id: 'me', username: 'me' }, h.server);
@@ -169,8 +169,8 @@ describe('team points', () => {
 
   it('adds kills and assists, and keeps them when the player leaves', async () => {
     const h = harness();
-    h.join('me', 0, 'blue', { role: 'stomper' });
-    h.join('helper', 3, 'blue', { role: 'stomper' });
+    h.join('me', 0, 'blue');
+    h.join('helper', 3, 'blue');
     h.join('enemy', -5, 'orange');
     h.combat.startTeams(room, h.server);
     await h.stomps.stomp(room, { id: 'helper', username: 'helper' }, h.server);
@@ -190,7 +190,7 @@ describe('team points', () => {
 
   it('are not kept in a free-for-all', async () => {
     const h = harness();
-    h.join('me', 0, undefined, { role: 'stomper' });
+    h.join('me', 0, undefined);
     h.join('enemy', -5);
     await kill(h, 'me');
     expect(h.store.me.score).toBeGreaterThan(0);

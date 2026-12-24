@@ -1,4 +1,4 @@
-// Health boxes stack health past 100, for both roles (shared/potions.ts).
+// Health boxes stack health past 100 (shared/potions.ts).
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
@@ -119,9 +119,9 @@ function harness() {
 }
 
 describe('stacking', () => {
-  it.each(['stomper', 'wizard'] as const)('lets a %s go past 100 with every box', async (role) => {
+  it('lets a player go past 100 with every box', async () => {
     const h = harness();
-    h.join('p', { role });
+    h.join('p');
     await h.take('p');
     await h.take('p');
     expect(h.store.p.health).toBe(100 + 2 * HEAL_AMOUNT);
@@ -135,17 +135,17 @@ describe('stacking', () => {
 
   it('adds up two boxes picked up at once', async () => {
     const h = harness();
-    h.join('s', { role: 'stomper', health: 250 });
+    h.join('s', { health: 250 });
     await h.take('s', 2);
     expect(h.store.s.health).toBe(300);
     expect(h.boxes()).toHaveLength(0);
     expect(h.events('potionTaken')).toHaveLength(2);
   });
 
-  it('is worth the box own amount, for both roles', async () => {
+  it('is worth the box own amount, for everyone', async () => {
     const h = harness();
-    h.join('s', { role: 'stomper' });
-    h.join('w', { role: 'wizard', health: 20 });
+    h.join('s');
+    h.join('w', { health: 20 });
     await h.take('s', 1, 40);
     await h.take('w', 1, 40);
     expect(h.store.s.health).toBe(140);
@@ -154,7 +154,7 @@ describe('stacking', () => {
 
   it('puts a box back when they died first', async () => {
     const h = harness();
-    h.join('s', { role: 'stomper', health: 0, isDead: true });
+    h.join('s', { health: 0, isDead: true });
     h.stand('s', h.place());
     await pass(300);
     expect(h.boxes()).toHaveLength(1);
@@ -163,7 +163,7 @@ describe('stacking', () => {
 
   it('marks the box taken before the first await', async () => {
     const h = harness();
-    h.join('s', { role: 'stomper' });
+    h.join('s');
     const box = h.place();
     const taking = (h.potions as any).take(room, h.state(), 's', h.store.s, h.state().boxes.get(box.id), h.server);
     expect(h.boxes()).toHaveLength(0);
@@ -172,11 +172,11 @@ describe('stacking', () => {
 });
 
 describe('direct hits on a stack', () => {
-  it('takes 100 from a stomper at 300 and kills one at 100', async () => {
+  it('takes 100 from a player at 300 and kills one at 100', async () => {
     const h = harness();
     h.join('wiz');
-    h.join('s', { role: 'stomper', health: 300 });
-    h.join('t', { role: 'stomper', health: 100 });
+    h.join('s', { health: 300 });
+    h.join('t', { health: 100 });
     await h.hit('wiz', 's');
     expect(h.store.s.health).toBe(200);
     expect(h.store.s.isDead).toBe(false);
@@ -190,8 +190,8 @@ describe('a level 3 wizard', () => {
     const h = harness();
     h.join('wiz');
     (h.combat as any).streaks.set('wiz', LEVEL_3_STREAK);
-    h.join('big', { role: 'wizard', health: 350 });
-    h.join('s', { role: 'stomper', health: 300 });
+    h.join('big', { health: 350 });
+    h.join('s', { health: 300 });
     await h.hit('wiz', 'big');
     expect(h.store.big.health).toBe(50);
     expect(h.store.big.isDead).toBe(false);
@@ -218,8 +218,8 @@ describe('a level 3 wizard', () => {
 describe('regeneration', () => {
   it('never adds above 100 and never lowers a stack', async () => {
     const h = harness();
-    h.join('stack', { role: 'stomper', health: 300 });
-    h.join('hurt', { role: 'stomper', health: 99 });
+    h.join('stack', { health: 300 });
+    h.join('hurt', { health: 99 });
     h.join('wiz', { health: 40 });
     await h.regen();
     expect(h.store.stack.health).toBe(300);
@@ -257,10 +257,10 @@ describe('the spill', () => {
     expect(h.store[id].isDead).toBe(true);
   }
 
-  it.each(['stomper', 'wizard'] as const)('of a %s is a quarter of the peak even when the stack was worn down first', async (role) => {
+  it('is a quarter of the peak even when the stack was worn down first', async () => {
     const h = harness();
     h.join('killer');
-    h.join('s', { role, health: 100 });
+    h.join('s', { health: 100 });
     for (let i = 0; i < 20; i++) await h.take('s'); // 600
     expect(h.peakOf('s')).toBe(600);
     h.store.s.health = 130; // worn down by hits
@@ -287,7 +287,7 @@ describe('the spill', () => {
   it('spills at most 8 boxes, worth exactly the spill', async () => {
     const h = harness();
     h.join('killer');
-    h.join('s', { role: 'stomper', health: 100 });
+    h.join('s', { health: 100 });
     h.store.s.health = 100;
     (h.potions as any).stacks.set('s', { roomId: room, peak: 2100, life: 0 }); // 500 spills
     await die(h, 's');
@@ -299,8 +299,8 @@ describe('the spill', () => {
   it('drops no mana boxes, and no spill from anyone who never stacked', async () => {
     const h = harness();
     h.join('killer');
-    h.join('w', { role: 'wizard' });
-    h.join('s', { role: 'stomper' });
+    h.join('w');
+    h.join('s');
     await die(h, 'w');
     await die(h, 's');
     for (const added of h.events('potionsAdded', room)) {
@@ -312,7 +312,7 @@ describe('the spill', () => {
   it('forgets the peak after death, between rooms and when a player leaves', async () => {
     const h = harness();
     h.join('killer');
-    h.join('s', { role: 'stomper' });
+    h.join('s');
     for (let i = 0; i < 8; i++) await h.take('s');
     expect(h.peakOf('s')).toBe(300);
     await die(h, 's');
@@ -337,7 +337,7 @@ describe('the spill', () => {
   it('leaves no peak behind for a pickup that finishes after the death', async () => {
     const h = harness();
     h.join('killer');
-    h.join('s', { role: 'stomper', health: 400 });
+    h.join('s', { health: 400 });
     (h.potions as any).stacks.set('s', { roomId: room, peak: 400, life: 0 });
     const box = h.place();
     // The pickup began (and Redis said yes) before the killing hit; its answer lands after.

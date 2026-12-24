@@ -161,6 +161,8 @@ function world(entities: Player[]) {
     roamOffset: new Vector3(),
     nextThinkAt: 0,
     lastFiredAt: 0,
+    lastSlamAt: 0,
+    slamCooldownMs: 2000,
     slam: null,
     targetAcquiredAt: 0,
     velocity: new Vector3(),
@@ -360,18 +362,20 @@ describe('bot recovery', () => {
   });
 });
 
-describe('stomper bots', () => {
+describe('bot slams', () => {
   const setup = (enemyZ: number, health = 100) => {
-    const w = world([at('bot', 0, 0, { role: 'stomper', health }), at('e', 0, enemyZ)]);
+    const w = world([at('bot', 0, 0, { health }), at('e', 0, enemyZ)]);
     w.states.set('bot', w.baseState({ holdDistance: 5 }));
     return w;
   };
 
-  it('runs in, leaps, lands and only then stomps; never casts', async () => {
+  it('throws fireballs on the way in, then leaps, lands and only then stomps', async () => {
     const w = setup(40);
     let ticks = 0;
     while (w.stomps.startSlam.mock.calls.length === 0 && ticks++ < 20) await w.tick('bot');
+    expect(w.fireballs.castFireball).toHaveBeenCalled();
     expect(w.dist('bot', 'e')).toBeLessThan(18);
+    const casts = w.fireballs.castFireball.mock.calls.length;
     expect(w.all.get('bot')!.position.y).toBe(PLAYER_HEIGHT + 9);
     expect(w.stomps.stomp).not.toHaveBeenCalled();
 
@@ -381,7 +385,7 @@ describe('stomper bots', () => {
 
     await w.tick('bot');
     expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
-    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+    expect(w.fireballs.castFireball).toHaveBeenCalledTimes(casts); // none mid-slam
   });
 
   it('does not leap at someone out of reach', async () => {
@@ -389,6 +393,14 @@ describe('stomper bots', () => {
     await w.tick('bot');
     expect(w.stomps.startSlam).not.toHaveBeenCalled();
     expect(w.dist('bot', 'e')).toBeLessThan(40);
+  });
+
+  it('goes back to fireballs up close while the slam recharges', async () => {
+    const w = setup(10);
+    w.states.get('bot').lastSlamAt = Date.now();
+    await w.tick('bot');
+    expect(w.stomps.startSlam).not.toHaveBeenCalled();
+    expect(w.fireballs.castFireball).toHaveBeenCalledTimes(1);
   });
 
   it('finishes a slam even when hurt, but forgets one it died in', async () => {

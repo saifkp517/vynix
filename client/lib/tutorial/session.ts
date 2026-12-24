@@ -41,8 +41,6 @@ function emptyArena(): void {
 }
 
 export function enterTutorial(): TutorialSession {
-  // The lessons set the role; the player's own choice comes back after.
-  const role = usePlayerStore.getState().role;
   emptyArena();
   const { x, y, z } = standing(0, 0);
   useRoomStore.setState({ roomId: 'tutorial', spawnPoint: new Vector3(x, y, z) });
@@ -50,8 +48,6 @@ export function enterTutorial(): TutorialSession {
   const sim = new TutorialSim({
     username: usePlayerStore.getState().username,
     teleport: requestTeleport,
-    // Not setRole: nothing of the tutorial is remembered as the player's choice.
-    onRole: (next) => usePlayerStore.setState({ role: next }),
   });
   const runner = new TutorialRunner(sim, { touch: window.matchMedia('(pointer: coarse)').matches });
   const restoreSocket = setArenaSocket(sim);
@@ -64,7 +60,6 @@ export function enterTutorial(): TutorialSession {
       restoreSocket();
       emptyArena();
       stopAllSounds();
-      usePlayerStore.setState({ role });
       document.exitPointerLock?.();
     },
   };

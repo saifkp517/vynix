@@ -5,9 +5,7 @@
 // Frame loops read with getState(); HUD pieces use hooks.
 import { create } from 'zustand';
 
-import { usePlayerStore } from '@/hooks/usePlayerStore';
-import { STOMP_MANA_COST } from '../../shared/roles';
-import { FIREBALL_MANA_COST, MANA_MAX, orbLevelOf, type OrbLevel } from '../../shared/mana';
+import { MANA_MAX, orbLevelOf, type OrbLevel } from '../../shared/mana';
 
 interface ManaState {
   mana: number;
@@ -26,13 +24,13 @@ export const useManaStore = create<ManaState>((set) => ({
   reset: () => set({ mana: MANA_MAX }),
 }));
 
-/** What one use of our role's attack takes: a fireball, or a stomp. */
-export const attackCost = (): number =>
-  usePlayerStore.getState().role === 'stomper' ? STOMP_MANA_COST : FIREBALL_MANA_COST;
-export const canAffordAttack = (): boolean => useManaStore.getState().mana >= attackCost();
+/** Whether there is mana for an attack that costs `cost`. */
+export const canAfford = (cost: number): boolean => useManaStore.getState().mana >= cost;
+/** 0 with the mana for `cost`, up to 1 with none. */
+export const manaShortfall = (cost: number): number => Math.min(1, Math.max(0, 1 - useManaStore.getState().mana / cost));
 export const spendMana = (amount: number) => useManaStore.getState().spend(amount);
 
-// Other wizards' orb levels, from the server's 'orbLevel'. Only frame loops read them.
+// Other players' orb levels, from the server's 'orbLevel'. Only frame loops read them.
 const orbLevels = new Map<string, OrbLevel>();
 export const setOrbLevel = (id: string, level: OrbLevel) => void orbLevels.set(id, level);
 export const orbLevelFor = (id: string): OrbLevel => orbLevels.get(id) ?? 3;
@@ -46,7 +44,7 @@ export function signalNoMana() {
   navigator.vibrate?.(40);
 }
 
-/** For HUD pieces: false while we can't attack (out of mana). Re-renders when that flips. */
-export function useCanFire(): boolean {
-  return useManaStore((s) => s.mana >= attackCost());
+/** For HUD pieces: false while there isn't mana for `cost`. Re-renders when that flips. */
+export function useCanAfford(cost: number): boolean {
+  return useManaStore((s) => s.mana >= cost);
 }

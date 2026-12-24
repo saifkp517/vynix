@@ -172,7 +172,7 @@ shape) is the single most common way client and server silently stop talking to 
 | `potionTaken` | `{ spotId, playerId, type }` | room | `lib/potions`, pickup sound |
 | `playerEffect` | `{ id, effect: speed\|poison\|invincible\|poisoned, durationMs }` (0 ends it) | room | `lib/potions` → `potions/PotionAura.tsx`, `potions/PotionStatus.tsx` |
 | `poisonTick` | `{ id, damage }`: poison just hurt them | room | `lib/poisonNumbers` → `potions/PoisonNumbers.tsx` |
-| `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a wizard's mana looks |
+| `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a player's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
 | `abilityOnCooldown`                 | `{ remainingMs }`                                                     | caller only                     | (ability UI feedback)                                                                        |
 | `gameOver`                          | —                                                                      | room                            | `app/forest/[id]/page.tsx`                                                                 |
@@ -317,7 +317,7 @@ Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and
 
 - **Drops:** `tryKill` reads the victim's level (before the kill resets their streak) and `PotionsService.onDeath` scatters
   health boxes (`HEAL_AMOUNT` 25 each; there are no mana boxes) on the ground there, and clears the dead player's effects and poison. Drops expire after 20 s.
-- **Health stacks:** either role can go past 100 health: a health box is taken at any health, with no cap, and
+- **Health stacks:** anyone can go past 100 health: a health box is taken at any health, with no cap, and
   counts for its own `amount` (spilled boxes carry one; `PotionBox.amount`, absent = `HEAL_AMOUNT`).
   The stack is just `health` above 100: a direct hit subtracts 100 (times `LEVEL_DAMAGE`, so 300 at level 3), regeneration stops at 100
   and never lowers a stack. `PotionsService` keeps each player's peak health this life (`stacks`, with a life count so a pickup
@@ -332,26 +332,26 @@ Numbers are in `shared/potions.ts`. `PotionsService` owns the boxes, pickups and
   runs on the regen tick (`CombatService.tickPoison`), goes through shields, and sends the victim `healthRegen` rather than
   `hit`, so there is no impact flash. A poison kill goes to the last poisoner, with no kill-style bonus.
 
-### 5c-2. Roles
+### 5c-2. The two attacks
 
-`shared/roles.ts` holds the roles and the stomp's numbers. The menu (`CharacterStage`) keeps the choice in
-`usePlayerStore` and `localStorage`; the client sends `setRole` right before any request to join a match, and
-the role is stored with the Redis player on joining, so it can't change mid-match. A bot is a
-stomper with chance `BOT_STOMPER_CHANCE`; it runs in, leaps, lands a tick later and stomps through `StompService` like a player.
+Every player has both: the fireball (§5c, left click) and the slam (E; `shared/stomp.ts` has its numbers). They spend the
+same mana, 5 and 15, but each has its own cooldown. No fireball can be cast from the start of a slam to its landing, and
+a raised shield stops both. Bots throw fireballs, and slam whoever is within `BOT_STOMP_RANGE`: leap, land a tick later
+and stomp through `StompService` like a player. (Until December 2026 players chose one of two roles, wizard or stomper;
+replays from then still carry `role`, and draw the stomper's band.)
 
-- **wizard:** fireballs (§5c). **stomper:** no fireballs; `StompService` refuses wizards, `FireballService` refuses stompers.
-- **Distance bonus:** one multiplier for both roles, `distancePower` (`shared/distancePower.ts`): ×1 plus ×1 per 30 units
+- **Distance bonus:** one multiplier for both attacks, `distancePower` (`shared/distancePower.ts`): ×1 plus ×1 per 30 units
   covered, ×4 at most. It multiplies a stomp's damage by the drop, and a fireball's blast radius (on top of the caster's
   level) by the flight. A fireball's damage does not depend on the flight. The server sends its multiplier as `reach`
   in `fireballExploded`.
 - **Fireball damage** (`combat/explosion.ts`, times the level's): a direct hit does 100, a kill from full health; anyone else in the blast takes
   splash, 30 at the centre falling steeply (cubed) to 1 at the edge.
-- **Kill styles** (`shared/scoring.ts`): a wizard's direct-hit kill earns +100 (`directHit`), a splash kill no bonus. A
-  stomper's bonus grows with the drop: each multiplier level (×1 to ×4) has its own name and points (`STOMP_STYLES`). Sent
+- **Kill styles** (`shared/scoring.ts`): a fireball's direct-hit kill earns +100 (`directHit`), a splash kill no bonus. A
+  slam's bonus grows with the drop: each multiplier level (×1 to ×4) has its own name and points (`STOMP_STYLES`). Sent
   with the kill in `scored` and `playerDead` and shown by `ScorePopups`.
-- **Stomp:** fire makes the client send `slam { roomId }` and hop (airborne: hang while fire is held, 1.2 s at most),
+- **Stomp:** E makes the client send `slam { roomId }` and hop (airborne: hang while E is held, 1.2 s at most),
   then drop straight down. On landing it draws its own shockwave and sends `stomp { roomId }`. The server checks
-  role, cooldown, mana, death and shield, multiplies the damage by the drop between the positions it had at the two
+  cooldown, mana, death and shield, multiplies the damage by the drop between the positions it had at the two
   messages (`distancePower`), sends the room `stomped { id, point, radius, power }` and applies the damage with
   `CombatService.resolveExplosion`: straight-line falloff from the stomper to the edge, larger with streak level,
   through terrain and trunks, blocked by a shield that faces the stomper.

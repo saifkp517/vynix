@@ -26,8 +26,7 @@ import {
   STOMP_DAMAGE_EDGE,
   STOMP_MANA_COST,
   STOMP_RADIUS,
-  type Role,
-} from '../../../shared/roles';
+} from '../../../shared/stomp';
 import { CLIFF_YAW, TABLE_LAND_Y, YAW, atCliff, ground, onTableLand, standing, standingAtCliff, type Point } from './layout';
 import type { DummySpec, GameEvent, TutorialSim } from './sim';
 
@@ -62,10 +61,8 @@ export interface Start {
 export interface Lesson {
   id: string;
   title: string;
-  /** 'pick': the player chooses before it starts. */
-  role: Role | 'pick';
   /** How to do it, with the controls of a touch screen or of mouse and keyboard. */
-  text(touch: boolean, role: Role): string;
+  text(touch: boolean): string;
   objectives: Objective[];
   /** Where the player is put when it starts; null leaves them where they are. */
   start(sim: TutorialSim): Start | null;
@@ -91,6 +88,7 @@ const dummy = (name: string, east: number, south: number, extra: Partial<DummySp
 const times = (n: number): string => `x${Number(n.toFixed(1))}`;
 
 const fire = (touch: boolean) => (touch ? 'the fire button' : 'left click');
+const slam = (touch: boolean) => (touch ? 'the slam button' : 'E');
 
 /** Walking in the flat, in units. */
 const flat = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -139,7 +137,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'move',
     title: 'Move',
-    role: 'wizard',
     text: (touch) =>
       touch
         ? 'Left thumb moves. Drag on the right to look. The arrow button jumps.'
@@ -171,7 +168,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'direct',
     title: 'Direct hit',
-    role: 'wizard',
     text: (touch) =>
       `Aim at a dummy and press ${fire(touch)}. A direct hit does ${DIRECT_HIT_DAMAGE}: a kill from full health. Each cast costs ${FIREBALL_MANA_COST} mana, the blue bar.`,
     objectives: [{ key: 'direct', label: 'Direct-hit kills', need: 2 }],
@@ -187,7 +183,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'splash',
     title: 'Splash damage',
-    role: 'wizard',
     text: () =>
       `Aim at the ground beside a dummy. The blast does up to ${EXPLOSION_DAMAGE_CENTER} at its centre, fading to ${EXPLOSION_DAMAGE_EDGE} at the edge. The longer it flies, the wider it gets: +1x every ${DISTANCE_PER_POWER} units.`,
     objectives: [
@@ -213,9 +208,8 @@ export const LESSONS: Lesson[] = [
   {
     id: 'shield',
     title: 'Shield',
-    role: 'wizard',
     text: (touch) =>
-      `Hold ${touch ? 'the shield button' : 'right click'} and face the shooter. It only covers where you look and you can't cast behind it. Each block earns mana: ${SHIELD_HIT_MANA_GAIN} for a direct hit.`,
+      `Hold ${touch ? 'the shield button' : 'right click'} and face the shooter. It only covers where you look and you can't attack behind it. Each block earns mana: ${SHIELD_HIT_MANA_GAIN} for a direct hit.`,
     objectives: [{ key: 'block', label: 'Shots blocked', need: 3 }],
     start: FROM_THE_MIDDLE,
     mana: 40,
@@ -230,7 +224,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'potions',
     title: 'Potions',
-    role: 'wizard',
     text: () => 'Walk into a box to take it. They come one at a time.',
     objectives: [
       { key: 'heal', label: 'Heal up', need: 1 },
@@ -253,7 +246,7 @@ export const LESSONS: Lesson[] = [
         ctx.data.ticks = 0;
         if (step.type === 'heal') ctx.reach('heal', 1);
         // Sturdy enough to live through a direct hit and the poison after it.
-        if (step.type === 'poison') ctx.sim.spawnDummy(dummy('Sturdy dummy', 28, 0, { role: 'stomper', health: STURDY_HEALTH, respawnMs: 1500 }));
+        if (step.type === 'poison') ctx.sim.spawnDummy(dummy('Sturdy dummy', 28, 0, { health: STURDY_HEALTH, respawnMs: 1500 }));
         if (step.type === 'invincible') {
           ctx.sim.spawnDummy(dummy('Shooter', 30, 0, { respawnMs: 1500, script: { kind: 'shooter', everyMs: 1500, firstMs: 800 } }));
         }
@@ -293,10 +286,9 @@ export const LESSONS: Lesson[] = [
   },
   {
     id: 'stomp',
-    title: 'Stomp',
-    role: 'stomper',
+    title: 'Slam',
     text: (touch) =>
-      `You're a stomper now. Press ${fire(touch)} to slam: it reaches ${STOMP_RADIUS} units, ${STOMP_DAMAGE_CENTER[1]} damage up close down to ${STOMP_DAMAGE_EDGE[1]} at the edge, more the further you drop. Costs ${STOMP_MANA_COST} mana.`,
+      `Your other attack. Press ${slam(touch)} to slam the ground: it reaches ${STOMP_RADIUS} units, ${STOMP_DAMAGE_CENTER[1]} damage up close down to ${STOMP_DAMAGE_EDGE[1]} at the edge, more the further you drop. Costs ${STOMP_MANA_COST} mana, as much as ${STOMP_MANA_COST / FIREBALL_MANA_COST} fireballs.`,
     objectives: [{ key: 'all', label: 'Hit all three in one slam', need: 1 }],
     start: FROM_THE_MIDDLE,
     setup: (ctx) => {
@@ -318,7 +310,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'climb',
     title: 'Climb',
-    role: 'stomper',
     text: (touch) =>
       `Get up onto the table land. One jump is not enough: keep moving into the cliff and ${touch ? 'tap jump' : 'press Space'} again and again. Every jump gets you higher.`,
     objectives: [{ key: 'top', label: 'Climb to the top', need: 1 }],
@@ -333,9 +324,8 @@ export const LESSONS: Lesson[] = [
   {
     id: 'high-slam',
     title: 'High slam',
-    role: 'stomper',
     text: (touch) =>
-      `Drop height multiplies stomp damage: +1x every ${DISTANCE_PER_POWER} units, up to x${MAX_DISTANCE_POWER}. Jump off the cliff towards the dummies and press ${fire(touch)} in mid-air.`,
+      `Drop height multiplies slam damage: +1x every ${DISTANCE_PER_POWER} units, up to x${MAX_DISTANCE_POWER}. Jump off the cliff towards the dummies and press ${slam(touch)} in mid-air; hold it to hang there first.`,
     objectives: [
       { key: 'high', label: 'Slam a dummy from high up', need: 1 },
       { key: 'stack', label: 'Take the green box: health past 100', need: 1 },
@@ -389,7 +379,6 @@ export const LESSONS: Lesson[] = [
   {
     id: 'levels',
     title: 'Levels',
-    role: 'wizard',
     text: () =>
       `Kills without dying level you up: level 2 at ${LEVEL_2_STREAK}, level 3 at ${LEVEL_3_STREAK}. Level 3 means ${times(LEVEL_DAMAGE[3])} damage (a direct hit does ${DIRECT_HIT_DAMAGE * LEVEL_DAMAGE[3]}), ${times(LEVEL_BLAST_RADIUS[3] / LEVEL_BLAST_RADIUS[1])} blast and ${times(LEVEL_REGEN[3])} healing. Dying drops you back to 1.`,
     objectives: [
@@ -411,11 +400,8 @@ export const LESSONS: Lesson[] = [
   {
     id: 'final',
     title: 'Final fight',
-    role: 'pick',
-    text: (touch, role) =>
-      role === 'stomper'
-        ? 'Get close and slam. This time you can die: the fight just starts over.'
-        : `Hit it with ${fire(touch)} and use your shield. This time you can die: the fight just starts over.`,
+    text: (touch) =>
+      `Fireballs from afar (${fire(touch)}), a slam up close (${slam(touch)}), and your shield. This time you can die: the fight just starts over.`,
     objectives: [{ key: 'win', label: 'Beat your opponent', need: 1 }],
     start: FROM_THE_MIDDLE,
     lethal: true,

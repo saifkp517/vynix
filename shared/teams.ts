@@ -1,7 +1,7 @@
 // Teams, shared by the server (rules) and the client (lobby, looks, scores).
 // Only matches played in teams have them; everywhere else nobody has a team.
 //
-// Self-contained (no imports), like shared/roles.ts.
+// Self-contained (no imports), like shared/stomp.ts.
 
 export const TEAMS = ['blue', 'orange'] as const;
 export type Team = (typeof TEAMS)[number];

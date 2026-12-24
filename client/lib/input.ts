@@ -12,6 +12,8 @@ interface InputState {
   look: { dx: number; dy: number };
   fire: boolean;
   firePressed: boolean;
+  slam: boolean;
+  slamPressed: boolean;
   shield: boolean;
   jump: boolean;
   uiBlocked: boolean;
@@ -28,6 +30,8 @@ const state: InputState = {
   look: { dx: 0, dy: 0 },
   fire: false,
   firePressed: false,
+  slam: false,
+  slamPressed: false,
   shield: false,
   jump: false,
   uiBlocked: false,
@@ -61,6 +65,7 @@ function clearTransient() {
   state.look.dy = 0;
   state.jump = false;
   state.firePressed = false;
+  state.slamPressed = false;
 }
 
 /** Analog move in [-1, 1]; x = right, y = forward. Length is capped at 1. */
@@ -123,6 +128,19 @@ export function consumeFirePress() {
   return was && enabled();
 }
 
+export function setSlam(held: boolean) {
+  if (held && !state.slam) state.slamPressed = true;
+  state.slam = held;
+}
+export const isSlamHeld = () => enabled() && state.slam;
+
+/** True once per press, even one released before the next frame. */
+export function consumeSlamPress() {
+  const was = state.slamPressed;
+  state.slamPressed = false;
+  return was && enabled();
+}
+
 export function setShield(held: boolean) {
   state.shield = held;
 }
@@ -143,6 +161,7 @@ export function resetInput() {
   state.keyMove.x = state.keyMove.y = 0;
   state.touchMove.x = state.touchMove.y = 0;
   state.fire = false;
+  state.slam = false;
   state.shield = false;
   state.uiBlocked = false;
   state.dead = false;

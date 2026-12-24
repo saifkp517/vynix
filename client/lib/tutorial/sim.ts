@@ -46,8 +46,7 @@ import {
   STOMP_MANA_COST,
   STOMP_RADIUS,
   stompDamage,
-  type Role,
-} from '../../../shared/roles';
+} from '../../../shared/stomp';
 import { killBonuses, pointsFor, stompStyle, type KillStyle, type ScoreReason } from '../../../shared/scoring';
 import { terrainHeight } from '../../../shared/terrain';
 import { bodyEntry, firstBlocker, type Cover } from './cover';
@@ -97,8 +96,6 @@ export interface DummySpec {
   /** Where on the map (see layout.ground). */
   x: number;
   z: number;
-  /** Looks only: a dummy never slams. */
-  role?: Role;
   health?: number;
   script?: DummyScript;
   /** Comes back this long after dying. */
@@ -148,7 +145,6 @@ export interface PlayerState {
   velocity: Point;
   /** The camera's direction. */
   facing: Point;
-  role: Role;
   health: number;
   mana: number;
   shieldUp: boolean;
@@ -164,8 +160,6 @@ export interface SimOptions {
   username?: string;
   /** Stands the player somewhere, looking along `yaw`. */
   teleport?: (to: Point & { yaw: number }) => void;
-  /** The role changed. */
-  onRole?: (role: Role) => void;
 }
 
 type Handler = (...args: never[]) => void;
@@ -246,7 +240,6 @@ export class TutorialSim {
       position: standing(0, 0),
       velocity: copy(ZERO),
       facing: { x: 1, y: 0, z: 0 },
-      role: 'wizard',
       health: MAX_HEALTH,
       mana: MANA_MAX,
       shieldUp: false,
@@ -358,7 +351,7 @@ export class TutorialSim {
   // ── Setting a lesson up ────────────────────────────────────────────────────
 
   /** Clears the field and gives the player a fresh start. */
-  reset({ role, health = MAX_HEALTH, mana = MANA_MAX }: { role: Role; health?: number; mana?: number }): void {
+  reset({ health = MAX_HEALTH, mana = MANA_MAX }: { health?: number; mana?: number } = {}): void {
     this.happened = []; // the last lesson's
     this.clearDummies();
     this.clearBoxes();
@@ -370,21 +363,11 @@ export class TutorialSim {
     for (const effect of Object.keys(this.effects)) this.send('playerEffect', { id: PLAYER_ID, effect, durationMs: 0 });
     this.effects = {};
     this.setStreak(0);
-    this.setRole(role);
     if (this.player.isDead) this.standUp(this.player.position);
     this.setHealth(health);
     this.player.mana = mana;
     this.manaAt = this.now();
     this.sendMana();
-  }
-
-  setRole(role: Role): void {
-    this.options.onRole?.(role);
-    if (this.player.role === role) return;
-    this.player.role = role;
-    // The roster's entry is replaced, so the scoreboard shows the new role.
-    this.send('playerDisconnected', PLAYER_ID);
-    this.send('playerJoined', this.selfEntry());
   }
 
   setHealth(health: number): void {
@@ -420,7 +403,6 @@ export class TutorialSim {
     this.send('playerJoined', {
       ...this.movement(dummy),
       username: spec.name,
-      role: spec.role ?? 'wizard',
       health: dummy.health,
       kills: 0,
       deaths: 0,
@@ -467,7 +449,6 @@ export class TutorialSim {
     return {
       id: PLAYER_ID,
       username: this.username,
-      role: p.role,
       health: p.health,
       position: copy(p.position),
       velocity: copy(ZERO),
@@ -597,7 +578,7 @@ export class TutorialSim {
   private castFireball(origin: Point, direction: Point, clientId: string): void {
     const p = this.player;
     const now = this.now();
-    if (p.isDead || p.shieldUp || p.role === 'stomper') return;
+    if (p.isDead || p.shieldUp) return;
     if (now - this.lastCastAt < FIREBALL_COOLDOWN_MS - COOLDOWN_SLACK_MS) return;
     const length = Math.hypot(direction.x, direction.y, direction.z);
     if (length < 1e-4 || !this.spendMana(FIREBALL_MANA_COST)) return;
@@ -731,7 +712,7 @@ export class TutorialSim {
     this.slam = null; // each start counts for one landing
     const p = this.player;
     const now = this.now();
-    if (p.role !== 'stomper' || p.isDead || p.shieldUp) return;
+    if (p.isDead || p.shieldUp) return;
     if (now - this.lastStompAt < STOMP_COOLDOWN_MS - COOLDOWN_SLACK_MS) return;
     if (!this.spendMana(STOMP_MANA_COST)) return;
     this.lastStompAt = now;

@@ -1,17 +1,9 @@
-// Player roles, picked in the menu, shared by the server (rules) and the client
-// (menu, prediction, looks). A role decides what the fire button does; health,
-// movement, shield and mana regeneration are the same for everyone.
-//
-//   wizard   throws fireballs (shared/fireball.ts)
-//   stomper  slams the ground: everyone around takes damage, the closest the most
+// The slam, shared by the server (rules) and the client (prediction, looks).
+// Everyone has it, next to the fireball (shared/fireball.ts): a leap that comes
+// down on the ground and hurts everyone around, the closest the most. Both
+// attacks spend the same mana (shared/mana.ts) but recharge separately.
 //
 // Self-contained (no imports), like shared/levels.ts.
-
-export const ROLES = ['wizard', 'stomper'] as const;
-export type Role = (typeof ROLES)[number];
-export const DEFAULT_ROLE: Role = 'wizard';
-
-export const isRole = (v: unknown): v is Role => ROLES.includes(v as Role);
 
 /** How far a stomp reaches at level 1. A fireball's blast reaches 9. */
 export const STOMP_RADIUS = 24;

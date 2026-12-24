@@ -125,7 +125,7 @@ export class FireballService implements OnModuleDestroy {
 
   /**
    * Accepts or rejects a cast. Returns the new fireball's id, or null if it
-   * was refused (cooldown, not enough mana, wrong role, dead or shielded caster, malformed input).
+   * was refused (cooldown, not enough mana, dead or shielded caster, malformed input).
    */
   async castFireball(
     caster: ShooterIdentity,
@@ -142,7 +142,7 @@ export class FireballService implements OnModuleDestroy {
     }
 
     const player = await this.playersService.getPlayerFromRoom(request.roomId, caster.id);
-    if (!player || player.role === 'stomper' || player.isDead || player.shieldUp) return null;
+    if (!player || player.isDead || player.shieldUp) return null;
 
     const direction = new Vector3(request.direction.x, request.direction.y, request.direction.z);
     if (direction.lengthSq() < 1e-8) return null;

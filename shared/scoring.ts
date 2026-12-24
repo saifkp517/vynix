@@ -8,8 +8,8 @@ export const POINTS = {
   assist: 50,
   kingslayer: 100,
   level3: 150,
-  // How the kill was made. A wizard earns it for striking the victim with the fireball itself,
-  // not the blast; a stomper earns more for dropping farther (STOMP_STYLES).
+  // How the kill was made. A fireball earns it for striking the victim itself,
+  // not with the blast; a slam earns more for dropping farther (STOMP_STYLES).
   directHit: 100,
   groundPounder: 25,
   skyDrop: 50,
@@ -21,7 +21,7 @@ export type ScoreReason = keyof typeof POINTS;
 
 /**
  * One per level of the distance multiplier (distancePower: x1, x2, x3, x4, so from 0, 30, 60
- * and 90 units): how far a stomper's slam dropped.
+ * and 90 units): how far a slam dropped.
  */
 export const STOMP_STYLES = ['groundPounder', 'skyDrop', 'meteor', 'earthshatter'] as const satisfies readonly ScoreReason[];
 export type KillStyle = 'directHit' | (typeof STOMP_STYLES)[number];
@@ -88,7 +88,7 @@ export function pickKing(
 export function killBonuses(opts: {
   king: boolean;
   victimLevel: number;
-  /** How it was made; null for a wizard's splash or poison. */
+  /** How it was made; null for a fireball's splash or poison. */
   style: KillStyle | null;
 }): KillBonus[] {
   const out: KillBonus[] = [];

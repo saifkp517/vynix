@@ -107,10 +107,10 @@ function world() {
 
 const dummyAt = (east: number, south: number, extra: object = {}) => ({ name: 'Dummy', ...ground(east, south), ...extra });
 
-/** A wizard (or stomper) in the middle of the field. */
-function field(role: 'wizard' | 'stomper' = 'wizard') {
+/** A player in the middle of the field. */
+function field() {
   const w = world();
-  w.sim.reset({ role });
+  w.sim.reset();
   w.move(standing(0, 0));
   w.wait(50);
   return w;
@@ -151,7 +151,7 @@ describe('tutorial simulation', () => {
 
   it('blocks a shot from the front, gives mana for it, and not one from behind', () => {
     const w = field();
-    w.sim.reset({ role: 'wizard', mana: 40 });
+    w.sim.reset({ mana: 40 });
     w.sim.refillMana = false;
     const shooter = w.sim.spawnDummy(dummyAt(30, 0, { script: { kind: 'shooter', everyMs: 3000, firstMs: 100 } }));
     w.face(shooter.position);
@@ -215,7 +215,7 @@ describe('tutorial simulation', () => {
   });
 
   it('stomps harder up close and from higher up', () => {
-    const w = field('stomper');
+    const w = field();
     const spawn = () => [6, 14, 21].map((east) => w.sim.spawnDummy(dummyAt(east, 0, { health: 1000 })));
     spawn();
     w.slam();
@@ -235,14 +235,24 @@ describe('tutorial simulation', () => {
     expect(Math.max(...high.hits.map((h) => h.damage))).toBeGreaterThan(Math.max(...byDistance) * 1.9);
   });
 
-  it('stacks health past 100 for wizard and stomper alike', () => {
+  it('has both attacks, on one mana bar', () => {
+    const w = field();
+    w.sim.refillMana = false;
+    w.slam();
+    w.shootAt(w.sim.spawnDummy(dummyAt(24, -8)));
+    w.wait(50); // events arrive on the next tick
+    expect(w.of('stomp')).toHaveLength(1);
+    expect(w.told('fireballSpawned')).toHaveLength(1);
+    expect(w.sim.player.mana).toBeCloseTo(80, 0);
+  });
+
+  it('stacks health past 100 with every box', () => {
     const w = field();
     w.sim.spawnBox('heal', ...spot(0, 0));
     w.wait(50);
     expect(w.sim.boxes).toHaveLength(0);
     expect(w.sim.player.health).toBe(125);
 
-    w.sim.setRole('stomper');
     w.sim.spawnBox('heal', ...spot(0, 0));
     w.wait(50);
     expect(w.sim.player.health).toBe(150);
@@ -257,7 +267,7 @@ describe('tutorial simulation', () => {
     }
     expect(w.told('playerLevel').map((l) => l.level)).toEqual([2, 3]);
 
-    // A level 3 wizard's direct hit does 300.
+    // A level 3 player's direct hit does 300.
     const sturdy = w.sim.spawnDummy(dummyAt(20, 0, { health: 1000 }));
     w.shootAt(sturdy);
     w.wait(1000);
@@ -432,7 +442,6 @@ describe('tutorial lessons', () => {
       }
     },
     final: (w, runner) => {
-      runner.choose('wizard');
       w.wait(100);
       for (let i = 0; i < 20 && runner.getSnapshot().phase === 'playing'; i++) {
         const foe = w.sim.dummies[0];
@@ -485,11 +494,10 @@ describe('tutorial lessons', () => {
     expect(runner.getSnapshot()).toMatchObject({ phase: 'playing', index: 0 });
   });
 
-  it('can be won as a stomper too', () => {
+  it('can be won with slams too', () => {
     const w = world();
     const runner = w.run();
     while (runner.getSnapshot().id !== 'final') runner.skip();
-    runner.choose('stomper');
     w.wait(100);
     for (let i = 0; i < 6 && runner.getSnapshot().phase === 'playing'; i++) {
       const foe = w.sim.dummies[0];
@@ -505,7 +513,6 @@ describe('tutorial lessons', () => {
     const w = world();
     const runner = w.run();
     while (runner.getSnapshot().id !== 'final') runner.skip();
-    runner.choose('wizard');
     w.wait(100);
     const first = w.sim.dummies[0].id;
     w.move(standing(24, -10));
@@ -522,7 +529,7 @@ describe('tutorial lessons', () => {
 
   it('has something to show for every lesson on touch and on mouse', () => {
     for (const lesson of LESSONS) {
-      for (const touch of [true, false]) expect(lesson.text(touch, 'wizard')).not.toMatch(/undefined|NaN/);
+      for (const touch of [true, false]) expect(lesson.text(touch)).not.toMatch(/undefined|NaN/);
     }
   });
 });

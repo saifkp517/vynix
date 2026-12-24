@@ -9,6 +9,7 @@ import {
   setFire,
   setKeyMove,
   setShield,
+  setSlam,
 } from '@/lib/input';
 import { getMouseSensitivity } from '@/lib/controlSettings';
 
@@ -27,6 +28,7 @@ export function usePlayerInput() {
         case 'KeyS': keys.backward = down; break;
         case 'KeyA': keys.left = down; break;
         case 'KeyD': keys.right = down; break;
+        case 'KeyE': setSlam(down); return;
         default: return;
       }
       syncMove();

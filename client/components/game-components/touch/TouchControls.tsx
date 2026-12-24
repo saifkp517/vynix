@@ -14,10 +14,13 @@ import {
   pressJump,
   setFire,
   setShield,
+  setSlam,
   setTouchMove,
 } from '@/lib/input';
-import { useCanFire } from '@/lib/mana';
-import { usePlayerStore } from '@/hooks/usePlayerStore';
+import { useCanAfford } from '@/lib/mana';
+import { slamCooldownRemaining } from '@/lib/stomps';
+import { FIREBALL_MANA_COST } from '../../../../shared/mana';
+import { STOMP_MANA_COST } from '../../../../shared/stomp';
 import { CastCooldownRing } from '../hud/CastCooldownRing';
 import { getTouchSensitivity } from '@/lib/controlSettings';
 import { fullscreenSupported, isFullscreen, requestGameFullscreen, toggleGameFullscreen } from '@/lib/fullscreen';
@@ -54,8 +57,8 @@ const TouchControls: React.FC = () => {
 
   const [firing, setFiring] = useState(false);
   const [shielding, setShielding] = useState(false);
-  const canFire = useCanFire();
-  const stomper = usePlayerStore((s) => s.role === 'stomper');
+  const canFire = useCanAfford(FIREBALL_MANA_COST);
+  const canSlam = useCanAfford(STOMP_MANA_COST);
   const firePointer = useRef<number | null>(null);
   const fireLast = useRef<Point>({ x: 0, y: 0 });
 
@@ -179,6 +182,30 @@ const TouchControls: React.FC = () => {
     setShielding(false);
   };
 
+  const [slamming, setSlamming] = useState(false);
+  const slamPointer = useRef<number | null>(null);
+  const slamLast = useRef<Point>({ x: 0, y: 0 });
+  const slamDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    onFirstTouch();
+    if (slamPointer.current !== null) return;
+    slamPointer.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    slamLast.current = { x: e.clientX, y: e.clientY };
+    setSlam(true);
+    setSlamming(true);
+  };
+  // Held in mid-air it hangs, long enough to want to look around.
+  const slamMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId === slamPointer.current) dragLook(e, slamLast);
+  };
+  const slamUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== slamPointer.current) return;
+    slamPointer.current = null;
+    setSlam(false);
+    setSlamming(false);
+  };
+
   const tap = (action: () => void) => ({
     onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
       e.stopPropagation();
@@ -251,17 +278,17 @@ const TouchControls: React.FC = () => {
         </div>
       )}
 
-      {/* Right-edge buttons (bottom to top: fire, shield beside it, jump) */}
+      {/* Right-edge buttons (fire in the corner, shield beside it, jump above it, slam between those two) */}
       <div
         onPointerDown={fireDown}
         onPointerMove={fireMove}
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
-        aria-label={stomper ? 'Stomp' : 'Fire'}
+        aria-label="Fire"
         className={`${BTN} transition-opacity ${shielding || !canFire ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
-        {stomper ? <Footprints size={34} /> : <Flame size={34} />}
+        <Flame size={34} />
         {/* Can't cast while the shield is up: dim the button and strike it through */}
         {(shielding || !canFire) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
         {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}
@@ -277,6 +304,19 @@ const TouchControls: React.FC = () => {
         style={{ width: 68, height: 68, right: `calc(${edge} + 96px)`, bottom }}
       >
         <Shield size={28} />
+      </div>
+      <div
+        onPointerDown={slamDown}
+        onPointerMove={slamMove}
+        onPointerUp={slamUp}
+        onPointerCancel={slamUp}
+        aria-label="Slam"
+        className={`${BTN} transition-opacity ${shielding || !canSlam ? 'opacity-35 grayscale bg-white/10 border-white/30' : slamming ? 'bg-amber-500/60 border-amber-300' : 'bg-amber-500/30 border-amber-300/60'}`}
+        style={{ width: 68, height: 68, right: `calc(${edge} + 80px)`, bottom: `calc(${bottom} + 84px)` }}
+      >
+        <Footprints size={28} />
+        {(shielding || !canSlam) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
+        <CastCooldownRing remaining={slamCooldownRemaining} size={80} stroke={4} style={{ position: 'absolute', left: -7, top: -7 }} />
       </div>
       <div
         {...tap(pressJump)}

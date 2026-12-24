@@ -9,7 +9,7 @@ import {
   STOMP_MANA_COST,
   STOMP_RADIUS,
   stompDamage,
-} from '../../../../shared/roles';
+} from '../../../../shared/stomp';
 import { stompStyle } from '../../../../shared/scoring';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
@@ -23,7 +23,7 @@ export const STOMP_COOLDOWN_SLACK_MS = 60;
 const SLAM_MAX_MS = 5000;
 
 /**
- * The stomper's attack. The client says when its slam starts and when it lands;
+ * The slam, everyone's second attack. The client says when its slam starts and when it lands;
  * how far it dropped (which multiplies the damage), where it lands and who is hit
  * are decided here, from the positions the server has.
  */
@@ -40,7 +40,7 @@ export class StompService {
     private readonly manaService: ManaService,
   ) {}
 
-  /** Forget a stomper's cooldown (they left). */
+  /** Forget a player's cooldown (they left). */
   forgetPlayer(playerId: string): void {
     this.lastStompAt.delete(playerId);
     this.slams.delete(playerId);
@@ -52,7 +52,7 @@ export class StompService {
     if (from) this.slams.set(playerId, { y: from.y, at: now });
   }
 
-  /** False if refused: wrong role, cooldown, not enough mana, dead or shielded. */
+  /** False if refused: cooldown, not enough mana, dead or shielded. */
   async stomp(roomId: string, stomper: ShooterIdentity, server: Server, now = Date.now()): Promise<boolean> {
     const slam = this.slams.get(stomper.id);
     this.slams.delete(stomper.id); // each start counts for one landing
@@ -60,7 +60,7 @@ export class StompService {
 
     const players = await this.playersService.getAllPlayersFromRoom(roomId);
     const self = players[stomper.id];
-    if (!self || self.role !== 'stomper' || self.isDead || self.shieldUp) return false;
+    if (!self || self.isDead || self.shieldUp) return false;
 
     // Checked again: another stomp may have landed while we awaited the players.
     // A refused spend tells the client its real mana.

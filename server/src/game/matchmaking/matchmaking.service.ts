@@ -5,7 +5,6 @@ import { RedisService } from '../redis/redis.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { Player } from '../players/players.types';
-import { DEFAULT_ROLE, type Role } from '../../../../shared/roles';
 import { ROOM_MODES, type RoomMode, type Team } from '../../../../shared/teams';
 
 /** One pool per mode, so nobody is put in a match they didn't pick. */
@@ -55,7 +54,6 @@ export class MatchmakingService {
     username: string,
     roomId: string,
     accountId?: number,
-    role: Role = DEFAULT_ROLE,
     team?: Team,
   ): Promise<{ player: Player; spawnPoint: Vector3 }> {
     const spawnPoint = team
@@ -70,7 +68,6 @@ export class MatchmakingService {
       cameraDirection: new Vector3(0, 0, 0),
       username,
       accountId,
-      role,
       team,
       isDead: false,
       kills: 0,

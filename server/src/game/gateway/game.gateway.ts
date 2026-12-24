@@ -33,7 +33,6 @@ import { StatsService } from '../../stats/stats.service';
 import { ReplaysService } from '../../stats/replays.service';
 import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
 import { BOT_FILL_TARGET } from '../bots/bots.constants';
-import { DEFAULT_ROLE, isRole } from '../../../../shared/roles';
 
 const QUICK_MATCH_MS = 10 * 60_000;
 const RADAR_MS = 1000;
@@ -255,13 +254,6 @@ export class GameGateway
 
     // ─────────────────────── MATCHMAKING ───────────────────────
 
-    // Sent just before any request that joins a room. It takes effect on joining,
-    // so nobody changes role in the middle of a match.
-    @SubscribeMessage('setRole')
-    handleSetRole(@ConnectedSocket() socket: PlayerSocket, @MessageBody() role: unknown) {
-        if (isRole(role)) socket.role = role;
-    }
-
     @SubscribeMessage('requestMatchmaking')
     async handleRequestMatchmaking(
         @ConnectedSocket() socket: PlayerSocket,
@@ -384,13 +376,13 @@ export class GameGateway
         );
     }
 
-    // A stomper's slam begins: how far it drops from here multiplies its damage.
+    // A slam begins: how far it drops from here multiplies its damage.
     @SubscribeMessage('slam')
     handleSlam(@ConnectedSocket() socket: PlayerSocket, @MessageBody() payload: { roomId: string }) {
         if (this.matchOf(socket, payload?.roomId)) this.stompService.startSlam(socket.id);
     }
 
-    // A stomper's slam landed. Role, cooldown, mana and position are StompService's to check.
+    // A slam landed. Cooldown, mana and position are StompService's to check.
     @SubscribeMessage('stomp')
     async handleStomp(
         @ConnectedSocket() socket: PlayerSocket,
@@ -677,7 +669,6 @@ export class GameGateway
             socket.username,
             roomId,
             socket.accountId,
-            socket.role,
             team,
         );
 
@@ -714,7 +705,6 @@ export class GameGateway
         socket.to(roomId).emit('playerJoined', {
             id: socket.id,
             username: socket.username,
-            role: socket.role ?? DEFAULT_ROLE,
             team,
             position: spawnPoint,
             velocity: new Vector3(0, 0, 0),

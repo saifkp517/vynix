@@ -1,6 +1,5 @@
 // Takes the player through the lessons: sets each one up, counts its goals and
 // moves on. The page drives tick() once a frame and draws getSnapshot().
-import type { Role } from '../../../shared/roles';
 import type { Point } from './layout';
 import { LESSONS, type Lesson, type LessonContext } from './lessons';
 import type { TutorialSim } from './sim';
@@ -11,8 +10,6 @@ export const NEXT_AFTER_MS = 2000;
 export type Phase =
   /** Not started yet. */
   | 'idle'
-  /** Waiting for the player to pick a role. */
-  | 'pick'
   | 'playing'
   /** Every goal met; the next lesson is about to start. */
   | 'done'
@@ -49,7 +46,6 @@ export class TutorialRunner {
 
   private index = 0;
   private phase: Phase = 'idle';
-  private role: Role = 'wizard';
   private counts: Record<string, number> = {};
   private note = '';
   private data: Record<string, number> = {};
@@ -111,14 +107,6 @@ export class TutorialRunner {
     if (this.phase !== 'idle' && this.phase !== 'end') this.open(this.index + 1);
   }
 
-  /** The answer to 'pick'. */
-  choose(role: Role): void {
-    if (this.phase !== 'pick') return;
-    this.role = role;
-    this.begin();
-    this.publish();
-  }
-
   replay(): void {
     this.open(0);
   }
@@ -150,14 +138,7 @@ export class TutorialRunner {
       this.sim.clearBoxes();
     } else {
       this.index = index;
-      if (this.lesson.role === 'pick') {
-        this.phase = 'pick';
-        this.sim.clearDummies();
-        this.sim.clearBoxes();
-      } else {
-        this.role = this.lesson.role;
-        this.begin();
-      }
+      this.begin();
     }
     this.publish();
   }
@@ -172,7 +153,7 @@ export class TutorialRunner {
     for (const key of Object.keys(this.data)) delete this.data[key];
     const sim = this.sim;
     const start = lesson.start(sim); // read before reset moves anything
-    sim.reset({ role: this.role, health: lesson.health, mana: lesson.mana });
+    sim.reset({ health: lesson.health, mana: lesson.mana });
     sim.minHealth = lesson.lethal ? 0 : 1;
     sim.refillMana = lesson.refillMana ?? true;
     if (start) sim.place(start.position, start.yaw);
@@ -206,7 +187,7 @@ export class TutorialRunner {
       total: this.lessons.length,
       id: lesson.id,
       title: lesson.title,
-      text: lesson.text(this.touch, this.role),
+      text: lesson.text(this.touch),
       objectives: lesson.objectives.map((o) => ({ key: o.key, label: o.label, need: o.need, have: this.counts[o.key] ?? 0 })),
       note: this.note,
     };

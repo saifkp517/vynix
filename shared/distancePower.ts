@@ -1,5 +1,5 @@
-// The distance bonus, the same for both roles: a stomper's damage is multiplied by
-// how far the slam dropped, a wizard's blast radius by how far the fireball flew.
+// The distance bonus, the same for both attacks: a slam's damage is multiplied by
+// how far it dropped, a fireball's blast radius by how far it flew.
 //
 // Self-contained (no imports), like shared/levels.ts.
 

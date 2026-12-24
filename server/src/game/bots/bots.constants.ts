@@ -41,7 +41,8 @@ export const BOT_ENGAGEMENT_RADIUS_MAX = 104;
 // While locked on a target, a bot holds position once within this distance
 // instead of closing to melee range — but keeps chasing if the target
 // moves back out past it, so a fleeing target is never let go.
-export const BOT_HOLD_DISTANCE_MIN = 12;
+// The nearer ones end up within BOT_STOMP_RANGE, so they slam too.
+export const BOT_HOLD_DISTANCE_MIN = 6;
 export const BOT_HOLD_DISTANCE_MAX = 18;
 
 // Delay between acquiring a target and firing the first shot at it, so bots
@@ -57,16 +58,13 @@ export const BOT_REACTION_DELAY_MAX_MS = 600;
 // shorter), so a room of bots does not all cast on the same beat.
 export const BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS = 300;
 
-// ── Stomper bots ──
-// Chance of a new bot being a stomper instead of a wizard. Fixed until the match ends.
-export const BOT_STOMPER_CHANCE = 0.4;
-
-// A stomper runs in to this distance (instead of BOT_HOLD_DISTANCE_*)...
-export const BOT_STOMPER_HOLD_DISTANCE_MIN = 3;
-export const BOT_STOMPER_HOLD_DISTANCE_MAX = 7;
-// ...and leaps as soon as its target is this close. A stomp reaches 24 (STOMP_RADIUS),
-// but the edge barely hurts.
+// ── Slams ──
+// A bot slams as soon as its target is this close (and throws fireballs otherwise).
+// A stomp reaches 24 (STOMP_RADIUS), but the edge barely hurts.
 export const BOT_STOMP_RANGE = 14;
+
+// Each bot waits up to this much longer than the cooldown between slams, fixed at spawn.
+export const BOT_SLAM_COOLDOWN_EXTRA_MAX_MS = 1500;
 
 // How high it leaps: a player's jump, so its slam hits about 1.3x (distancePower).
 // Leap, fall and stomp take one BOT_TICK_MS each, so there is half a second to get away.

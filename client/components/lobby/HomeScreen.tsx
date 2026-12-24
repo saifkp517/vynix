@@ -36,8 +36,6 @@ export function HomeScreen({
   onCancel: () => void;
   onPrivateMatch: () => void;
 }) {
-  const role = usePlayerStore((s) => s.role);
-  const setRole = usePlayerStore((s) => s.setRole);
   const mode = usePlayerStore((s) => s.mode);
   const setMode = usePlayerStore((s) => s.setMode);
 
@@ -88,7 +86,7 @@ export function HomeScreen({
         </>
       }
     >
-      <CharacterStage role={role} onChange={setRole} disabled={searching} />
+      <CharacterStage />
     </Screen>
   );
 }

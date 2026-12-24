@@ -1,5 +1,5 @@
 // Mana, shared by the server (rules) and the client (HUD, local gating).
-// One bar per player. Fireballs spend it; a raised shield is
+// One bar per player. Fireballs and slams (shared/stomp.ts) spend it; a raised shield is
 // free to hold but each blast it blocks drains it, and at 0 the shield breaks.
 //
 // Self-contained (no imports), like shared/levels.ts.
@@ -25,7 +25,7 @@ export const SHIELD_REFERENCE_DAMAGE = 100;
 
 export const MANA_COLOR = '#3b82f6';
 
-/** What everyone can see of a wizard's mana, as the look of their orb: 0 gone (can't cast) to 3 bright. */
+/** What everyone can see of a player's mana, as the look of their orb: 0 gone (can't cast) to 3 bright. */
 export type OrbLevel = 0 | 1 | 2 | 3;
 export const ORB_MEDIUM_FROM = 35;
 export const ORB_BRIGHT_FROM = 70;

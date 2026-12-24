@@ -60,11 +60,11 @@ FSM as real players) is a supporting differentiator.
   directly, but it bounds how many "live players online" style numbers can ever be real.
 - Grenades and the sniper-scope FOV zoom are client-only: grenades are not visible to or
   damaging for other players today. Do not imply grenade multiplayer.
-- **Roles**, picked in the menu: Wizard (fireballs, the default; a direct hit does 100 (a kill from normal health) from any distance and 300 at level 3, splash very little; the blast widens with distance flown) and Stomper (slams the ground; hits everyone in a
-  wide circle, the closest hardest). Bots are either.
+- **Two attacks**, both for everyone (no roles): the fireball (a direct hit does 100, a kill from normal health, from any distance and 300 at level 3; splash very little; the blast widens with distance flown)
+  and the slam (hits everyone in a wide circle, the closest hardest, more the farther you drop). They share one mana bar: 5 for a fireball, 15 for a slam. Bots use both.
 - **Potions**, drawn as spinning, hovering boxes with a soft glow in their colour; coming within 8 units pulls it in fast, like a magnet. A death drops health (green)
-  boxes, +25 each, more for a higher-level victim; they vanish after 20 s. **Everyone stacks health**: wizards and stompers take every health box, with no limit,
-  and each extra hundred shows as a dot above their bar (above 5, one dot and "x7"), for everyone to see. A direct hit takes 100 (300 from a level 3 wizard), so a stack is a
+  boxes, +25 each, more for a higher-level victim; they vanish after 20 s. **Everyone stacks health**: players take every health box, with no limit,
+  and each extra hundred shows as a dot above their bar (above 5, one dot and "x7"), for everyone to see. A direct hit takes 100 (300 from a level 3 player), so a stack is a
   string of extra lives. When a player with a stack dies, a quarter of the biggest stack they had spills as extra, bigger boxes (at most 8); the rest is gone, so health stays scarce.
   There are no mana boxes (mana refills by itself and from shield blocks). Map boxes give
   10 s of speed (yellow), poisoning attacks (purple; the damage rises as numbers from the victim, seen from any distance) or immunity to damage (red). Bots use them by the same rules.

@@ -17,7 +17,7 @@ import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
 import TutorialWorld from '@/components/tutorial/TutorialWorld';
-import { EndScreen, GoalPanel, RoleChoice } from '@/components/tutorial/TutorialPanel';
+import { EndScreen, GoalPanel } from '@/components/tutorial/TutorialPanel';
 import { requestGameFullscreen } from '@/lib/fullscreen';
 import { buildCover } from '@/lib/tutorial/cover';
 import { markTutorialSeen, requestFindMatch } from '@/lib/tutorial/progress';
@@ -37,15 +37,15 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot, runner.getSnapshot);
   const { phase } = snapshot;
   // A screen with buttons is up: the mouse is theirs and the game ignores input.
-  const choosing = phase === 'pick' || phase === 'end';
+  const ended = phase === 'end';
 
   useEffect(() => {
     if (vegetationPositions) sim.cover = buildCover(vegetationPositions);
   }, [vegetationPositions, sim]);
 
   useEffect(() => {
-    if (choosing) document.exitPointerLock?.();
-  }, [choosing]);
+    if (ended) document.exitPointerLock?.();
+  }, [ended]);
 
   useEffect(() => {
     if (phase === 'end') markTutorialSeen();
@@ -62,11 +62,11 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !choosing) skip();
+      if (e.code === 'KeyN' && !e.repeat && !e.ctrlKey && !e.metaKey && !ended) skip();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [skip, choosing]);
+  }, [skip, ended]);
 
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
@@ -93,17 +93,16 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
             gameOver={false}
             onExit={exit}
             practice
-            inputBlocked={choosing}
+            inputBlocked={ended}
           />
-          <ArenaScene stage={stage} arena={arena} roomId="tutorial" vegetationPositions={vegetationPositions} captureMouse={!choosing}>
+          <ArenaScene stage={stage} arena={arena} roomId="tutorial" vegetationPositions={vegetationPositions} captureMouse={!ended}>
             <TutorialWorld sim={sim} runner={runner} />
           </ArenaScene>
         </>
       )}
-      {isGroundLoaded && !choosing && phase !== 'idle' && (
+      {isGroundLoaded && !ended && phase !== 'idle' && (
         <GoalPanel snapshot={snapshot} isTouch={isTouch} onSkip={skip} onExit={exit} />
       )}
-      {phase === 'pick' && <RoleChoice onChoose={(role) => runner.choose(role)} onExit={exit} />}
       {phase === 'end' && <EndScreen onFindMatch={findMatch} onReplay={() => runner.replay()} onExit={exit} />}
     </div>
   );

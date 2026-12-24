@@ -142,7 +142,7 @@ function Sparks() {
   );
 }
 
-/** The orbs' own light on the ground, so a levelled stomper (no wizard's orb) shows too. */
+/** The orbs' own light on the ground, so a levelled player out of mana (a dead orb) shows too. */
 function RingLight({ color, radius, intensity }: { color: string; radius: number; intensity: number }) {
   const ref = useRef<Group>(null);
   useEffect(() => {

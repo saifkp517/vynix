@@ -2,8 +2,6 @@ import { orbLevelFor } from '@/lib/mana';
 import { flashBall, PlayerBall, rollBall } from '../player/PlayerBall';
 import { levelOf } from '@/lib/levels';
 import { WizardOrb } from '../player/WizardOrb';
-import { StomperBand } from '../stomper/StomperBand';
-import { useRoomStore } from '@/hooks/useRoomStore';
 import { RefObject, useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { PositionalAudio, AudioListener, Group, Mesh, Vector3 } from 'three';
@@ -81,7 +79,6 @@ export const Opponent = ({
   const [shieldUp, setShieldUp] = useState(false);
   const [blockSeq, setBlockSeq] = useState(0); // bumped to flash their shield
   const healing = useStatusStore((s) => !!s.healing[userId]);
-  const stomper = useRoomStore((s) => s.players.find((p) => p.socketId === userId)?.role === 'stomper');
   const teammate = useIsTeammate(userId);
   const shieldGroupRef = useRef<Group>(null);
   const orbGroupRef = useRef<Group>(null);
@@ -279,7 +276,6 @@ export const Opponent = ({
         <PotionAura playerId={userId} hidden={dead} />
         {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
         {!dead && <KingCrown playerId={userId} />}
-        {stomper && !dead && <StomperBand />}
       </group>
       {dead && (
         <group position={[0, -1.5, 0]}>
@@ -291,8 +287,8 @@ export const Opponent = ({
       <group ref={shieldGroupRef} position={[0, -1.5, 0]}>
         <ShieldArc up={shieldUp && !dead} blockSeq={blockSeq} />
       </group>
-      {/* Their orb, hovering at the right shoulder of where they aim. Stompers have none. */}
-      {!dead && !stomper && (
+      {/* Their orb, hovering at the right shoulder of where they aim. */}
+      {!dead && (
         <group ref={orbGroupRef}>
           <group position={[-1.9, -0.5, 0]}>
             <WizardOrb getLevel={() => orbLevelFor(userId)} getStreak={() => levelOf(userId)} />

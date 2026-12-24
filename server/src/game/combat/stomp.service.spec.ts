@@ -10,7 +10,7 @@ import { CombatService } from './combat.service';
 import { ManaService } from './mana.service';
 import { PhysicsService } from '../physics/physics.service';
 import { type Player, PLAYER_HEIGHT } from '../players/players.types';
-import { MANA_MAX } from '../../../../shared/mana';
+import { FIREBALL_MANA_COST, MANA_MAX } from '../../../../shared/mana';
 import {
   STOMP_COOLDOWN_MS,
   STOMP_DAMAGE_EDGE,
@@ -18,7 +18,7 @@ import {
   STOMP_MANA_COST,
   STOMP_RADIUS,
   stompDamage,
-} from '../../../../shared/roles';
+} from '../../../../shared/stomp';
 import { DISTANCE_PER_POWER, MAX_DISTANCE_POWER } from '../../../../shared/distancePower';
 
 Logger.overrideLogger(false);
@@ -69,7 +69,7 @@ function harness(list: Player[], height: (x: number, z: number) => number = () =
 }
 
 const me = { id: 'me', username: 'me' };
-const stomper = (extra: Partial<Player> = {}) => player('me', 0, 0, { role: 'stomper', ...extra });
+const stomper = (extra: Partial<Player> = {}) => player('me', 0, 0, extra);
 
 describe('StompService', () => {
   it('hits everyone around, the closest hardest, and nobody past the radius', async () => {
@@ -162,7 +162,6 @@ describe('StompService', () => {
   });
 
   it.each([
-    ['a wizard', { role: 'wizard' as const }],
     ['the dead', { isDead: true }],
     ['a raised shield', { shieldUp: true }],
   ])('refuses %s', async (_who, extra) => {
@@ -171,9 +170,18 @@ describe('StompService', () => {
     expect(h.emits).toEqual([]);
   });
 
-  it('leaves a stomper without fireballs', async () => {
+  it('shares its mana with fireballs but not its cooldown', async () => {
     const h = harness([stomper()]);
     const cast = { roomId: room, origin: { x: 0, y: 3, z: 0 }, direction: { x: 0, y: 0, z: -1 } };
-    expect(await h.fireballs.castFireball(me, cast, h.server, T0)).toBeNull();
+    expect(await h.stomps.stomp(room, me, h.server, T0)).toBe(true);
+    expect(await h.fireballs.castFireball(me, cast, h.server, T0)).not.toBeNull();
+    expect(h.mana.manaOf('me', T0)).toBe(MANA_MAX - STOMP_MANA_COST - FIREBALL_MANA_COST);
+
+    // Enough left for a fireball, not for a slam.
+    h.mana.spend(room, 'me', h.mana.manaOf('me', T0) - FIREBALL_MANA_COST, h.server, {}, T0);
+    const later = T0 + STOMP_COOLDOWN_MS;
+    expect(await h.stomps.stomp(room, me, h.server, later)).toBe(false);
+    expect(await h.fireballs.castFireball(me, cast, h.server, later)).not.toBeNull();
+    h.fireballs.onModuleDestroy?.();
   });
 });

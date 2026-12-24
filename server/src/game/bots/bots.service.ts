@@ -15,7 +15,7 @@ const BOT_SHIELD_FACING_DOT = 0.9;
 // is certain: blocking is the only way to earn it back.
 const BOT_SHIELD_CHANCE_CLOSE = 0.15;
 const BOT_SHIELD_CHANCE_FAR = 0.05;
-// Out of mana = can't afford this many attacks.
+// Out of mana = can't afford this many fireballs.
 const BOT_SHIELD_LOW_MANA_SHOTS = 2;
 // Held for a random time in this range (longer when out of mana), never
 // dropped before the minimum, and not re-raised for a cooldown.
@@ -42,7 +42,7 @@ import { StompService } from '../combat/stomp.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
-import { STOMP_COOLDOWN_MS, STOMP_MANA_COST, type Role } from '../../../../shared/roles';
+import { STOMP_COOLDOWN_MS, STOMP_MANA_COST } from '../../../../shared/stomp';
 import { climbStep, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
@@ -60,14 +60,12 @@ import {
   BOT_ENGAGEMENT_RADIUS_MAX,
   BOT_HOLD_DISTANCE_MIN,
   BOT_HOLD_DISTANCE_MAX,
-  BOT_STOMPER_CHANCE,
-  BOT_STOMPER_HOLD_DISTANCE_MIN,
-  BOT_STOMPER_HOLD_DISTANCE_MAX,
   BOT_STOMP_RANGE,
   BOT_LEAP_HEIGHT,
   BOT_REACTION_DELAY_MIN_MS,
   BOT_REACTION_DELAY_MAX_MS,
   BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS,
+  BOT_SLAM_COOLDOWN_EXTRA_MAX_MS,
   BOT_KNOCKBACK_DECAY,
   BOT_AIM_LEAD_WINDOW_MS,
   BOT_AIM_ERROR_MAX_RAD,
@@ -87,9 +85,6 @@ import {
   BOT_VENGEANCE_RATE,
   BOT_TEAM_FILL_TARGET,
 } from './bots.constants';
-
-/** Mana one attack costs a bot, by its role. */
-const attackCost = (bot: Player) => (bot.role === 'stomper' ? STOMP_MANA_COST : FIREBALL_MANA_COST);
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const randomJoinDelay = () =>
@@ -126,7 +121,9 @@ interface BotState {
   roamOffset: Vector3;
   nextThinkAt: number;
   lastFiredAt: number;
-  // Stompers only: a slam under way, and when it left the ground. See tickSlam.
+  slamCooldownMs: number;
+  lastSlamAt: number;
+  // A slam under way, and when it left the ground. See tickSlam.
   slam: { phase: 'up' | 'down'; startedAt: number } | null;
   targetAcquiredAt: number;
   /** Making room for a real player: gone on the next tick. */
@@ -322,12 +319,8 @@ export class BotsService implements OnModuleDestroy {
     spawnPoint.y = this.terrainService.getHeight(spawnPoint.x, spawnPoint.z) + PLAYER_HEIGHT;
     spawnPoint = this.physicsService.resolveGroundObstacles(spawnPoint, PLAYER_RADIUS);
 
-    const role: Role = Math.random() < BOT_STOMPER_CHANCE ? 'stomper' : 'wizard';
-    const stomper = role === 'stomper';
-
     const bot: Player = {
       socketId: botId,
-      role,
       team,
       room: roomId,
       username: `${BOT_ID_PREFIX}${botId.slice(BOT_ID_PREFIX.length, BOT_ID_PREFIX.length + 6)}`,
@@ -348,20 +341,17 @@ export class BotsService implements OnModuleDestroy {
 
     this.botStates.set(botId, {
       fsmState: 'ROAMING',
-      // A stomper has to reach its target, so it is always one of the fast ones.
-      moveSpeed: stomper ? BOT_MOVE_SPEED_MAX : randomBetween(BOT_MOVE_SPEED_MIN, BOT_MOVE_SPEED_MAX),
+      moveSpeed: randomBetween(BOT_MOVE_SPEED_MIN, BOT_MOVE_SPEED_MAX),
       // Not scaled by BOT_VENGEANCE_RATE — see constants file. Detection
       // range is what keeps fights 1-on-1 regardless of aggression level.
       engagementRadius: randomBetween(BOT_ENGAGEMENT_RADIUS_MIN, BOT_ENGAGEMENT_RADIUS_MAX),
-      holdDistance: stomper
-        ? randomBetween(BOT_STOMPER_HOLD_DISTANCE_MIN, BOT_STOMPER_HOLD_DISTANCE_MAX)
-        : randomBetween(BOT_HOLD_DISTANCE_MIN, BOT_HOLD_DISTANCE_MAX),
+      holdDistance: randomBetween(BOT_HOLD_DISTANCE_MIN, BOT_HOLD_DISTANCE_MAX),
       reactionDelayMs: randomBetween(BOT_REACTION_DELAY_MIN_MS, BOT_REACTION_DELAY_MAX_MS),
-      // The server enforces each role's cooldown for everyone; bots add a
+      // The server enforces each attack's cooldown for everyone; bots add a
       // per-bot extra so they do not all cast on the same beat.
       fireCooldownMs:
-        (stomper ? STOMP_COOLDOWN_MS : FIREBALL_COOLDOWN_MS) +
-        randomBetween(0, BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS) / BOT_VENGEANCE_RATE,
+        FIREBALL_COOLDOWN_MS + randomBetween(0, BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS) / BOT_VENGEANCE_RATE,
+      slamCooldownMs: STOMP_COOLDOWN_MS + randomBetween(0, BOT_SLAM_COOLDOWN_EXTRA_MAX_MS),
       // Higher vengeance = tighter aim cone (more accurate); lower = wider
       // spread. Clamped so a very low vengeance rate can't make bots
       // literally unable to hit anything.
@@ -378,6 +368,7 @@ export class BotsService implements OnModuleDestroy {
       // with each other or with bots that joined earlier.
       nextThinkAt: Date.now() + Math.random() * randomThinkInterval(),
       lastFiredAt: 0,
+      lastSlamAt: 0,
       slam: null,
       targetAcquiredAt: 0,
       velocity: new Vector3(0, 0, 0),
@@ -395,7 +386,6 @@ export class BotsService implements OnModuleDestroy {
     server.to(roomId).emit('playerJoined', {
       id: botId,
       username: bot.username,
-      role,
       team,
       position: spawnPoint,
       velocity: bot.velocity,
@@ -597,9 +587,8 @@ export class BotsService implements OnModuleDestroy {
       // out of range, or terrain breaks line of sight (handled above).
       if (!recovering) state.fsmState = nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
 
-      if (nearestTarget.distance > state.holdDistance && (!recovering || bot.role === 'stomper')) {
-        // (A recovering wizard holds its ground: it fights what comes at it, it doesn't chase.
-        // A stomper can't fight from there, so it closes in on whoever is that near.)
+      if (nearestTarget.distance > state.holdDistance && !recovering) {
+        // (A recovering bot holds its ground: it fights what comes at it, it doesn't chase.)
         const toTarget = nearestTarget.player.position.clone().sub(bot.position);
         toTarget.y = 0;
         if (toTarget.length() > 0.1) {
@@ -645,12 +634,19 @@ export class BotsService implements OnModuleDestroy {
 
     // Shield: raised against someone aiming at the bot, facing them while it is
     // up. A bot that is ready to cast drops it first (after the minimum hold).
-    const inReach = !!nearestTarget && (bot.role !== 'stomper' || nearestTarget.distance <= BOT_STOMP_RANGE);
+    // It slams whoever is close enough and throws fireballs at everyone else, and
+    // at the close ones too while the slam recharges.
+    const reacted = !!nearestTarget && now - state.targetAcquiredAt >= state.reactionDelayMs;
+    const readyToSlam =
+      reacted &&
+      nearestTarget!.distance <= BOT_STOMP_RANGE &&
+      now - state.lastSlamAt >= state.slamCooldownMs &&
+      this.manaService.canSpend(botId, STOMP_MANA_COST, now);
     const readyToFire =
-      inReach &&
-      now - state.targetAcquiredAt >= state.reactionDelayMs &&
-      now - state.lastFiredAt >= state.fireCooldownMs &&
-      this.manaService.canSpend(botId, attackCost(bot), now);
+      readyToSlam ||
+      (reacted &&
+        now - state.lastFiredAt >= state.fireCooldownMs &&
+        this.manaService.canSpend(botId, FIREBALL_MANA_COST, now));
     const shieldFacing = await this.updateShield(
       roomId,
       botId,
@@ -680,7 +676,7 @@ export class BotsService implements OnModuleDestroy {
     if (!readyToFire) return;
     state.lastFiredAt = now;
 
-    if (bot.role === 'stomper') {
+    if (readyToSlam) {
       await this.leap(roomId, botId, bot, newPosition, cameraDirection, state, now, server);
       return;
     }
@@ -688,7 +684,7 @@ export class BotsService implements OnModuleDestroy {
     await this.castAt(roomId, botId, bot, newPosition, nearestTarget.id, nearestTarget.player, server);
   }
 
-  /** Starts a stomper's slam: straight up from where it stands. tickSlam does the rest. */
+  /** Starts a slam: straight up from where the bot stands. tickSlam does the rest. */
   private async leap(
     roomId: string,
     botId: string,
@@ -724,7 +720,7 @@ export class BotsService implements OnModuleDestroy {
       return true;
     }
     state.slam = null;
-    state.lastFiredAt = now; // the cooldown runs between landings
+    state.lastFiredAt = state.lastSlamAt = now; // the cooldowns run from the landing
     await this.stompService.stomp(roomId, { id: botId, username: bot.username, isBot: true }, server);
     return true;
   }
@@ -987,7 +983,7 @@ export class BotsService implements OnModuleDestroy {
     server: Server,
   ): Promise<Vector3 | null> {
     const threat = this.findShieldThreat(botId, position, entities);
-    const lowMana = !this.manaService.canSpend(botId, attackCost(bot) * BOT_SHIELD_LOW_MANA_SHOTS, now);
+    const lowMana = !this.manaService.canSpend(botId, FIREBALL_MANA_COST * BOT_SHIELD_LOW_MANA_SHOTS, now);
     const facingThreat = () =>
       threat
         ? threat.position.clone().sub(position).normalize()

@@ -3,7 +3,6 @@
 import type { StreakLevel } from "../../shared/levels";
 import type { OrbLevel } from "../../shared/mana";
 import { EFFECT_NAMES, POTION_COLOR, type EffectName, type PotionBox } from "../../shared/potions";
-import type { Role } from "../../shared/roles";
 import type { Team, TeamScores } from "../../shared/teams";
 import {
   REPLAY_SAMPLE_MS,
@@ -151,7 +150,8 @@ export function poseAt({ at, values }: Track, t: number, out: Pose): boolean {
 
 export interface PlayerState {
   /** Missing in recordings made before roles existed. */
-  role?: Role;
+  /** Only in recordings from when players were either 'wizard' or 'stomper'. */
+  role?: string;
   team?: Team;
   present: boolean;
   dead: boolean;

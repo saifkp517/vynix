@@ -1,7 +1,6 @@
 import { Vector3 } from 'three';
 import { Socket } from 'socket.io';
 
-import { type Role } from '../../../../shared/roles';
 import { type Team } from '../../../../shared/teams';
 
 export interface Player {
@@ -19,8 +18,6 @@ export interface Player {
     assists?: number;
     cameraDirection: Vector3;
     isBot?: boolean;
-    // Picked in the menu; missing (bots, older Redis rows) = wizard.
-    role?: Role;
     // Only in a room played in teams. Fixed once the match starts.
     team?: Team;
     // Row id in the accounts database; missing for guests and bots.
@@ -75,8 +72,6 @@ export interface PlayerSocket extends Socket {
     username: string;
     // Set at matchmaking when the player is logged in.
     accountId?: number;
-    // Last picked in the menu ('setRole'); used by the next room they join.
-    role?: Role;
     // Last round-trip time the client reported with ping-check (clamped).
     rttMs?: number;
 }

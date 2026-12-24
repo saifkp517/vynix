@@ -22,7 +22,7 @@ import { PLAYER_HEIGHT, type Player } from '../../src/game/players/players.types
 import { TerrainService } from '../../src/game/terrain/terrain.service';
 import { FIREBALL_MANA_COST, MANA_MAX } from '../../../shared/mana';
 import { SPEED_MULTIPLIER } from '../../../shared/potions';
-import { STOMP_MANA_COST } from '../../../shared/roles';
+import { STOMP_MANA_COST } from '../../../shared/stomp';
 
 const env = (name: string, fallback: number) => Number(process.env[name] ?? fallback);
 const URL = process.env.URL ?? 'http://127.0.0.1:4100';
@@ -180,7 +180,7 @@ const inner = brain as unknown as {
   computeClusterCentroid(all: Player[]): Vector3;
 };
 
-/** A new bot as the game makes them (role, speed, aim, nerve), before it has a connection. */
+/** A new bot as the game makes them (speed, aim, nerve), before it has a connection. */
 async function newBrain() {
   await inner.spawnBot('none', nobody);
   const player = spawned!;
@@ -274,7 +274,6 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
   socket.on('potionTaken', (e) => void bot.room.potions.delete(e.spotId));
   socket.on('pong-check', (sentAt: number) => void pings.push(performance.now() - sentAt));
 
-  send(bot, 'setRole', player.role);
   if (room) {
     await ask(socket, 'rooms:join', { roomId: room.id });
   } else {

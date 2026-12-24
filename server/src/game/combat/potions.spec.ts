@@ -239,9 +239,9 @@ describe('pickup', () => {
     expect(h.events('potionTaken')).toHaveLength(0);
   });
 
-  it('gives a box to a full wizard, and to one with no role', async () => {
+  it('gives a box to players at full health', async () => {
     const h = harness();
-    h.join('a', { role: 'wizard' });
+    h.join('a');
     h.join('b');
     for (const id of ['a', 'b']) {
       h.stand(id, h.place('heal'));

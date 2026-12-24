@@ -1,11 +1,9 @@
-// The tutorial's screens over the game: the goal panel, the role choice before
-// the final fight and the last screen. Laid out for a phone held sideways too,
+// The tutorial's screens over the game: the goal panel and the last screen. Laid out for a phone held sideways too,
 // clear of the crosshair and the touch buttons.
 import React from 'react';
-import { Check, Flame, Footprints, Swords } from 'lucide-react';
+import { Check, Swords } from 'lucide-react';
 
 import type { Snapshot } from '@/lib/tutorial/runner';
-import type { Role } from '../../../shared/roles';
 
 const FOCUS_RING =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70';
@@ -100,39 +98,6 @@ function Screen({ label, children }: { label: string; children: React.ReactNode 
         {children}
       </div>
     </div>
-  );
-}
-
-const CHOICES: { role: Role; name: string; text: string; Icon: typeof Flame }[] = [
-  { role: 'wizard', name: 'Wizard', text: 'Throws fireballs from afar', Icon: Flame },
-  { role: 'stomper', name: 'Stomper', text: 'Ground slam, hits all around', Icon: Footprints },
-];
-
-export function RoleChoice({ onChoose, onExit }: { onChoose: (role: Role) => void; onExit: () => void }) {
-  return (
-    <Screen label="Final fight">
-      <h2 className="font-display text-xl font-semibold">Final fight</h2>
-      <p className="mt-1 text-xs text-neutral-400">One opponent, shooting back. Fight as:</p>
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        {CHOICES.map(({ role, name, text, Icon }) => (
-          <button
-            key={role}
-            type="button"
-            onClick={() => onChoose(role)}
-            className={`flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-black/20 px-3 py-2.5 text-left hover:border-emerald-400/60 hover:bg-emerald-400/10 ${FOCUS_RING}`}
-          >
-            <Icon aria-hidden className="h-5 w-5 shrink-0 text-emerald-300" />
-            <span>
-              <span className="block text-sm font-medium">{name}</span>
-              <span className="block text-[11px] leading-tight text-neutral-400">{text}</span>
-            </span>
-          </button>
-        ))}
-      </div>
-      <button type="button" onClick={onExit} className="mt-3 text-xs text-neutral-400 underline-offset-2 hover:underline">
-        Exit tutorial
-      </button>
-    </Screen>
   );
 }
 

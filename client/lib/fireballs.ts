@@ -21,7 +21,8 @@ import {
 } from '../../shared/fireball';
 import { terrainRayDistance } from '../../shared/terrain';
 import { playSound } from '@/lib/sound';
-import { attackCost, canAffordAttack, useManaStore } from '@/lib/mana';
+import { FIREBALL_MANA_COST } from '../../shared/mana';
+import { canAfford, manaShortfall } from '@/lib/mana';
 
 export const MAX_FIREBALLS = 32;
 /** A predicted fireball the server never confirmed is dropped after this long. */
@@ -101,31 +102,28 @@ export function volumeAt(x: number, y: number, z: number, max = 1): number {
   return max * (1 - (d - 15) / 105);
 }
 
-// ── Cooldown (of whichever attack our role has) ─────────────────────────────────────────────────────────────────
+// ── Cooldown (the slam has its own: lib/stomps.ts) ─────────────────────────────────────────────────────────────────
 
 let castReadyAt = 0;
-let castCooldownMs = FIREBALL_COOLDOWN_MS;
 
 /** The cooldown alone, whatever the mana. */
 export const isCooldownOver = (now = performance.now()) => now >= castReadyAt;
-/** True when the local player may attack now: cooldown over and mana for it. */
-export const isCastReady = (now = performance.now()) => isCooldownOver(now) && canAffordAttack();
+/** True when the local player may cast now: cooldown over and mana for it. */
+export const isCastReady = (now = performance.now()) => isCooldownOver(now) && canAfford(FIREBALL_MANA_COST);
 
 /** Starts the local cooldown (the server enforces its own). */
-export function startCastCooldown(ms = FIREBALL_COOLDOWN_MS, now = performance.now()) {
-  castCooldownMs = ms;
-  castReadyAt = now + ms;
+export function startCastCooldown(now = performance.now()) {
+  castReadyAt = now + FIREBALL_COOLDOWN_MS;
 }
 
 /**
- * 0 when ready, up to 1 right after a cast. Drives the HUD rings and the orb:
+ * 0 when ready, up to 1 right after a cast. Drives the HUD ring and the orb:
  * whichever is further from ready counts, the cooldown or the mana still
- * missing for the next attack.
+ * missing for the next one.
  */
 export function castCooldownRemaining(now = performance.now()): number {
-  const cooldown = Math.min(1, Math.max(0, (castReadyAt - now) / castCooldownMs));
-  const shortfall = Math.min(1, Math.max(0, 1 - useManaStore.getState().mana / attackCost()));
-  return Math.max(cooldown, shortfall);
+  const cooldown = Math.min(1, Math.max(0, (castReadyAt - now) / FIREBALL_COOLDOWN_MS));
+  return Math.max(cooldown, manaShortfall(FIREBALL_MANA_COST));
 }
 
 // ── Spawning and removal ─────────────────────────────────────────────────────

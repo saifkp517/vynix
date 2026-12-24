@@ -5,7 +5,7 @@
 //
 //   60 -> 60%, 0 pips     150 -> 50%, 1 pip     200 -> full, 1 pip     600 -> full, 5 pips
 //
-// Self-contained (no imports), like shared/roles.ts.
+// Self-contained (no imports), like shared/stomp.ts.
 
 /** Above this many pips a row is too wide: show one pip and "x7" instead. */
 export const MAX_PIP_ROW = 5;
