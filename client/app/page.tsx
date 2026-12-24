@@ -10,6 +10,7 @@ import { AccountScreen, type AccountMode } from "@/components/account/AccountScr
 import { PlayerStatsScreen } from "@/components/account/PlayerStatsScreen";
 import { FriendsScreen } from "@/components/lobby/FriendsScreen";
 import { HomeScreen } from "@/components/lobby/HomeScreen";
+import { LeaderboardScreen } from "@/components/lobby/LeaderboardScreen";
 import { PrivateMatchScreen } from "@/components/lobby/PrivateMatchScreen";
 import { WaitingRoomScreen } from "@/components/lobby/WaitingRoomScreen";
 import { Frame } from "@/components/menu/Frame";
@@ -24,7 +25,7 @@ import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { requestGameFullscreen } from "@/lib/fullscreen";
 import { markTutorialSeen, takeFindMatch, tutorialSeen } from "@/lib/tutorial/progress";
 
-type MenuScreen = "home" | "friends" | "stats" | "settings" | "private" | "account";
+type MenuScreen = "home" | "friends" | "stats" | "settings" | "private" | "account" | "leaderboard";
 
 /** Browsers only allow it from a tap, so call it from one that leads into a match. */
 function enterFullscreenOnTouch() {
@@ -163,6 +164,8 @@ export default function Menu() {
         onBack={goHome}
       />
     );
+  } else if (view === "leaderboard") {
+    content = <LeaderboardScreen onPlay={goHome} onLogIn={() => openAccount("login")} />;
   } else if (view === "account") {
     content = <AccountScreen mode={accountMode} onModeChange={setAccountMode} onDone={closeAccount} />;
   } else {
@@ -179,6 +182,7 @@ export default function Menu() {
         onFindMatch={handleFindMatch}
         onCancel={cancelMatch}
         onPrivateMatch={() => setScreen("private")}
+        onLeaderboard={() => setScreen("leaderboard")}
       />
     );
   }

@@ -6,6 +6,7 @@ import { Vector3 } from 'three';
 jest.mock('uuid', () => ({ v4: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
 
 import { AccountsService } from '../../accounts/accounts.service';
+import { LeaderboardService } from '../../accounts/leaderboard.service';
 import { LivesService } from '../../accounts/lives.service';
 import { FriendsService } from '../../accounts/friends.service';
 import { ReplaysService } from '../../stats/replays.service';
@@ -135,7 +136,7 @@ export function arena() {
   const stats = new StatsService(accounts, lives);
   const gateway = new GameGateway(
     new SocketStateService(), new MatchmakingService(players, physics), rooms, players, movement, combat, fireballs, stomps,
-    potions, mana, physics, bots, accounts, presence, stats, replays, visits, lives,
+    potions, mana, physics, bots, accounts, presence, stats, replays, visits, lives, new LeaderboardService(lives),
   );
   const lobby = new RoomsGateway(rooms, players, friends, gateway);
   const server = new FakeServer();

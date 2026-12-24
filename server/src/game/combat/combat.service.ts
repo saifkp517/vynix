@@ -573,8 +573,8 @@ export class CombatService {
     // The victim's life is over: saved, then forgotten.
     const score = player.score ?? 0;
     player.bestLife = Math.max(player.bestLife ?? 0, score);
-    if (!player.isBot) this.lifeEnded(roomId, player, shooter);
     player.lastLife = { score, best: player.bestLife };
+    if (!player.isBot) this.lifeEnded(roomId, player, shooter);
     player.score = 0;
     player.lifeKills = 0;
 

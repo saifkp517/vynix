@@ -42,7 +42,8 @@ describe('lives and visits', () => {
     expect(pa).toMatchObject({ score: 0, lifeKills: 0, kills: 1, deaths: 1, bestLife: score });
     expect(w.combat.levelOf(pa.playerId)).toBe(1);
     expect(w.combat.kingOf(roomId)).toEqual({ id: pb.playerId }); // follows current lives
-    expect(a.last('youDied')).toEqual({ score, best: score });
+    // The first on today's board, if they had an account.
+    expect(a.last('youDied')).toEqual({ score, best: score, wouldPlace: 1 });
     expect(b.last('scored').points).toBeGreaterThan(0);
 
     await pass(6 * SECOND);
@@ -55,6 +56,26 @@ describe('lives and visits', () => {
       { score: 0, kills: 0, how_ended: 'player' },
     ]);
     expect(lives[1].started_at - lives[0].ended_at).toBe(5 * SECOND);
+  });
+
+  it('calls out the best life an account ever had, in public arenas only', async () => {
+    const { token } = await w.accounts.signup('Merlin', 'test-password');
+    const a = await w.enter(token);
+    const b = await w.enter();
+    const pa = w.playerOf(a.playerId)!;
+    const dieWith = async (score: number) => {
+      pa.score = score;
+      w.kill(by(w.playerOf(b.playerId)!), pa.playerId);
+      await pass(6 * SECOND);
+      return a.last('youDied');
+    };
+    expect(await dieWith(100)).toEqual({ score: 100, best: 100, record: true });
+    expect(await dieWith(100)).toEqual({ score: 100, best: 100, record: false });
+    expect(await dieWith(120)).toMatchObject({ record: true });
+    expect(await dieWith(0)).toEqual({ score: 0, best: 120 });
+    Object.assign(w.rooms.getMeta(pa.room)!, { kind: 'custom' });
+    expect(await dieWith(500)).toEqual({ score: 500, best: 500 });
+    expect(w.lives.allTimeBest(1)).toBe(120);
   });
 
   it('a kill by an attack from an earlier life counts for the visit only', async () => {

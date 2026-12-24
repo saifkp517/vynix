@@ -8,6 +8,7 @@ import { Segmented } from "@/components/menu/Segmented";
 import { PRIMARY, RING, SECONDARY } from "@/components/menu/theme";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { CharacterStage } from "./CharacterStage";
+import { BestToday } from "./LeaderboardScreen";
 
 const MODES = [
   { value: "ffa", label: "Free for all" },
@@ -26,6 +27,7 @@ export function HomeScreen({
   onFindMatch,
   onCancel,
   onPrivateMatch,
+  onLeaderboard,
 }: {
   searching: boolean;
   status: string;
@@ -40,6 +42,7 @@ export function HomeScreen({
   onFindMatch: () => void;
   onCancel: () => void;
   onPrivateMatch: () => void;
+  onLeaderboard: () => void;
 }) {
   const mode = usePlayerStore((s) => s.mode);
   const setMode = usePlayerStore((s) => s.setMode);
@@ -99,7 +102,12 @@ export function HomeScreen({
         </>
       }
     >
-      <CharacterStage />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1">
+          <CharacterStage />
+        </div>
+        <BestToday mode={mode} onOpen={onLeaderboard} />
+      </div>
     </Screen>
   );
 }

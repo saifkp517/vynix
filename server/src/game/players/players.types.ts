@@ -46,7 +46,9 @@ export interface Player {
     diedAt?: number;
     killedBy?: { id: string; name: string };
     // How that life went, for the death screen.
-    lastLife?: { score: number; best: number };
+    // Also: `record` if it beat their account's best ever, `wouldPlace` for a guest who
+    // would now be on the daily leaderboard with an account.
+    lastLife?: { score: number; best: number; record?: boolean; wouldPlace?: number };
     // Last time they hit someone or were hit. Leaving soon after leaves the body behind.
     lastFoughtAt?: number;
     // Last time they moved, looked around or did something. Real players only.

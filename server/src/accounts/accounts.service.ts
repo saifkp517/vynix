@@ -202,7 +202,9 @@ export class AccountsService implements OnApplicationShutdown {
       .prepare(
         `SELECT COUNT(*) AS visits, COALESCE(SUM(kills), 0) AS kills, COALESCE(SUM(deaths), 0) AS deaths,
                 COALESCE(SUM(assists), 0) AS assists,
-                (SELECT COALESCE(MAX(best_life), 0) FROM visits WHERE account_id = :me) AS bestLife
+                -- In public arenas only (LivesService.allTimeBest).
+                (SELECT COALESCE(MAX(l.score), 0) FROM visits v JOIN lives l ON l.visit_id = v.id
+                 WHERE v.account_id = :me AND NOT l.custom AND l.how_ended IS NOT NULL) AS bestLife
          FROM (SELECT kills, deaths, assists FROM visits WHERE account_id = :me
                UNION ALL
                SELECT SUM(kills), SUM(deaths), SUM(assists) FROM match_results WHERE account_id = :me GROUP BY match_id)`,

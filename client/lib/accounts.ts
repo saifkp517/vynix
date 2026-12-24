@@ -1,5 +1,7 @@
-// Calls to the game server's /accounts endpoints, plus the saved session token.
+// Calls to the game server's /accounts endpoints and /leaderboard, plus the saved session token.
 import { SERVER_URL as API_URL } from "@/lib/serverUrl";
+import type { Leaderboard } from "../../shared/leaderboard";
+
 const TOKEN_KEY = "sessionToken";
 
 export interface Account {
@@ -37,7 +39,7 @@ export class AccountError extends Error {
   }
 }
 
-async function request<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
+export async function request<T>(method: "GET" | "POST", path: string, body?: object): Promise<T> {
   const headers: Record<string, string> = {};
   if (body) headers["Content-Type"] = "application/json";
   const session = getSessionToken();
@@ -45,7 +47,7 @@ async function request<T>(method: "GET" | "POST", path: string, body?: object): 
 
   let res: Response;
   try {
-    res = await fetch(new URL(`/accounts/${path}`, API_URL), {
+    res = await fetch(new URL(path, API_URL), {
       method,
       headers,
       body: body && JSON.stringify(body),
@@ -68,11 +70,11 @@ async function request<T>(method: "GET" | "POST", path: string, body?: object): 
 type Session = { token: string; account: Account };
 
 export const signup = (username: string, password: string) =>
-  request<Session>("POST", "signup", { username, password });
+  request<Session>("POST", "/accounts/signup", { username, password });
 export const login = (username: string, password: string) =>
-  request<Session>("POST", "login", { username, password });
-export const logout = () => request<null>("POST", "logout");
-export const fetchMe = () => request<{ account: Account }>("GET", "me");
+  request<Session>("POST", "/accounts/login", { username, password });
+export const logout = () => request<null>("POST", "/accounts/logout");
+export const fetchMe = () => request<{ account: Account }>("GET", "/accounts/me");
 
 /** One visit to an arena, or a match from when those had an end. */
 export interface VisitRecord {
@@ -92,4 +94,7 @@ export interface MyStats {
   recent: VisitRecord[];
 }
 
-export const fetchMyStats = () => request<MyStats>("GET", "me/stats");
+export const fetchMyStats = () => request<MyStats>("GET", "/accounts/me/stats");
+
+/** Works for guests too; they just have no place of their own. */
+export const fetchLeaderboard = (mode: "ffa" | "teams") => request<Leaderboard>("GET", `/leaderboard?mode=${mode}`);

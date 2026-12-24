@@ -201,7 +201,7 @@ shape) is the single most common way client and server silently stop talking to 
 | `hitBlocked`                        | `{ rayOrigin }`                                                       | victim only                     | (blocked-shot spark VFX, victim was invincible)                                              |
 | `youHit`                            | `{ targetId }`                                                        | shooter only                    | `player/Gun.tsx` — drives the crosshair hit-marker                                        |
 | `playerHitReaction`                 | `{ targetId }`                                                        | room                            | `opponents/RemoteOpponents.tsx` — visible hit-react on the target's avatar                |
-| `youDied`                           | `{ message }`                                                         | victim only                     | `app/forest/[id]/page.tsx`                                                                 |
+| `youDied`                           | `{ score, best, record?, wouldPlace? }`                                                         | victim only                     | `app/forest/[id]/page.tsx`                                                                 |
 | `playerDead`                        | `{ killerSocketId, victimSocketId, killerName, victimName }`          | room                            | `app/forest/[id]/page.tsx`, `opponents/RemoteOpponents.tsx`, `gameInfo/Scoreboard.tsx` |
 | `playerRespawned`                   | `{ id, position }`                                                    | room                            | `gameInfo/GameInfo.tsx`                                                                    |
 | `healthRegen`                       | `{ id, health }`                                                      | healing player only             | `gameInfo/GameInfo.tsx`                                                                    |
@@ -238,6 +238,7 @@ if you add a listener for it, don't destructure it like the others.
 | `POST /accounts/logout` | Bearer | End that session                                              |
 | `GET /accounts/me`      | Bearer | The logged-in account                                         |
 | `GET /accounts/me/stats` | Bearer | The caller's own record: totals over every match, and the latest 50 (a match left and rejoined counts once) |
+| `GET /leaderboard?mode=ffa\|teams` | none, or Bearer for one's own place | The best lives of the day (§5d-3; format `shared/leaderboard.ts`) |
 | `GET /stats?period=24h\|7d\|30d` | Bearer `STATS_KEY` | Operator dashboard data (§5e). 503 if `STATS_KEY` is unset; 10 wrong keys per IP per 15 min, then 429 |
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
@@ -406,6 +407,17 @@ level, health stack and crown, and are gone with it; `kills`, `deaths`, `assists
 - Saved when it ends. Running ones are also saved every 15 s in one transaction (`GameGateway.checkpoint`) and on
   shutdown; what a crash leaves running is closed as `server stopped` on the next start, as of its last checkpoint.
 - Guests' rows have no name and are deleted after 90 days. `match_results` holds matches from before this.
+
+### 5d-3. Best lives
+
+Both are read from `lives`; neither is stored. Only finished lives of accounts in public arenas count: no guests, bots or
+player-made rooms.
+
+- **All-time best** (`LivesService.allTimeBest`), over both modes. In the lobby, on the player's stats page, and on the
+  death screen when a life beats it: `GameGateway.judgeLife` compares before the life is saved and adds `record` to `youDied`.
+- **Daily leaderboard** (`LeaderboardService`, rules at the top of the file): one place per account for its best life of
+  the UTC day, a board per mode, 20 places shown plus the caller's own. Kept in memory for 30 s, so a new place can take
+  that long to show. A guest whose life would have made it is told on the death screen (`wouldPlace`).
 
 ### 5e. Match stats (operator dashboard)
 

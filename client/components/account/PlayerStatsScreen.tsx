@@ -98,7 +98,7 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
     ["Kills", totals.kills],
     // Without a death yet the ratio is just the kills.
     ["K/D", played ? (totals.kills / Math.max(1, totals.deaths)).toFixed(2) : "–"],
-    ["Best life", played ? totals.bestLife : "–"],
+    ["All-time best", played ? totals.bestLife : "–"],
   ] as const;
 
   return (

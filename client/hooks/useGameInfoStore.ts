@@ -5,6 +5,10 @@ import { create } from 'zustand';
 export interface LifeResult {
     score: number;
     best: number;
+    /** Beat the best their account ever had. */
+    record?: boolean;
+    /** A guest's: the place on today's leaderboard it would have with an account. */
+    wouldPlace?: number;
 }
 
 interface GameInfoStateType {

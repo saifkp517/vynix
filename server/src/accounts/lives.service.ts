@@ -165,4 +165,44 @@ export class LivesService {
       medianLifeMs: (ms[Math.floor(half)] + ms[Math.ceil(half)]) / 2,
     };
   }
+
+  /**
+   * The best life of every account that scored in a public arena and died, or
+   * left, from `from` up to `to`. Best first; of equals, whoever got there first.
+   */
+  bestLives(mode: LifeRow['mode'], from: number, to: number): { accountId: number; name: string; score: number; kills: number }[] {
+    try {
+      return (this.db
+        ?.prepare(
+          `SELECT account_id AS accountId, username AS name, score, kills FROM (
+             SELECT visits.account_id, lives.score, lives.kills, lives.ended_at,
+                    ROW_NUMBER() OVER (PARTITION BY visits.account_id ORDER BY lives.score DESC, lives.ended_at) AS nth
+             FROM lives JOIN visits ON visits.id = lives.visit_id
+             WHERE lives.ended_at >= ? AND lives.ended_at < ? AND lives.score > 0 AND lives.mode = ?
+               AND NOT lives.custom AND lives.how_ended IS NOT NULL AND visits.account_id IS NOT NULL
+           ) JOIN accounts ON accounts.id = account_id
+           WHERE nth = 1 ORDER BY score DESC, ended_at`,
+        )
+        .all(from, to, mode) ?? []) as { accountId: number; name: string; score: number; kills: number }[];
+    } catch (err) {
+      this.logger.error(`Could not read the best lives: ${String(err)}`);
+      return [];
+    }
+  }
+
+  /** An account's best life ever in public arenas, whatever the mode. */
+  allTimeBest(accountId: number): number {
+    try {
+      const row = this.db
+        ?.prepare(
+          `SELECT MAX(lives.score) AS best FROM visits JOIN lives ON lives.visit_id = visits.id
+           WHERE visits.account_id = ? AND NOT lives.custom AND lives.how_ended IS NOT NULL`,
+        )
+        .get(accountId) as { best: number | null } | undefined;
+      return row?.best ?? 0;
+    } catch (err) {
+      this.logger.error(`Could not read a best life: ${String(err)}`);
+      return 0;
+    }
+  }
 }

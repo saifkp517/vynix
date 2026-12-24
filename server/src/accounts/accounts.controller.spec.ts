@@ -26,8 +26,11 @@ describe('GET /accounts/me/stats', () => {
     accounts.store
       .prepare('INSERT INTO match_results VALUES (?, ?, ?, 2, 1, 1, ?, 1, ?)')
       .run(matchId, playerId, accountId, score, Date.now());
-  const visit = (accountId: number, id: string, bestLife: number) =>
-    lives.save([{ id, accountId, arena: 'a', startedAt: 1, kills: 5, deaths: 3, assists: 1, bestLife, ended: true }], []);
+  const visit = (accountId: number, id: string, bestLife: number, custom = false) =>
+    lives.save(
+      [{ id, accountId, arena: 'a', startedAt: 1, kills: 5, deaths: 3, assists: 1, bestLife, ended: true }],
+      [{ visitId: id, life: 1, mode: 'ffa', custom, startedAt: 1, endedAt: Date.now(), score: bestLife, kills: 5, howEnded: 'player' }],
+    );
 
   it('needs a session', () => {
     expect(() => controller.myStats()).toThrow('Not logged in.');
@@ -54,13 +57,13 @@ describe('GET /accounts/me/stats', () => {
     oldMatch(account.id, 'm29', 's2', 50);
     for (let i = 0; i < 30; i++) {
       clock.mockReturnValue(2_000_000 + i);
-      visit(account.id, `v${i}`, i === 0 ? 900 : 100);
+      visit(account.id, `v${i}`, i === 0 ? 900 : i === 1 ? 2000 : 100, i === 1);
     }
     visit(other.account.id, 'v-other', 5000);
     clock.mockRestore();
 
     const { totals, recent } = controller.myStats(`Bearer ${token}`);
-    // A whole match's score is no life's, so the best is among the visits.
+    // A whole match's score is no life's, and a player-made room's lives don't count.
     expect(totals).toEqual({ visits: 60, kills: 31 * 2 + 30 * 5, deaths: 31 + 90, assists: 61, bestLife: 900 });
     expect(recent).toHaveLength(50);
     expect(recent[0]).toEqual({ id: 'v29', kills: 5, deaths: 3, assists: 1, score: 100, endedAt: 2_000_029 });

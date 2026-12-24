@@ -31,6 +31,7 @@ import { BotsService } from '../bots/bots.service';
 import { isSpawnShielded, type Player, type PlayerSocket } from '../players/players.types';
 import { LEAVE_COMBAT_WINDOW_MS, VISIT_KEPT_MS } from '../visits/visits.constants';
 import { type Visit, VisitsService } from '../visits/visits.service';
+import { LeaderboardService } from '../../accounts/leaderboard.service';
 import { type LifeEnd, type LifeRow, LivesService, type VisitRow } from '../../accounts/lives.service';
 import { PresenceService } from '../social/presence.service';
 import { StatsService, type StatSocket } from '../../stats/stats.service';
@@ -69,7 +70,7 @@ export interface VisitResumed {
     respawnMs: number;
     killerId?: string;
     killerName?: string;
-    lastLife?: { score: number; best: number };
+    lastLife?: Player['lastLife'];
 }
 
 /** A player as the others may see them. */
@@ -134,6 +135,7 @@ export class GameGateway
         private readonly replays: ReplaysService,
         private readonly visits: VisitsService,
         private readonly lives: LivesService,
+        private readonly leaderboard: LeaderboardService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
@@ -147,8 +149,21 @@ export class GameGateway
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
         this.combatService.onPush((id, impulse) => this.movementService.expectPush(id, impulse));
-        this.combatService.onLifeEnded((roomId, player, by) => this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]));
+        this.combatService.onLifeEnded((roomId, player, by) => {
+            this.judgeLife(roomId, player);
+            this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]);
+        });
         setInterval(() => this.checkpoint(), CHECKPOINT_MS).unref();
+    }
+
+    /** What the death screen says about a life beyond this visit. Before it is saved, to compare with those before it. */
+    private judgeLife(roomId: string, player: Player): void {
+        const meta = this.roomsService.getMeta(roomId);
+        const visit = this.visits.get(player.playerId);
+        const { lastLife } = player;
+        if (!lastLife?.score || !visit || meta?.kind !== 'quick') return; // only public arenas count
+        if (visit.accountId !== undefined) lastLife.record = lastLife.score > this.lives.allTimeBest(visit.accountId);
+        else lastLife.wouldPlace = this.leaderboard.placeFor(meta.mode, lastLife.score) ?? undefined;
     }
 
     /** Saves every current life and visit so far, so a crash loses at most CHECKPOINT_MS of them. */

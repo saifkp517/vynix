@@ -393,12 +393,19 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                 <p className="text-sm tabular-nums text-white/60">
                   This life <span className="font-semibold text-white">{lastLife.score}</span>
                   {' · '}
-                  {lastLife.score > 0 && lastLife.score >= lastLife.best
+                  {lastLife.record
+                    ? <span className="font-semibold text-amber-300">new all-time best!</span>
+                    : lastLife.score > 0 && lastLife.score >= lastLife.best
                     ? <span className="font-semibold text-amber-300">your best</span>
                     : <>best <span className="font-semibold text-white">{lastLife.best}</span></>}
                 </p>
               )}
             </div>
+            {lastLife?.wouldPlace && (
+              <p className="mx-auto mt-1.5 w-fit rounded-lg bg-black/60 px-4 py-1.5 text-center text-xs text-white/80">
+                Good for place <span className="font-semibold text-amber-300">{lastLife.wouldPlace}</span> on today’s leaderboard. Log in to appear on it.
+              </p>
+            )}
           </div>
         )}
 
