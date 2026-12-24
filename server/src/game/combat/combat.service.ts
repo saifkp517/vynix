@@ -12,7 +12,6 @@ import { Server } from 'socket.io';
 // import { appendFileSync } from 'fs';
 // import { join } from 'path';
 
-import { RedisService } from '../redis/redis.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { type Player, type ShooterIdentity, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
@@ -84,8 +83,8 @@ export class CombatService {
   }
 
   /** Re-reads the scoreboard and announces a new king. `leftId` is a player on their way out. */
-  private async updateKing(roomId: string, server: Server, leftId?: string): Promise<void> {
-    const room = await this.playersService.getAllPlayersFromRoom(roomId);
+  private updateKing(roomId: string, server: Server, leftId?: string): void {
+    const room = this.playersService.getAllPlayersFromRoom(roomId);
     const current = this.kings.get(roomId) ?? null;
     const best = pickKing(
       Object.entries(room)
@@ -140,7 +139,7 @@ export class CombatService {
     for (const healing of this.healing.values()) healing.delete(playerId);
     if (server) {
       for (const [roomId, kingId] of this.kings) {
-        if (kingId === playerId) void this.updateKing(roomId, server, playerId);
+        if (kingId === playerId) this.updateKing(roomId, server, playerId);
       }
     }
     this.recentHits.delete(playerId);
@@ -171,7 +170,6 @@ export class CombatService {
   }
 
   constructor(
-    private readonly redisService: RedisService,
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly potionsService: PotionsService,
@@ -181,18 +179,16 @@ export class CombatService {
   // Players regenerating right now, per room; drives everyone's heal glow.
   private readonly healing = new Map<string, Set<string>>();
 
-  private playerKey(roomId: string, socketId: string) {
-    return `player:${roomId}:${socketId}`;
-  }
-
   /** Starts this room's regen tick. No-op if already running. */
   startRegen(roomId: string, server: Server): void {
     if (this.regenIntervals.has(roomId)) return;
 
     const interval = setInterval(() => {
-      this.tickRegen(roomId, server).catch((err) =>
-        console.error(`[Regen] tickRegen(${roomId}) threw:`, err),
-      );
+      try {
+        this.tickRegen(roomId, server);
+      } catch (err) {
+        console.error(`[Regen] tickRegen(${roomId}) threw:`, err);
+      }
     }, REGEN_TICK_MS);
 
     this.regenIntervals.set(roomId, interval);
@@ -214,10 +210,10 @@ export class CombatService {
     this.healing.delete(roomId);
   }
 
-  private async tickRegen(roomId: string, server: Server): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  private tickRegen(roomId: string, server: Server): void {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     const now = Date.now();
-    await this.tickPoison(roomId, players, server);
+    this.tickPoison(roomId, players, server);
     const tick = ++this.regenTickCount;
     let healing = this.healing.get(roomId);
     if (!healing) this.healing.set(roomId, (healing = new Set()));
@@ -234,10 +230,7 @@ export class CombatService {
       // 1.5x heals 2 and 1 on alternate ticks; 2x heals 2 every tick.
       const amount = Math.floor(REGEN_AMOUNT * regen + (tick % 2 === 0 ? 0.5 : 0));
 
-      // One atomic step in Redis: a hit that lands after the read above, a
-      // death or a respawn is never overwritten, a dead player gets nothing
-      // and health never goes past MAX_HEALTH.
-      const newHealth = await this.redisService.healIfAlive(this.playerKey(roomId, playerId), amount, MAX_HEALTH);
+      const newHealth = this.playersService.healIfAlive(roomId, playerId, amount, MAX_HEALTH);
       if (newHealth < 0) {
         healingNow.delete(playerId);
         continue;
@@ -248,13 +241,6 @@ export class CombatService {
       // ticks up too, not just their own HUD.
       server.to(roomId).emit('playerHealthChanged', { id: playerId, health: newHealth });
       if (newHealth >= MAX_HEALTH) healingNow.delete(playerId);
-    }
-
-    // The room was removed while this tick was running: leave nothing behind
-    // (room numbers are reused, a stale glow would show in the next match).
-    if (!this.regenIntervals.has(roomId)) {
-      this.healing.delete(roomId);
-      return;
     }
 
     // Tell everyone when a player starts or stops regenerating (glow on/off).
@@ -268,31 +254,25 @@ export class CombatService {
    * shields, and a kill is the last poisoner's. The victim hears it as
    * 'healthRegen', which only sets their health bar: no impact or screen flash.
    */
-  private async tickPoison(roomId: string, players: Record<string, Player>, server: Server): Promise<void> {
-    // Every write is issued before anything is awaited: whoever leaves after
-    // this is deleted after it, so no ghost player is written back to Redis.
-    const ticks = this.potionsService.takeDuePoison(roomId).flatMap(({ victimId, poison }) => {
+  private tickPoison(roomId: string, players: Record<string, Player>, server: Server): void {
+    for (const { victimId, poison } of this.potionsService.takeDuePoison(roomId)) {
       const player = players[victimId];
-      if (!player || player.isDead || !players[poison.by.id] || this.potionsService.isInvincible(victimId)) return [];
-      const key = this.playerKey(roomId, victimId);
-      const written = Promise.all([
-        this.redisService.hIncrBy(key, 'health', -POISON_DAMAGE),
-        this.redisService.hSet(key, { lastHitAt: String(Date.now()) }),
-      ]);
-      return [{ victimId, poison, player, key, written }];
-    });
-
-    for (const { victimId, poison, player, key, written } of ticks) {
-      const health = Math.max(0, (await written)[0]);
+      if (!player || player.isDead || !players[poison.by.id] || this.potionsService.isInvincible(victimId)) continue;
+      const health = this.hurt(player, POISON_DAMAGE);
       this.manaService.noteHit(roomId, victimId);
       this.noteHit(victimId, poison.by.id);
       if (!player.isBot) server.to(victimId).emit('healthRegen', { id: victimId, health });
       server.to(roomId).emit('poisonTick', { id: victimId, damage: POISON_DAMAGE });
       server.to(roomId).emit('playerHealthChanged', { id: victimId, health });
-      if (health <= 0) {
-        await this.tryKill({ key, roomId, playerId: victimId, player, shooter: poison.by, server, style: null });
-      }
+      if (health <= 0) this.kill({ roomId, playerId: victimId, player, shooter: poison.by, server, style: null });
     }
+  }
+
+  /** Takes `damage` off a player's health, which restarts the wait before it regenerates. Returns what is left. */
+  private hurt(player: Player, damage: number): number {
+    player.health = Math.max(0, player.health - damage);
+    player.lastHitAt = Date.now();
+    return player.health;
   }
 
   /** Players regenerating right now, for someone joining mid-match. */
@@ -305,20 +285,18 @@ export class CombatService {
    * so every client (the holder included) renders the arc. Dead players
    * can't raise it.
    */
-  async setShield(
+  setShield(
     roomId: string,
     playerId: string,
     up: boolean,
     server: Server,
-  ): Promise<void> {
-    const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
+  ): void {
+    const player = this.playersService.getPlayerFromRoom(roomId, playerId);
     if (!player) return;
     if (up && player.isDead) return;
     if (player.shieldUp === up) return;
 
-    await this.redisService.hSet(this.playerKey(roomId, playerId), {
-      shieldUp: up ? 'true' : 'false',
-    });
+    player.shieldUp = up;
     server.to(roomId).emit('shieldChanged', { id: playerId, up });
   }
 
@@ -339,12 +317,13 @@ export class CombatService {
    * - `directTargetId` is the player the fireball itself struck; they take the
    *   direct-hit bonus.
    */
-  async resolveExplosion(params: {
+  resolveExplosion(params: {
     roomId: string;
     caster: ShooterIdentity;
     center: Vector3;
     directTargetId: string | null;
     server: Server;
+    /** Everyone in the room, if the caller has just read them. */
     players?: Record<string, Player>;
     /** Overrides the caster's level blast size (stomps have their own). */
     radiusScale?: number;
@@ -360,9 +339,9 @@ export class CombatService {
     sparesCaster?: boolean;
     /** How a kill by this blast scores; without it, a direct hit scores as one and splash earns no bonus. */
     killStyle?: KillStyle;
-  }): Promise<ExplosionResult> {
+  }): ExplosionResult {
     const { roomId, caster, center, directTargetId, server } = params;
-    const players = params.players ?? (await this.playersService.getAllPlayersFromRoom(roomId));
+    const players = params.players ?? this.playersService.getAllPlayersFromRoom(roomId);
     const result: ExplosionResult = { hits: [], knockbacks: [], blocked: [] };
     const casterLevel = this.levelOf(caster.id);
     const radiusScale = (params.radiusScale ?? LEVEL_BLAST_RADIUS[casterLevel]) * (params.reach ?? 1);
@@ -421,10 +400,7 @@ export class CombatService {
 
     for (const { id: playerId, damage } of result.hits) {
       const player = players[playerId];
-      const key = this.playerKey(roomId, playerId);
-      const newHealth = Math.max(0, await this.redisService.hIncrBy(key, 'health', -damage));
-      // Any hit restarts the idle window before health regenerates.
-      await this.redisService.hSet(key, { lastHitAt: String(Date.now()) });
+      const newHealth = this.hurt(player, damage);
       this.manaService.noteHit(roomId, playerId);
       if (caster.id !== playerId) this.noteHit(playerId, caster.id);
 
@@ -437,10 +413,10 @@ export class CombatService {
 
       const killed =
         newHealth <= 0 &&
-        (await this.tryKill({
-          key, roomId, playerId, player, shooter: caster, server,
+        this.kill({
+          roomId, playerId, player, shooter: caster, server,
           style: params.killStyle ?? (playerId === directTargetId ? 'directHit' : null),
-        }));
+        });
       // Confirms the hit to the caster: drives the crosshair hit marker (a
       // distinct one when the hit killed).
       if (!caster.isBot) server.to(caster.id).emit('youHit', { targetId: playerId, damage, killed });
@@ -471,8 +447,11 @@ export class CombatService {
     return impulse;
   }
 
-  private async tryKill({
-    key,
+  /**
+   * A player's health ran out. From the check that they were alive to the last
+   * change there is no `await`, so two blasts can never both claim the kill.
+   */
+  private kill({
     roomId,
     playerId,
     player,
@@ -480,138 +459,104 @@ export class CombatService {
     server,
     style,
   }: {
-    key: string;
     roomId: string;
     playerId: string;
-    player: Pick<Player, 'username' | 'position'>;
+    player: Player;
     shooter: ShooterIdentity;
     style: KillStyle | null;
     server: Server;
-  }): Promise<boolean> {
-    const MAX_RETRIES = 3;
+  }): boolean {
+    if (player.isDead) return false;
 
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-      await this.redisService.watch(key);
+    // Scoring, decided before anything changes: whether the victim was #1
+    // and level 3, the kill's style, and who gets an assist.
+    const room = this.playersService.getAllPlayersFromRoom(roomId);
+    // Read before recordKill resets the victim's streak: it also sizes their drop.
+    const victimLevel = this.levelOf(playerId);
+    const bonuses = killBonuses({
+      king: this.kings.get(roomId) === playerId,
+      victimLevel,
+      style,
+    });
+    const killPoints = pointsFor(bonuses);
+    const assisters = assistersFor(this.recentHits.get(playerId) ?? new Map(), shooter.id, playerId, Date.now())
+      .filter((id) => room[id]);
 
-      const isDeadStr = await this.redisService.hGet(key, 'isDead');
-
-      if (isDeadStr === 'true') {
-        await this.redisService.unwatch();
-        return false; // another concurrent blast already claimed the kill
-      }
-
-      // Scoring, decided before anything changes: whether the victim was #1
-      // and level 3, the kill's style, and who gets an assist.
-      const room = await this.playersService.getAllPlayersFromRoom(roomId);
-      // Read before recordKill resets the victim's streak: it also sizes their drop.
-      const victimLevel = this.levelOf(playerId);
-      const bonuses = killBonuses({
-        king: this.kings.get(roomId) === playerId,
-        victimLevel,
-        style,
-      });
-      const killPoints = pointsFor(bonuses);
-      const assisters = assistersFor(this.recentHits.get(playerId) ?? new Map(), shooter.id, playerId, Date.now())
-        .filter((id) => room[id]);
-
-      // Mark dead and increment shooter's kill + victim's death in one transaction
-      const multi = this.redisService.multi();
-      multi.hincrby(this.playerKey(roomId, shooter.id), 'score', killPoints);
-      for (const id of assisters) {
-        multi.hincrby(this.playerKey(roomId, id), 'assists', 1);
-        multi.hincrby(this.playerKey(roomId, id), 'score', POINTS.assist);
-      }
-      multi.hset(key, 'isDead', 'true');
-      multi.hset(key, 'shieldUp', 'false');
-      multi.hincrby(
-        this.playerKey(roomId, shooter.id),
-        'kills',
-        1,
-      );
-      multi.hincrby(key, 'deaths', 1);
-
-      const result = await multi.exec();
-
-      if (result === null) {
-        // WATCH was triggered — another write won the race; retry
-        continue;
-      }
-
-      // This caller won — emit death events. Deliberately NOT removing the
-      // victim from the spatial grid here: grid membership only drives
-      // playerMoved broadcast fan-out (see MovementService.move),
-      // not hit detection, and removing them stops the killer's movement
-      // updates from reaching the corpse — freezing KillCam on the client
-      // mid-chase. Leaving their stale grid entry in place keeps them
-      // receiving nearby updates until they move again post-respawn, at
-      // which point updatePlayerCell relocates/refreshes it naturally.
-
-      server.to(playerId).emit('youDied', { message: 'You are dead!' });
-      this.recentHits.delete(playerId);
-      const scoreOf = (id: string, gained: number) => (room[id]?.score ?? 0) + gained;
-      server.to(roomId).emit('playerDead', {
-        killerSocketId: shooter.id,
-        victimSocketId: playerId,
-        killerName: shooter.username,
-        victimName: player.username,
-        killerScore: scoreOf(shooter.id, killPoints),
-        bonuses,
-        assisters: assisters.map((id) => ({
-          id,
-          name: room[id].username,
-          score: scoreOf(id, POINTS.assist),
-          assists: (room[id].assists ?? 0) + 1,
-        })),
-      });
-      if (!shooter.isBot) {
-        const reasons: ScoreReason[] = ['kill', ...bonuses];
-        server.to(shooter.id).emit('scored', { reasons, points: killPoints });
-      }
-      for (const id of assisters) {
-        if (!room[id].isBot) server.to(id).emit('scored', { reasons: ['assist'], points: POINTS.assist });
-      }
-
-      this.addTeamPoints(
-        roomId,
-        [
-          { team: shooter.team, points: killPoints },
-          ...assisters.map((id) => ({ team: room[id].team, points: POINTS.assist })),
-        ],
-        server,
-      );
-      this.recordKill(roomId, shooter, playerId, player.username, server);
-      this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
-      await this.updateKing(roomId, server);
-      this.scheduleRespawn(key, roomId, playerId, server);
-      return true;
+    player.isDead = true;
+    player.shieldUp = false;
+    player.deaths++;
+    const killer = room[shooter.id]; // missing if they left before it landed
+    if (killer) {
+      killer.kills++;
+      killer.score = (killer.score ?? 0) + killPoints;
     }
-    return false;
+    for (const id of assisters) {
+      room[id].assists = (room[id].assists ?? 0) + 1;
+      room[id].score = (room[id].score ?? 0) + POINTS.assist;
+    }
+
+    // Deliberately NOT removing the victim from the spatial grid here: grid
+    // membership only drives playerMoved broadcast fan-out (see
+    // MovementService.move), not hit detection, and removing them stops the
+    // killer's movement updates from reaching the corpse — freezing KillCam on
+    // the client mid-chase. Leaving their stale grid entry in place keeps them
+    // receiving nearby updates until they move again post-respawn, at which
+    // point updatePlayerCell relocates/refreshes it naturally.
+
+    server.to(playerId).emit('youDied', { message: 'You are dead!' });
+    this.recentHits.delete(playerId);
+    server.to(roomId).emit('playerDead', {
+      killerSocketId: shooter.id,
+      victimSocketId: playerId,
+      killerName: shooter.username,
+      victimName: player.username,
+      killerScore: killer?.score ?? killPoints,
+      bonuses,
+      assisters: assisters.map((id) => ({
+        id,
+        name: room[id].username,
+        score: room[id].score,
+        assists: room[id].assists,
+      })),
+    });
+    if (!shooter.isBot) {
+      const reasons: ScoreReason[] = ['kill', ...bonuses];
+      server.to(shooter.id).emit('scored', { reasons, points: killPoints });
+    }
+    for (const id of assisters) {
+      if (!room[id].isBot) server.to(id).emit('scored', { reasons: ['assist'], points: POINTS.assist });
+    }
+
+    this.addTeamPoints(
+      roomId,
+      [
+        { team: shooter.team, points: killPoints },
+        ...assisters.map((id) => ({ team: room[id].team, points: POINTS.assist })),
+      ],
+      server,
+    );
+    this.recordKill(roomId, shooter, playerId, player.username, server);
+    this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
+    this.updateKing(roomId, server);
+    this.scheduleRespawn(roomId, playerId, player, server);
+    return true;
   }
 
-  private scheduleRespawn(
-    key: string,
-    roomId: string,
-    playerId: string,
-    server: Server,
-  ): void {
-    setTimeout(async () => {
+  private scheduleRespawn(roomId: string, playerId: string, player: Player, server: Server): void {
+    setTimeout(() => {
       try {
-        // Guard: skip if the player already reconnected or game ended
-        const currentIsDead = await this.redisService.hGet(key, 'isDead');
-        if (currentIsDead !== 'true') return;
+        // Skip if they left, or the match ended (and its number was reused).
+        if (!player.isDead || this.playersService.getPlayerFromRoom(roomId, playerId) !== player) return;
 
-        const player = await this.playersService.getPlayerFromRoom(roomId, playerId);
         // The player's own client stands them there too ('playerRespawned').
-        const newPos = player?.isBot && !player.team
-          ? await this.physicsService.getSpawnPosition(roomId)
-          : await this.physicsService.getRespawnPosition(roomId, playerId, player?.team);
+        const newPos = player.isBot && !player.team
+          ? this.physicsService.getSpawnPosition(roomId)
+          : this.physicsService.getRespawnPosition(roomId, playerId, player.team);
 
-        await this.redisService.hSet(key, {
-          isDead: 'false',
-          health: String(100),
-          position: JSON.stringify(newPos),
-          lastHitAt: String(Date.now()),
-        });
+        player.isDead = false;
+        player.health = MAX_HEALTH;
+        player.position = newPos;
+        player.lastHitAt = Date.now();
 
         this.manaService.reset(roomId, playerId, server);
         server.to(playerId).emit('spawnPoint', newPos);

@@ -2,7 +2,7 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  OnModuleDestroy,
+  OnApplicationShutdown,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -42,10 +42,10 @@ const hashToken = (token: string) =>
 
 /**
  * Permanent accounts, login sessions and match results, in one SQLite file. Match state stays
- * in Redis; the only link is `accountId` on a player's Redis record.
+ * in memory; the only link is `accountId` on a player's record.
  */
 @Injectable()
-export class AccountsService implements OnModuleDestroy {
+export class AccountsService implements OnApplicationShutdown {
   private readonly logger = new Logger(AccountsService.name);
   private readonly db: DatabaseSync | null;
   private hashQueue: Promise<unknown> = Promise.resolve();
@@ -114,7 +114,8 @@ export class AccountsService implements OnModuleDestroy {
     }
   }
 
-  onModuleDestroy() {
+  // Not onModuleDestroy: the gateway still saves the running matches after that.
+  onApplicationShutdown() {
     this.db?.close();
   }
 
@@ -191,25 +192,38 @@ export class AccountsService implements OnModuleDestroy {
   }
 
   /**
-   * Saves a player's result. Repeats are ignored: everyone disconnects right
-   * after game over, which would otherwise save the same match again.
+   * Saves players' results, all or none. Running matches are saved this way every
+   * few seconds, each time over the last, until a finished one: everyone
+   * disconnects right after game over, which must not change it again.
    * Never throws, so a database problem can't stop a match from ending.
    */
-  saveMatchResult(r: MatchResult): void {
+  saveMatchResults(results: MatchResult[]): void {
+    if (!this.db || !results.length) return;
     try {
-      this.db
-        ?.prepare(
-          `INSERT INTO match_results
-             (match_id, socket_id, account_id, kills, deaths, assists, score, finished, ended_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (match_id, socket_id) DO NOTHING`,
-        )
-        .run(
-          r.matchId, r.socketId, r.accountId, r.kills, r.deaths, r.assists, r.score,
-          r.finished ? 1 : 0, Date.now(),
-        );
+      const save = this.db.prepare(
+        `INSERT INTO match_results
+           (match_id, socket_id, account_id, kills, deaths, assists, score, finished, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (match_id, socket_id) DO UPDATE SET
+           kills = excluded.kills, deaths = excluded.deaths, assists = excluded.assists,
+           score = excluded.score, finished = excluded.finished, ended_at = excluded.ended_at
+         WHERE finished = 0`,
+      );
+      this.db.exec('BEGIN');
+      try {
+        for (const r of results) {
+          save.run(
+            r.matchId, r.socketId, r.accountId, r.kills, r.deaths, r.assists, r.score,
+            r.finished ? 1 : 0, Date.now(),
+          );
+        }
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
     } catch (err) {
-      this.logger.error(`Could not save a match result: ${String(err)}`);
+      this.logger.error(`Could not save match results: ${String(err)}`);
     }
   }
 

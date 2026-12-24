@@ -26,14 +26,14 @@ afterEach(() => jest.useRealTimers());
 function harness() {
   const store: Record<string, Player> = {};
   const players = {
-    getAllPlayersFromRoom: async () => ({ ...store }),
-    setPlayerInRoom: async (p: Player) => void (store[p.socketId] = p),
-    deletePlayer: async (_r: string, id: string) => void delete store[id],
+    getAllPlayersFromRoom: () => ({ ...store }),
+    setPlayerInRoom: (p: Player) => void (store[p.socketId] = p),
+    deletePlayer: (_r: string, id: string) => void delete store[id],
   };
   const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn() };
   const physics = {
-    getRespawnPosition: async () => new Vector3(),
-    getSpawnPosition: async () => new Vector3(),
+    getRespawnPosition: () => new Vector3(),
+    getSpawnPosition: () => new Vector3(),
     resolveGroundObstacles: (p: Vector3) => p,
     updatePlayerCell: () => {},
     removeFromGrid: jest.fn(),
@@ -43,7 +43,7 @@ function harness() {
     { getHeight: () => 0 } as never, forget as never, {} as never, forget as never, forget as never,
   );
   // Only who is told about whom matters here, not what the bots do.
-  const tickBot = jest.fn(async () => {});
+  const tickBot = jest.fn();
   (bots as any).tickBot = tickBot;
   const emit = jest.fn();
   const server = { to: () => ({ emit }) } as never;

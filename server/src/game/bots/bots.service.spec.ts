@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 
 // The service's collaborators are replaced by plain mocks below; stub their
-// modules so the Redis-backed ones are never loaded.
+// modules so none of them is loaded.
 const stub = (name: string) => ({ [name]: class {} });
 jest.mock('../players/players.service', () => stub('PlayersService'));
 jest.mock('../movement/movement.service', () => stub('MovementService'));
@@ -118,12 +118,12 @@ function world(entities: Player[]) {
   const all = new Map(entities.map((p) => [p.socketId, p]));
   const combat = {
     takeKnockback: () => null,
-    setShield: jest.fn(async (_room: string, id: string, up: boolean) => {
+    setShield: jest.fn((_room: string, id: string, up: boolean) => {
       all.get(id)!.shieldUp = up;
     }),
   };
   const movement = {
-    move: jest.fn(async (_s: unknown, _r: string, mover: { id: string }, position: Vector3, velocity: Vector3, look: Vector3) => {
+    move: jest.fn((_s: unknown, _r: string, mover: { id: string }, position: Vector3, velocity: Vector3, look: Vector3) => {
       const p = all.get(mover.id)!;
       p.position = position;
       p.velocity = velocity;

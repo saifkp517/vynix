@@ -237,8 +237,8 @@ export class BotsService implements OnModuleDestroy {
    * as real players joining rather than a room instantly filling up. Does
    * not await the trickle itself — callers get control back immediately.
    */
-  async fillRoom(roomId: string, targetCount: number, server: Server): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  fillRoom(roomId: string, targetCount: number, server: Server): void {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     const botsNeeded = targetCount - Object.keys(players).length;
 
     if (botsNeeded <= 0) return;
@@ -253,7 +253,7 @@ export class BotsService implements OnModuleDestroy {
       // Room may have ended (game-over cleanup / stopRoom) while we were
       // waiting — stop trickling instead of spawning bots into a dead room.
       if (!this.roomIntervals.has(roomId)) return;
-      await this.spawnBot(roomId, server);
+      this.spawnBot(roomId, server);
     }
   }
 
@@ -274,18 +274,18 @@ export class BotsService implements OnModuleDestroy {
     try {
       if (this.balancing.has(match)) {
         this.balancing.set(match, true);
-        await this.settleTeams(roomId);
+        this.settleTeams(roomId);
         return;
       }
       this.balancing.set(match, true);
       while (this.balancing.get(match)) {
         this.balancing.set(match, false);
-        while (await this.settleTeams(roomId)) {
+        while (this.settleTeams(roomId)) {
           await delay(randomJoinDelay());
           // Over, or the room number is already someone else's.
           if (this.roomIntervals.get(roomId) !== match) return;
-          const team = await this.settleTeams(roomId);
-          if (team) await this.spawnBot(roomId, server, team);
+          const team = this.settleTeams(roomId);
+          if (team) this.spawnBot(roomId, server, team);
         }
       }
       this.balancing.delete(match);
@@ -296,8 +296,8 @@ export class BotsService implements OnModuleDestroy {
   }
 
   /** Sends surplus bots away and returns the side that needs one more, if any. */
-  private async settleTeams(roomId: string): Promise<Team | null> {
-    const players = Object.entries(await this.playersService.getAllPlayersFromRoom(roomId))
+  private settleTeams(roomId: string): Team | null {
+    const players = Object.entries(this.playersService.getAllPlayersFromRoom(roomId))
       .filter(([id]) => !this.botStates.get(id)?.leaving);
     const real = countTeams(players.map(([, p]) => p).filter((p) => !p.isBot));
     const seats = Math.max(BOT_TEAM_FILL_TARGET, real.blue, real.orange);
@@ -319,7 +319,7 @@ export class BotsService implements OnModuleDestroy {
   }
 
   /** Takes one bot out of a running match, as if it had quit. */
-  private async removeBot(roomId: string, botId: string, username: string, server: Server): Promise<void> {
+  private removeBot(roomId: string, botId: string, username: string, server: Server): void {
     this.botStates.delete(botId);
     this.botTargets.delete(botId);
     this.physicsService.removeFromGrid(botId);
@@ -328,7 +328,7 @@ export class BotsService implements OnModuleDestroy {
     this.combatService.forgetPlayer(botId, server);
     this.potionsService.forgetPlayer(botId, server);
     this.manaService.forgetPlayer(botId);
-    await this.playersService.deletePlayer(roomId, botId);
+    this.playersService.deletePlayer(roomId, botId);
     server.to(roomId).emit('playerLeft', { id: botId });
     server.to(roomId).emit('playerDisconnected', botId, username);
   }
@@ -346,12 +346,12 @@ export class BotsService implements OnModuleDestroy {
   /**
    * Stops ticking a room and forgets its bots' in-memory state (target locks,
    * traits). Called when a room has no real players left — no point paying
-   * CPU/network for bots fighting each other with nobody watching. Redis
-   * cleanup for the bot Player records happens via RoomsService.removeRoom,
+   * CPU/network for bots fighting each other with nobody watching. The
+   * bots' Player records go with RoomsService.removeRoom,
    * called by the caller alongside this.
    */
-  async destroyRoom(roomId: string): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  destroyRoom(roomId: string): void {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     for (const [id, player] of Object.entries(players)) {
       if (player.isBot) {
         this.botStates.delete(id);
@@ -363,11 +363,11 @@ export class BotsService implements OnModuleDestroy {
     this.stopRoom(roomId);
   }
 
-  private async spawnBot(roomId: string, server: Server, team?: Team): Promise<void> {
+  private spawnBot(roomId: string, server: Server, team?: Team): void {
     const botId = `${BOT_ID_PREFIX}${uuidv4()}`;
     let spawnPoint = team
-      ? await this.physicsService.getRespawnPosition(roomId, botId, team)
-      : await this.physicsService.getSpawnPosition(roomId);
+      ? this.physicsService.getRespawnPosition(roomId, botId, team)
+      : this.physicsService.getSpawnPosition(roomId);
     spawnPoint.y = this.terrainService.getHeight(spawnPoint.x, spawnPoint.z) + PLAYER_HEIGHT;
     spawnPoint = this.physicsService.resolveGroundObstacles(spawnPoint, PLAYER_RADIUS);
 
@@ -388,7 +388,7 @@ export class BotsService implements OnModuleDestroy {
       shieldUp: false,
     };
 
-    await this.playersService.setPlayerInRoom(bot);
+    this.playersService.setPlayerInRoom(bot);
     this.physicsService.updatePlayerCell(roomId, botId, spawnPoint);
 
     this.botStates.set(botId, {
@@ -468,19 +468,23 @@ export class BotsService implements OnModuleDestroy {
     if (this.roomIntervals.has(roomId)) return;
 
     const interval = setInterval(() => {
-      void this.tickRoom(roomId, server);
+      try {
+        this.tickRoom(roomId, server);
+      } catch (err) {
+        console.error(`[Bots] tickRoom(${roomId}) threw:`, err);
+      }
     }, BOT_TICK_MS);
 
     this.roomIntervals.set(roomId, interval);
   }
 
-  private async tickRoom(roomId: string, server: Server): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  private tickRoom(roomId: string, server: Server): void {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     // Here, so that a bot is never removed while it is making its move.
     for (const [id, { username }] of Object.entries(players)) {
       if (!this.botStates.get(id)?.leaving) continue;
       delete players[id];
-      await this.removeBot(roomId, id, username, server);
+      this.removeBot(roomId, id, username, server);
     }
     const entities = Object.entries(players);
 
@@ -497,8 +501,8 @@ export class BotsService implements OnModuleDestroy {
     // just covers every path that check can't see.
     const hasRealPlayer = entities.some(([, p]) => !p.isBot);
     if (!hasRealPlayer) {
-      await this.destroyRoom(roomId);
-      await this.roomsService.removeRoom(roomId);
+      this.destroyRoom(roomId);
+      this.roomsService.removeRoom(roomId);
       return;
     }
 
@@ -514,8 +518,9 @@ export class BotsService implements OnModuleDestroy {
     const cluster = this.computeClusterCentroid(entities.map(([, p]) => p));
 
     for (const [botId, bot] of bots) {
+      if (bot.isDead) continue; // killed by another bot's turn just now
       const enemies = entities.filter(([, p]) => !sameTeam(bot.team, p.team));
-      await this.tickBot(roomId, botId, bot, enemies, cluster, server);
+      this.tickBot(roomId, botId, bot, enemies, cluster, server);
     }
   }
 
@@ -537,40 +542,40 @@ export class BotsService implements OnModuleDestroy {
     return sum.divideScalar(densest.length);
   }
 
-  private async tickBot(
+  private tickBot(
     roomId: string,
     botId: string,
     bot: Player,
     entities: [string, Player][],
     cluster: Vector3,
     server: Server,
-  ): Promise<void> {
+  ): void {
     const state = this.botStates.get(botId);
     if (!state) return; // spawned before this tick's state map was populated
 
     const now = Date.now();
 
     // A fireball blast pushes a bot before it decides anything else this tick.
-    bot = await this.applyKnockback(roomId, botId, bot, state, server);
+    bot = this.applyKnockback(roomId, botId, bot, state, server);
     // Health check runs every tick, independent of think cadence, so a bot
     // never keeps fighting a tick past its threshold just because it wasn't
     // its turn to "think" — the instant it's low, it breaks off.
     this.updateRecovering(botId, bot, state);
 
     // A slam under way is finished whatever its health says: it can't be called off.
-    if (state.slam && (await this.tickSlam(roomId, botId, bot, state, entities, now, server))) return;
+    if (state.slam && this.tickSlam(roomId, botId, bot, state, entities, now, server)) return;
 
     // A climb is for a fighting bot; one off the ground without one just falls.
     if (state.fsmState === 'RECOVERING') state.perch = null;
     if (!state.perch && isAirborne(bot.position, this.world)) {
-      await this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
+      this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
       return;
     }
 
     // Retreating (not healed enough to fight back): no target scan, no
     // chasing, just get away. See tickRecovery.
     if (state.fsmState === 'RECOVERING' && !state.fightingBack) {
-      await this.tickRecovery(roomId, botId, bot, state, entities, server);
+      this.tickRecovery(roomId, botId, bot, state, entities, server);
       return;
     }
     const recovering = state.fsmState === 'RECOVERING';
@@ -657,13 +662,13 @@ export class BotsService implements OnModuleDestroy {
     if (state.perch && this.givesUpClimb(botId, bot, state, nearestTarget, now)) state.perch = null;
     // Off the ground with nobody left to fight: come down first.
     if (!nearestTarget && isAirborne(bot.position, this.world)) {
-      await this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
+      this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
       return;
     }
 
     // Healed enough to fight but nobody in front of it: keep away from fights.
     if (recovering && !nearestTarget) {
-      await this.tickRecovery(roomId, botId, bot, state, entities, server);
+      this.tickRecovery(roomId, botId, bot, state, entities, server);
       return;
     }
 
@@ -688,13 +693,13 @@ export class BotsService implements OnModuleDestroy {
       // A shield would call the slam off: down first, if it may be lowered yet.
       const held =
         bot.shieldUp &&
-        (await this.updateShield(roomId, botId, bot, bot.position, state, entities, now, true, BOT_SHIELD_CHANCE_CLOSE, server));
+        this.updateShield(roomId, botId, bot, bot.position, state, entities, now, true, BOT_SHIELD_CHANCE_CLOSE, server);
       if (!held) {
         state.fsmState = recovering ? 'RECOVERING' : 'ENGAGED';
         state.slam = { leap: leap!.leap, targetId: nearestTarget!.id, startedAt: now };
         state.perch = null;
         this.roomLastLeapAt.set(roomId, now);
-        await this.tickSlam(roomId, botId, bot, state, entities, now, server);
+        this.tickSlam(roomId, botId, bot, state, entities, now, server);
         return;
       }
     } else if (slamReady && !recovering && !state.perch) {
@@ -761,7 +766,7 @@ export class BotsService implements OnModuleDestroy {
 
     // Shield: raised against someone aiming at the bot, facing them while it is
     // up. A bot that is ready to cast drops it first (after the minimum hold).
-    const shieldFacing = await this.updateShield(
+    const shieldFacing = this.updateShield(
       roomId,
       botId,
       bot,
@@ -775,7 +780,7 @@ export class BotsService implements OnModuleDestroy {
     );
     if (shieldFacing) cameraDirection = shieldFacing;
 
-    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+    this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
 
     // Human-like reaction time before the first shot of an engagement, then
     // a tight per-bot cooldown between subsequent shots — every tick once
@@ -785,7 +790,7 @@ export class BotsService implements OnModuleDestroy {
     // Shielded bots can't attack (the server refuses): hold fire.
     if (attack !== 'fireball' || shieldFacing) return;
     state.lastFiredAt = now;
-    await this.castAt(roomId, botId, bot, newPosition, nearestTarget!.id, nearestTarget!.player, server);
+    this.castAt(roomId, botId, bot, newPosition, nearestTarget!.id, nearestTarget!.player, server);
   }
 
   // ── Slams ────────────────────────────────────────────────────────────────────
@@ -936,17 +941,17 @@ export class BotsService implements OnModuleDestroy {
   }
 
   /** A tick of a bot that is off the ground and has nothing better to do than land. */
-  private async tickAirborne(
+  private tickAirborne(
     roomId: string,
     botId: string,
     bot: Player,
     state: BotState,
     look: Vector3,
     server: Server,
-  ): Promise<void> {
+  ): void {
     const { position, velocity } = this.stepClimb(bot, state, Date.now());
     state.velocity = velocity;
-    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, look);
+    this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, look);
   }
 
   /** Forgets a climb or slam (the bot died). */
@@ -964,7 +969,7 @@ export class BotsService implements OnModuleDestroy {
    * stomp a tick after landing, so that on players' screens (which smooth
    * movement) the bot has landed. False if the slam is stale, which drops it.
    */
-  private async tickSlam(
+  private tickSlam(
     roomId: string,
     botId: string,
     bot: Player,
@@ -972,7 +977,7 @@ export class BotsService implements OnModuleDestroy {
     entities: [string, Player][],
     now: number,
     server: Server,
-  ): Promise<boolean> {
+  ): boolean {
     const slam = state.slam!;
     if (now - slam.startedAt > SLAM_STALE_MS) {
       state.slam = null;
@@ -982,7 +987,7 @@ export class BotsService implements OnModuleDestroy {
       state.slam = null;
       state.lastFiredAt = state.lastSlamAt = now; // the cooldowns run from the landing
       state.slamMiss = randomMiss(state.slamAimError);
-      await this.stompService.stomp(roomId, { id: botId, username: bot.username, isBot: true }, server);
+      this.stompService.stomp(roomId, { id: botId, username: bot.username, isBot: true }, server);
       return true;
     }
 
@@ -997,7 +1002,7 @@ export class BotsService implements OnModuleDestroy {
     // The velocity that leads to next tick's spot, so clients glide along the arc.
     const velocity = advanceLeap(next, this.world).position.clone().sub(next.position).multiplyScalar(1000 / BOT_TICK_MS);
     const look = new Vector3(next.aim.x - next.position.x, 0, next.aim.z - next.position.z);
-    await this.movementService.move(
+    this.movementService.move(
       server,
       roomId,
       { id: botId, username: bot.username },
@@ -1025,7 +1030,7 @@ export class BotsService implements OnModuleDestroy {
    * with a couple of fixed-point passes.
    * The per-bot aim error cone still applies.
    */
-  private async castAt(
+  private castAt(
     roomId: string,
     botId: string,
     bot: Player,
@@ -1033,7 +1038,7 @@ export class BotsService implements OnModuleDestroy {
     targetId: string,
     target: Player,
     server: Server,
-  ): Promise<void> {
+  ): void {
     const center = target.position.clone().setY(target.position.y - PLAYER_HITBOX_Y_OFFSET);
     const velocity = this.physicsService.getVelocityEstimate(targetId, BOT_AIM_LEAD_WINDOW_MS) ?? new Vector3();
     velocity.y = 0; // jumps are not predictable from position samples
@@ -1049,7 +1054,7 @@ export class BotsService implements OnModuleDestroy {
     fireballLaunchDirection(from, aim, launch);
     const direction = this.applyAimError(new Vector3(launch.x, launch.y, launch.z), this.botStates.get(botId)!.aimErrorMaxRad);
 
-    await this.fireballService.castFireball(
+    this.fireballService.castFireball(
       { id: botId, username: bot.username, isBot: true },
       {
         roomId,
@@ -1101,14 +1106,14 @@ export class BotsService implements OnModuleDestroy {
    * Which way is "away" is worked out fresh each tick from everyone near, the
    * closer ones weighing more, bent back from the mountain wall.
    */
-  private async tickRecovery(
+  private tickRecovery(
     roomId: string,
     botId: string,
     bot: Player,
     state: BotState,
     entities: [string, Player][],
     server: Server,
-  ): Promise<void> {
+  ): void {
     const now = Date.now();
     const closest = this.findClosestEnemy(botId, bot.position, entities);
     const shielding =
@@ -1135,13 +1140,13 @@ export class BotsService implements OnModuleDestroy {
         // No hold timer of its own: the retreat lowers it, and once it is over
         // updateShield sees an expired shield and drops it so the bot can cast.
         state.shieldUntil = 0;
-        await this.combatService.setShield(roomId, botId, true, server);
+        this.combatService.setShield(roomId, botId, true, server);
       }
     } else {
       cameraDirection = direction.clone();
       if (bot.shieldUp && now >= state.shieldMinUntil) {
         state.nextShieldAt = now;
-        await this.combatService.setShield(roomId, botId, false, server);
+        this.combatService.setShield(roomId, botId, false, server);
       } else if (bot.shieldUp) {
         cameraDirection = closest
           ? closest.player.position.clone().sub(newPosition).normalize()
@@ -1149,7 +1154,7 @@ export class BotsService implements OnModuleDestroy {
       }
     }
 
-    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+    this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
   }
 
   /** The nearest living enemy (player or bot) to `from`, whatever it is looking at, or null. */
@@ -1263,7 +1268,7 @@ export class BotsService implements OnModuleDestroy {
    * Returns the direction to face while the shield is up (the blocking dome is
    * centred on the player's cameraDirection), or null when it is down.
    */
-  private async updateShield(
+  private updateShield(
     roomId: string,
     botId: string,
     bot: Player,
@@ -1274,7 +1279,7 @@ export class BotsService implements OnModuleDestroy {
     readyToFire: boolean,
     chanceClose: number,
     server: Server,
-  ): Promise<Vector3 | null> {
+  ): Vector3 | null {
     const threat = this.findShieldThreat(botId, position, entities);
     const lowMana = !this.manaService.canSpend(botId, FIREBALL_MANA_COST * BOT_SHIELD_LOW_MANA_SHOTS, now);
     const facingThreat = () =>
@@ -1289,7 +1294,7 @@ export class BotsService implements OnModuleDestroy {
         state.nextShieldAt =
           now + (lowMana ? BOT_SHIELD_COOLDOWN_LOW_MANA_MS : randomBetween(BOT_SHIELD_COOLDOWN_MIN_MS, BOT_SHIELD_COOLDOWN_MAX_MS));
         state.shieldUntil = 0;
-        await this.combatService.setShield(roomId, botId, false, server);
+        this.combatService.setShield(roomId, botId, false, server);
         return null;
       }
       return facingThreat();
@@ -1305,7 +1310,7 @@ export class BotsService implements OnModuleDestroy {
       : randomBetween(BOT_SHIELD_HOLD_MIN_MS, BOT_SHIELD_HOLD_MAX_MS);
     state.shieldUntil = now + hold;
     state.shieldMinUntil = now + Math.min(hold, BOT_SHIELD_HOLD_MIN_MS);
-    await this.combatService.setShield(roomId, botId, true, server);
+    this.combatService.setShield(roomId, botId, true, server);
     return facingThreat();
   }
 
@@ -1320,7 +1325,7 @@ export class BotsService implements OnModuleDestroy {
    * is part of the flight. The vertical part of the impulse is dropped. Returns
    * the bot as it now stands.
    */
-  private async applyKnockback(roomId: string, botId: string, bot: Player, state: BotState, server: Server): Promise<Player> {
+  private applyKnockback(roomId: string, botId: string, bot: Player, state: BotState, server: Server): Player {
     const impulse = this.combatService.takeKnockback(botId);
     if (impulse) {
       state.knockback.x += impulse.x;
@@ -1338,7 +1343,7 @@ export class BotsService implements OnModuleDestroy {
     position = this.standAt(bot, this.physicsService.resolveGroundObstacles(position, PLAYER_RADIUS), state);
 
     const velocity = delta.clone().divideScalar(dt);
-    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, bot.cameraDirection);
+    this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, bot.cameraDirection);
     return { ...bot, position };
   }
 

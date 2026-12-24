@@ -2,8 +2,6 @@ import { Logger } from '@nestjs/common';
 import type { Server } from 'socket.io';
 import { Vector3 } from 'three';
 
-// PlayersService drags in the Redis module, whose ESM-only dependencies jest can't load.
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
 
 import { MovementService } from './movement.service';
 import { PhysicsService } from '../physics/physics.service';
@@ -31,9 +29,9 @@ describe('MovementService', () => {
     sent = [];
     saved = {};
     const players = {
-      updatePlayerInRoom: async (_: string, id: string, p: any) => void (saved[id] = { username: id, ...saved[id], ...p }),
-      getPlayerFromRoom: async (_: string, id: string) => saved[id] ?? null,
-      getAllPlayersFromRoom: async () => saved,
+      updatePlayerInRoom: (_: string, id: string, p: any) => void (saved[id] = { username: id, ...saved[id], ...p }),
+      getPlayerFromRoom: (_: string, id: string) => saved[id] ?? null,
+      getAllPlayersFromRoom: () => saved,
     } as unknown as PlayersService;
     physics = new PhysicsService(players, { getHeight: () => 0 } as unknown as TerrainService);
     movement = new MovementService(players, physics, { moved: () => {} } as never);

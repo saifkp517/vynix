@@ -1,14 +1,13 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { StompService } from './stomp.service';
 import { FireballService } from './fireball.service';
 import { CombatService } from './combat.service';
 import { ManaService } from './mana.service';
 import { PhysicsService } from '../physics/physics.service';
+import { PlayersService } from '../players/players.service';
 import { type Player, PLAYER_HEIGHT } from '../players/players.types';
 import { FIREBALL_MANA_COST, MANA_MAX } from '../../../../shared/mana';
 import {
@@ -41,21 +40,11 @@ function player(id: string, x: number, z: number, extra: Partial<Player> = {}): 
 
 function harness(list: Player[], height: (x: number, z: number) => number = () => 0) {
   const players = Object.fromEntries(list.map((p) => [p.socketId, p]));
-  const health = new Map<string, number>();
-  const redis = {
-    hIncrBy: async (key: string, _field: string, by: number) => {
-      health.set(key, (health.get(key) ?? 100) + by);
-      return health.get(key);
-    },
-    hSet: async () => undefined,
-  } as any;
-  const playersService = {
-    getAllPlayersFromRoom: async () => players,
-    getPlayerFromRoom: async (_room: string, id: string) => players[id] ?? null,
-  } as any;
+  const playersService = new PlayersService();
+  (playersService as any).rooms.set(room, players);
   const physics = new PhysicsService(playersService, { getHeight: height } as any);
   const mana = new ManaService();
-  const combat = new CombatService(redis, playersService, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
+  const combat = new CombatService(playersService, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = { to: (to: string) => ({ emit: (event: string, payload: any) => emits.push({ to, event, payload }) }) } as any;
   return {
@@ -99,15 +88,14 @@ describe('StompService', () => {
   it.each([[1, 77], [2, 100], [3, 150]] as const)('at level %i does %i at the centre', async (level, max) => {
     const h = harness([stomper(), player('on', 0, 0), player('edge', STOMP_RADIUS * STOMP_LEVEL_RADIUS[level], 0)]);
     jest.spyOn(h.combat, 'levelOf').mockReturnValue(level);
-    // Fatal hits run the kill bookkeeping, which needs a real Redis.
-    jest.spyOn(h.combat as any, 'tryKill').mockResolvedValue(true);
+    jest.spyOn(h.combat as any, 'kill').mockReturnValue(true);
     await h.stomps.stomp(room, me, h.server, T0);
     expect(h.damage()).toEqual({ on: max, edge: STOMP_DAMAGE_EDGE[level] });
   });
 
   it('multiplies damage by how far the slam dropped, once per slam', async () => {
     const h = harness([stomper(), player('t', 12, 0)]);
-    jest.spyOn(h.combat as any, 'tryKill').mockResolvedValue(true);
+    jest.spyOn(h.combat as any, 'kill').mockReturnValue(true);
     const base = stompDamage(12 / STOMP_RADIUS, 1);
     /** Slams from `drop` above the ground (where the harness's stomper is) and returns the damage. */
     const slam = async (drop: number, at: number, landsAfter = 1000) => {

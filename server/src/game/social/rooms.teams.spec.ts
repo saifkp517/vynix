@@ -1,5 +1,3 @@
-// These drag in the Redis module, whose ESM-only dependencies jest can't load.
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
 jest.mock('../gateway/game.gateway', () => ({ GameGateway: class GameGateway {} }));
 jest.mock('../rooms/rooms.service', () => ({ RoomsService: class RoomsService {} }));
 jest.mock('../../accounts/friends.service', () => ({ FriendsService: class FriendsService {} }));
@@ -12,14 +10,14 @@ function harness(teams: Record<string, Team>, meta: object = {}) {
   let queue: Promise<unknown> = Promise.resolve();
   const rooms = {
     exclusive: (change: () => Promise<unknown>) => (queue = queue.then(change)),
-    getMeta: async () => ({ kind: 'custom', mode: 'teams', hostSocketId: 'host', durationMs: 60_000, ...meta }),
+    getMeta: () => ({ kind: 'custom', mode: 'teams', hostSocketId: 'host', durationMs: 60_000, ...meta }),
   };
   const players = {
-    getAllPlayersFromRoom: async () => structuredClone(inRoom),
-    updatePlayerInRoom: async (_r: string, id: string, change: object) => void Object.assign(inRoom[id], change),
+    getAllPlayersFromRoom: () => ({ ...inRoom }),
+    updatePlayerInRoom: (_r: string, id: string, change: object) => void Object.assign(inRoom[id], change),
   };
   const emit = jest.fn();
-  const startMatch = jest.fn(async () => {});
+  const startMatch = jest.fn();
   const game = { server: { to: () => ({ emit }) }, startMatch };
   const gateway = new RoomsGateway(rooms as any, players as any, {} as any, game as any);
   const socket = (id: string) => ({ id, data: { roomId: '1234' } }) as any;

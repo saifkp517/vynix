@@ -11,6 +11,7 @@ export interface MatchLost {
 const ENDED: MatchLost = { title: "This match has ended", detail: "Everyone left or time ran out." };
 const LEFT: MatchLost = { title: "You’re no longer in this match", detail: "Refreshing or leaving the page takes you out." };
 const DROPPED: MatchLost = { title: "Connection lost", detail: "You were taken out of the match." };
+const RESTARTING: MatchLost = { title: "The server is restarting", detail: "Your result so far was saved. Try again in a minute." };
 
 /**
  * Why the match page has no match to show, or null while all is well. The
@@ -45,10 +46,14 @@ export function useMatchLost(roomId: string): MatchLost | null {
       // Our own disconnects are game over and leaving the page.
       if (reason !== "io client disconnect") lose(DROPPED);
     };
+    // Sent just before the server stops, so it comes before the disconnect.
+    const onRestarting = () => lose(RESTARTING);
     socket.on("disconnect", onDisconnect);
+    socket.on("serverRestarting", onRestarting);
     return () => {
       live = false;
       socket.off("disconnect", onDisconnect);
+      socket.off("serverRestarting", onRestarting);
     };
   }, [roomId]);
 

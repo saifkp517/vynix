@@ -19,17 +19,16 @@ export class MovementService {
    *
    * Only players nearby hear about moves, so when two get too far apart each is
    * told once ('playerOutOfRange'); otherwise the other would stay frozen where
-   * they were last seen. All of it is sent before the first await: a move sent
-   * after a slow save could arrive after "player left" and bring them back.
+   * they were last seen.
    */
-  async move(
+  move(
     server: Server,
     roomId: string,
     mover: { id: string; username: string },
     position: Vector3,
     velocity: Vector3,
     cameraDirection: Vector3,
-  ): Promise<void> {
+  ): void {
     const { nearby, entered, left } = this.physicsService.updatePlayerCell(roomId, mover.id, position);
     this.physicsService.recordPosition(mover.id, position);
     this.replays.moved(roomId, mover, position, cameraDirection);
@@ -42,13 +41,13 @@ export class MovementService {
       server.to(id).emit('playerMoved', { ...mover, position, velocity, cameraDirection });
     }
 
-    await this.playersService.updatePlayerInRoom(roomId, mover.id, { position, velocity, cameraDirection });
-    await Promise.all(entered.map((id) => this.introduce(server, roomId, id, mover.id)));
+    this.playersService.updatePlayerInRoom(roomId, mover.id, { position, velocity, cameraDirection });
+    for (const id of entered) this.introduce(server, roomId, id, mover.id);
   }
 
   /** Shows `to` where `id` is now: someone standing still (a healing bot) sends no moves of their own. */
-  private async introduce(server: Server, roomId: string, id: string, to: string): Promise<void> {
-    const player = await this.playersService.getPlayerFromRoom(roomId, id);
+  private introduce(server: Server, roomId: string, id: string, to: string): void {
+    const player = this.playersService.getPlayerFromRoom(roomId, id);
     if (!player || player.isDead || !this.physicsService.areNearby(roomId, to, id)) return;
     server.to(to).emit('playerMoved', {
       id,
@@ -63,8 +62,8 @@ export class MovementService {
    * Everyone alive in the room, for the radar: the only thing players hear about
    * those too far away for 'playerMoved'. Whole units, [id, x, z], to stay small.
    */
-  async sendRadar(server: Server, roomId: string): Promise<void> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  sendRadar(server: Server, roomId: string): void {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     const dots = Object.entries(players)
       .filter(([, p]) => !p.isDead)
       .map(([id, p]) => [id, Math.round(p.position.x), Math.round(p.position.z)]);

@@ -126,18 +126,18 @@ export class StatsService {
 
   /**
    * A match's clock has started: everyone in the room now begins a stay.
-   * `getMeta` looks up the room's permanent match id (from Redis), inside the try.
+   * `getMeta` looks up the room's permanent match id, inside the try.
    */
-  async matchStarted(
+  matchStarted(
     roomId: string,
     plannedMs: number,
     sockets: StatSocket[],
-    getMeta: () => Promise<{ kind: 'quick' | 'custom'; matchId: string } | null>,
+    getMeta: () => { kind: 'quick' | 'custom'; matchId: string } | null,
     now = Date.now(),
-  ): Promise<void> {
+  ): void {
     try {
       if (!this.db) return;
-      const meta = await getMeta();
+      const meta = getMeta();
       if (!meta) return;
       const match: LiveMatch = {
         matchId: meta.matchId, kind: meta.kind, startedAt: now, plannedMs,

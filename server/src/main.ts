@@ -1,4 +1,4 @@
-import 'dotenv/config'; // must run before AppModule import — RedisModule reads process.env at module-load time
+import 'dotenv/config'; // must run before AppModule import — some modules read process.env at module-load time
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
@@ -16,6 +16,9 @@ async function bootstrap() {
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
+
+  // On a deploy or Ctrl+C, GameGateway saves the running matches first.
+  app.enableShutdownHooks();
 
   await app.listen(process.env.PORT ?? 4000);
 }

@@ -1,10 +1,9 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { CombatService } from './combat.service';
+import { PlayersService } from '../players/players.service';
 import { type Player } from '../players/players.types';
 
 Logger.overrideLogger(false);
@@ -31,25 +30,17 @@ function player(id: string, extra: Partial<Player> = {}): Player {
   };
 }
 
-// Regen as the real combat service runs it, with Redis stood in for by a map
-// that applies the same rule as RedisService.healIfAlive.
+// Regen as the real combat service runs it.
 function harness(list: Player[]) {
   const store = new Map(list.map((p) => [p.socketId, p]));
-  const redis = {
-    healIfAlive: jest.fn(async (key: string, amount: number, max: number) => {
-      const p = store.get(key.split(':')[2]);
-      if (!p || p.isDead || p.health <= 0) return -1;
-      p.health = Math.min(max, p.health + amount);
-      return p.health;
-    }),
-  };
-  const players = { getAllPlayersFromRoom: async () => Object.fromEntries(store) };
-  const combat = new CombatService(redis as never, players as never, {} as never, { takeDuePoison: () => [] } as never, {} as never) as any;
+  const players = new PlayersService();
+  for (const p of list) players.setPlayerInRoom(p);
+  const combat = new CombatService(players, {} as never, { takeDuePoison: () => [] } as never, {} as never) as any;
   combat.regenIntervals.set(room, setInterval(() => {}, 1e9).unref()); // as startRegen leaves it
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = { to: (to: string) => ({ emit: (event: string, payload: unknown) => emits.push({ to, event, payload }) }) } as any;
   const of = (event: string) => emits.filter((e) => e.event === event);
-  return { combat, store, redis, server, emits, of };
+  return { combat, store, server, emits, of };
 }
 
 describe('regen under the player rules, for bots too', () => {
@@ -82,18 +73,12 @@ describe('regen under the player rules, for bots too', () => {
     expect(store.get('human')!.health).toBe(41);
   });
 
-  it('never heals a dead bot, nor one that died after the tick read it', async () => {
-    const { combat, server, store, redis, of } = harness([player('dead', { isBot: true, isDead: true, health: 0 })]);
+  it('never heals a dead bot', async () => {
+    const { combat, server, store, of } = harness([player('dead', { isBot: true, isDead: true, health: 0 })]);
     await combat.tickRegen(room, server);
-    expect(redis.healIfAlive).not.toHaveBeenCalled();
+    expect(store.get('dead')!.health).toBe(0);
     expect(of('playerHealthChanged')).toHaveLength(0);
-
-    // Alive when read, killed before the write lands: redis says no, nothing is sent.
-    const late = harness([player('late', { isBot: true })]);
-    late.redis.healIfAlive.mockResolvedValueOnce(-1);
-    await late.combat.tickRegen(room, late.server);
-    expect(late.of('playerHealthChanged')).toHaveLength(0);
-    expect(late.of('playerRegen')).toHaveLength(0);
+    expect(of('playerRegen')).toHaveLength(0);
   });
 
   it('turns the glow off when a healing bot dies, and when it is full, and not twice', async () => {
@@ -119,16 +104,5 @@ describe('regen under the player rules, for bots too', () => {
     expect(h.combat.healingIn(room)).toEqual(['b2']);
     h.combat.stopRoom(room);
     expect(h.combat.healingIn(room)).toEqual([]);
-  });
-
-  it('a tick still running when the room is removed leaves no glow state behind', async () => {
-    const h = harness([player('bot', { isBot: true })]);
-    h.redis.healIfAlive.mockImplementationOnce(async () => {
-      h.combat.stopRoom(room);
-      return 41;
-    });
-    await h.combat.tickRegen(room, h.server);
-    expect(h.combat.healingIn(room)).toEqual([]);
-    expect(h.of('playerRegen')).toHaveLength(0);
   });
 });

@@ -1,10 +1,6 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-// PlayersService drags in the Redis module, whose ESM-only dependencies jest
-// can't load. Physics only needs its type (and getAllPlayersFromRoom, stubbed
-// below), so replace the module.
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
 
 import { PhysicsService, BoxSpec } from './physics.service';
 import { PlayersService } from '../players/players.service';
@@ -21,7 +17,7 @@ import {
 // Keep the service's startup log lines out of the test output.
 Logger.overrideLogger(false);
 
-const noPlayers = { getAllPlayersFromRoom: async () => ({}) } as unknown as PlayersService;
+const noPlayers = { getAllPlayersFromRoom: () => ({}) } as unknown as PlayersService;
 
 const stubTerrain = (height: (x: number, z: number) => number) =>
   ({ getHeight: height }) as unknown as TerrainService;
@@ -253,7 +249,7 @@ describe('respawning and team starts', () => {
   const flat = (a: Vector3, b: Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
   const real = { getHeight: terrainHeight } as unknown as TerrainService;
   const withPlayers = (players: Record<string, object>) =>
-    new PhysicsService({ getAllPlayersFromRoom: async () => players } as unknown as PlayersService, real);
+    new PhysicsService({ getAllPlayersFromRoom: () => players } as unknown as PlayersService, real);
   const at = (x: number, z: number, team?: string, isDead = false) => ({ position: new Vector3(x, 0, z), team, isDead });
 
   it('brings a player back beside a living teammate, away from enemies', async () => {

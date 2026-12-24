@@ -53,18 +53,16 @@ export class StompService {
   }
 
   /** False if refused: cooldown, not enough mana, dead or shielded. */
-  async stomp(roomId: string, stomper: ShooterIdentity, server: Server, now = Date.now()): Promise<boolean> {
+  stomp(roomId: string, stomper: ShooterIdentity, server: Server, now = Date.now()): boolean {
     const slam = this.slams.get(stomper.id);
     this.slams.delete(stomper.id); // each start counts for one landing
     if (this.onCooldown(stomper.id, now)) return false;
 
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     const self = players[stomper.id];
     if (!self || self.isDead || self.shieldUp) return false;
 
-    // Checked again: another stomp may have landed while we awaited the players.
     // A refused spend tells the client its real mana.
-    if (this.onCooldown(stomper.id, now)) return false;
     if (!this.manaService.spend(roomId, stomper.id, STOMP_MANA_COST, server, { activity: true, isBot: stomper.isBot }, now)) {
       return false;
     }
@@ -78,7 +76,7 @@ export class StompService {
     // Before the damage, so everyone sees the slam and then what it did.
     server.to(roomId).emit('stomped', { id: stomper.id, point: { x, y: y - PLAYER_HEIGHT, z }, radius, power });
 
-    await this.combatService.resolveExplosion({
+    this.combatService.resolveExplosion({
       roomId,
       caster: { ...stomper, team: self.team },
       center: self.position.clone().setY(y - PLAYER_HITBOX_Y_OFFSET),

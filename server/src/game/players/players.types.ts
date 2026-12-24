@@ -13,7 +13,7 @@ export interface Player {
     isDead: boolean;
     kills: number;
     deaths: number;
-    // Points (shared/scoring.ts) and assists; missing in older Redis rows = 0.
+    // Points (shared/scoring.ts) and assists; missing = 0.
     score?: number;
     assists?: number;
     cameraDirection: Vector3;

@@ -137,14 +137,14 @@ export class ReplaysService {
   }
 
   /** The match clock has started. `load` looks up its id and players, inside the try. */
-  async matchStarted(roomId: string, startedAt: number, plannedMs: number, load: () => Promise<ReplayStart | null>): Promise<void> {
+  matchStarted(roomId: string, startedAt: number, plannedMs: number, load: () => ReplayStart | null): void {
     try {
       if (!this.dir) return;
       if (this.live.size >= MAX_RECORDINGS) {
         this.logger.warn(`Not recording room ${roomId}: ${MAX_RECORDINGS} matches are being recorded already`);
         return;
       }
-      const match = await load();
+      const match = load();
       if (!match || !MATCH_ID.test(match.matchId)) return;
 
       const gzip = createGzip();

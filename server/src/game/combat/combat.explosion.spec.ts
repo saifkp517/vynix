@@ -1,16 +1,11 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-// These services drag in the Redis module, whose ESM-only dependencies jest
-// can't load; the tests only need their shapes, supplied as fakes below.
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { CombatService } from './combat.service';
 import { ManaService } from './mana.service';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
-import { RedisService } from '../redis/redis.service';
 import { TerrainService } from '../terrain/terrain.service';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { MANA_MAX, shieldBlockGain } from '../../../../shared/mana';
@@ -44,24 +39,16 @@ function player(id: string, centre: [number, number, number], extra: Partial<Pla
 }
 
 function harness(height: (x: number, z: number) => number = () => 0) {
-  const health = new Map<string, number>();
-  const redis = {
-    hIncrBy: jest.fn(async (key: string, _field: string, by: number) => {
-      const next = (health.get(key) ?? 100) + by;
-      health.set(key, next);
-      return next;
-    }),
-    hSet: jest.fn(async () => undefined),
-  } as unknown as RedisService;
-  // getPlayerFromRoom serves setShield; tests put the players it should find in `live`.
+  // Serves setShield; tests put the players it should find in `live`.
   const live: Record<string, Player> = {};
-  const players = { getPlayerFromRoom: async (_room: string, id: string) => live[id] ?? null } as unknown as PlayersService;
+  const players = new PlayersService();
+  (players as any).rooms.set(room, live);
   const physics = new PhysicsService(
-    { getAllPlayersFromRoom: async () => ({}) } as unknown as PlayersService,
+    new PlayersService(),
     { getHeight: height } as unknown as TerrainService,
   );
   const mana = new ManaService();
-  const combat = new CombatService(redis, players, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
+  const combat = new CombatService(players, physics, { onDeath: () => {}, takeDuePoison: () => [], isInvincible: () => false, poisonOnHit: () => {} } as any, mana);
 
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = {
@@ -70,7 +57,7 @@ function harness(height: (x: number, z: number) => number = () => 0) {
     }),
   } as any;
   const eventsFor = (to: string, event: string) => emits.filter((e) => e.to === to && e.event === event);
-  return { combat, server, emits, eventsFor, redis, mana, live };
+  return { combat, server, emits, eventsFor, mana, live };
 }
 
 const caster = { id: 'caster', username: 'caster' };
@@ -111,7 +98,7 @@ describe('CombatService.resolveExplosion', () => {
 
   it('does the full direct-hit damage however far the fireball flew', async () => {
     const { combat, server } = harness();
-    jest.spyOn(combat as any, 'tryKill').mockResolvedValue(true); // a direct hit kills
+    jest.spyOn(combat as any, 'kill').mockReturnValue(true); // a direct hit kills
     const players = { caster: player('caster', [-90, 5, 0]), struck: player('struck', [0, 5, 0]) };
     const result = await combat.resolveExplosion({ roomId: room, caster, center: new Vector3(0, 5, 0), directTargetId: 'struck', server, players, reach: 4 });
     expect(result.hits).toEqual([{ id: 'struck', damage: DIRECT_HIT_DAMAGE }]);
@@ -119,7 +106,7 @@ describe('CombatService.resolveExplosion', () => {
 
   it('gives the direct-hit damage only to the player the fireball struck', async () => {
     const { combat, server } = harness();
-    jest.spyOn(combat as any, 'tryKill').mockResolvedValue(true); // a direct hit kills
+    jest.spyOn(combat as any, 'kill').mockReturnValue(true); // a direct hit kills
     const center = new Vector3(0, 5, 0);
     const players = { caster: player('caster', [-30, 5, 0]), struck: player('struck', [1.5, 5, 0]), near: player('near', [-1.5, 5, 0]) };
 
@@ -195,14 +182,14 @@ describe('CombatService.resolveExplosion', () => {
   });
 
   it('never damages the caster, but still knocks them back (rocket jump)', async () => {
-    const { combat, server, eventsFor, redis } = harness();
+    const { combat, server, eventsFor } = harness();
     const center = new Vector3(0, 1, 0);
     const players = { caster: player('caster', [1, 2, 0]) };
 
     const result = await combat.resolveExplosion({ roomId: room, caster, center, directTargetId: null, server, players });
 
     expect(result.hits).toEqual([]);
-    expect(redis.hIncrBy).not.toHaveBeenCalled();
+    expect(players.caster.health).toBe(100);
     expect(eventsFor('caster', 'hit')).toHaveLength(0);
     expect(eventsFor('caster', 'youHit')).toHaveLength(0);
 

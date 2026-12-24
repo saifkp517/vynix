@@ -333,7 +333,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // hit — one event, two effects: HitImpact's particle burst (via the trigger
     // ref, B1) and GameInfo's health + screen-flash (via the store, B4). Trust
     // the server's post-hit health instead of guessing locally — a
-    // locally-decremented value never resyncs with Redis truth if a 'hit'
+    // locally-decremented value never resyncs with the server's if a 'hit'
     // event is ever dropped or reordered.
     const handleShotAnimation = ({ rayOrigin, health }: { rayOrigin: { x: number; y: number; z: number }; health: number }) => {
       if (!rayOrigin) return;

@@ -14,7 +14,6 @@ import { Vector3 } from 'three';
 
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
-import { RedisService } from '../redis/redis.service';
 import { PLAYER_HITBOX_Y_OFFSET, type Player, type ShooterIdentity } from '../players/players.types';
 import { terrainHeight } from '../../../../shared/terrain';
 import type { StreakLevel } from '../../../../shared/levels';
@@ -47,7 +46,7 @@ const PICKUP_TICK_MS = 150;
 /** Map boxes are kept at least this far apart where possible. */
 const SPOT_MIN_SPACING = 45;
 const MAX_HEALTH = 100;
-/** What healing from boxes is capped at: more than anyone can collect, as the Redis script needs a number. */
+/** What healing from boxes is capped at: more than anyone can collect. */
 const NO_CAP = 1e9;
 /** A box must be this close in height to the player passing it. */
 const PICKUP_HEIGHT = 5;
@@ -75,12 +74,10 @@ interface Effects {
   until: Partial<Record<MapPotionType, number>>;
 }
 
-/** The highest health a player reached in this life, and which life it is. */
+/** The highest health a player reached in this life, once past 100. */
 interface Stack {
   roomId: string;
   peak: number;
-  /** Counts deaths: a pickup that began in an earlier life must not leave its peak in this one. */
-  life: number;
 }
 
 export interface Poisoning {
@@ -132,7 +129,6 @@ export class PotionsService implements OnModuleDestroy {
   constructor(
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
-    private readonly redisService: RedisService,
   ) {}
 
   onModuleDestroy() {
@@ -154,7 +150,11 @@ export class PotionsService implements OnModuleDestroy {
     }
     server.to(roomId).emit('potionsState', { spots: this.boxesIn(roomId) });
     const interval = setInterval(() => {
-      this.tick(roomId, server).catch((err) => console.error(`[Potions] tick(${roomId}) threw:`, err));
+      try {
+        this.tick(roomId, server);
+      } catch (err) {
+        console.error(`[Potions] tick(${roomId}) threw:`, err);
+      }
     }, PICKUP_TICK_MS);
     this.intervals.set(roomId, interval);
   }
@@ -259,10 +259,9 @@ export class PotionsService implements OnModuleDestroy {
     }
     if (this.poisoned.delete(id)) server.to(roomId).emit('playerEffect', { id, effect: 'poisoned', durationMs: 0 });
     this.effects.delete(id);
-    // Read before clearing; the new life count shuts out a pickup still on its way.
-    const stack = this.stacks.get(id);
-    this.stacks.set(id, { roomId, peak: 0, life: (stack?.life ?? 0) + 1 });
-    this.drop(roomId, level, position, spillAmounts(stack?.peak ?? 0), server);
+    const peak = this.stacks.get(id)?.peak ?? 0;
+    this.stacks.delete(id);
+    this.drop(roomId, level, position, spillAmounts(peak), server);
   }
 
   /** The normal drop for the victim's level, plus one box per amount in `spill`, scattered wider. */
@@ -335,7 +334,7 @@ export class PotionsService implements OnModuleDestroy {
     room.timers.add(timer);
   }
 
-  private async tick(roomId: string, server: Server): Promise<void> {
+  private tick(roomId: string, server: Server): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
     const now = Date.now();
@@ -346,11 +345,9 @@ export class PotionsService implements OnModuleDestroy {
       server.to(roomId).emit('potionsRemoved', { spotIds: expired });
     }
 
-    // Only boxes that exist before the players are read: one dropped meanwhile
-    // must not go to the player who has just died and still reads as alive.
     const boxes = [...room.boxes.values()];
     if (!boxes.length) return;
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     if (Object.keys(players).length === 0) {
       this.stopRoom(roomId); // room was torn down
       return;
@@ -375,35 +372,22 @@ export class PotionsService implements OnModuleDestroy {
           : here;
       for (const box of boxes) {
         if (room.boxes.get(box.id) === box && passesBox(from, here, box)) {
-          await this.take(roomId, room, id, player, box, server);
+          this.take(roomId, room, id, player, box, server);
         }
       }
     }
   }
 
-  private async take(roomId: string, room: Room, id: string, player: Player, box: Box, server: Server): Promise<void> {
-    room.boxes.delete(box.id); // taken, before anything is awaited
+  private take(roomId: string, room: Room, id: string, player: Player, box: Box, server: Server): void {
     let health: number | null = null;
     if (box.type === 'heal') {
-      const life = this.stacks.get(id)?.life ?? 0;
-      // Atomic, so it never undoes a hit or revives the dead.
-      health = await this.redisService.healIfAlive(
-        `player:${roomId}:${id}`,
-        box.amount ?? HEAL_AMOUNT,
-        NO_CAP,
-      );
-      if (health < 0) {
-        room.boxes.set(box.id, box); // they died first: it stays
-        return;
-      }
-      player.health = health;
-      // Only if they have not died since the pickup began: the peak belongs to one life.
-      if (health > MAX_HEALTH && (this.stacks.get(id)?.life ?? 0) === life) {
-        const stack = this.stacks.get(id) ?? { roomId, peak: 0, life };
-        stack.peak = Math.max(stack.peak, health);
-        this.stacks.set(id, stack);
+      health = this.playersService.healIfAlive(roomId, id, box.amount ?? HEAL_AMOUNT, NO_CAP);
+      if (health < 0) return; // they are dead: it stays
+      if (health > MAX_HEALTH) {
+        this.stacks.set(id, { roomId, peak: Math.max(this.stacks.get(id)?.peak ?? 0, health) });
       }
     }
+    room.boxes.delete(box.id);
     server.to(roomId).emit('potionTaken', { spotId: box.id, playerId: id, type: box.type });
 
     if (box.type === 'heal') {

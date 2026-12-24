@@ -1,219 +1,66 @@
 //src/game/players/players.service.ts
 
 import { Injectable } from '@nestjs/common';
-import { Vector3 } from 'three';
 
-import { RedisService } from '../redis/redis.service';
 import { Player } from './players.types';
-import { isTeam } from '../../../../shared/teams';
 
 /**
- * This service converts player types to redis strings
- * serialize converts to redis
- * deserialize converts from string in redis to object
+ * Every room's players, in this process's memory: one object per player.
+ *
+ * Reads return the live object, not a copy. Change one only through this
+ * service or CombatService, never keep one past the end of a room, and give
+ * positions a new Vector3 rather than changing the one in place (others may
+ * still be holding it). Nothing here is async, so a check and the change that
+ * follows it can't be split by someone else's.
  */
-
 @Injectable()
 export class PlayersService {
-  constructor(
-    private readonly redisService: RedisService,
-  ) { }
+  private readonly rooms = new Map<string, Record<string, Player>>();
 
-  private serializePlayer(
-    player: Partial<Player>,
-  ): Record<string, string> {
-    const result: Record<string, string> = {};
-
-    for (const [key, value] of Object.entries(player)) {
-      if (value === undefined) {
-        continue;
-      }
-
-      if (
-        key === 'position' ||
-        key === 'velocity' ||
-        key === 'cameraDirection'
-      ) {
-        result[key] = JSON.stringify(value);
-      } else if (typeof value === 'boolean') {
-        result[key] = value ? 'true' : 'false';
-      } else {
-        result[key] = String(value);
-      }
-    }
-
-    return result;
+  setPlayerInRoom(player: Player): void {
+    let room = this.rooms.get(player.room);
+    if (!room) this.rooms.set(player.room, (room = {}));
+    room[player.socketId] = player;
   }
 
-  private deserializePlayer(
-    data: Record<string, string>,
-  ): Player {
-    const position = JSON.parse(data.position);
-    const velocity = JSON.parse(data.velocity);
-    const cameraDirection = JSON.parse(
-      data.cameraDirection,
-    );
-
-    return {
-      socketId: data.socketId,
-      room: data.room,
-
-      position: new Vector3(
-        position.x,
-        position.y,
-        position.z,
-      ),
-
-      velocity: new Vector3(
-        velocity.x,
-        velocity.y,
-        velocity.z,
-      ),
-
-      cameraDirection: new Vector3(
-        cameraDirection.x,
-        cameraDirection.y,
-        cameraDirection.z,
-      ),
-
-      username: data.username,
-
-      isDead: data.isDead === 'true',
-
-      kills: Number(data.kills),
-      deaths: Number(data.deaths),
-      score: Number(data.score) || 0,
-      assists: Number(data.assists) || 0,
-      health: Number(data.health),
-      isBot: data.isBot === 'true',
-      team: isTeam(data.team) ? data.team : undefined,
-      accountId: data.accountId ? Number(data.accountId) : undefined,
-      // Players persisted before this field existed won't have it in Redis —
-      // default to "just hit" so they don't instantly start regenerating.
-      lastHitAt: data.lastHitAt ? Number(data.lastHitAt) : Date.now(),
-      shieldUp: data.shieldUp === 'true',
-    };
+  getPlayerFromRoom(roomId: string, socketId: string): Player | null {
+    return this.rooms.get(roomId)?.[socketId] ?? null;
   }
 
-  private getPlayerKey(
-    roomId: string,
-    socketId: string,
-  ) {
-    return `player:${roomId}:${socketId}`;
+  /** Does nothing if the player has left. */
+  updatePlayerInRoom(roomId: string, socketId: string, updates: Partial<Player>): void {
+    const player = this.getPlayerFromRoom(roomId, socketId);
+    if (player) Object.assign(player, updates);
   }
 
-  private getRoomPlayersKey(roomId: string) {
-    return `roomPlayers:${roomId}`;
+  /**
+   * Adds `amount` to a living player's health, up to `max` (health already past
+   * it is left alone). Returns the new health, or -1 when there is nothing to
+   * heal: the player is dead, dying (health 0) or gone.
+   */
+  healIfAlive(roomId: string, socketId: string, amount: number, max: number): number {
+    const player = this.getPlayerFromRoom(roomId, socketId);
+    if (!player || player.isDead || player.health <= 0) return -1;
+    if (player.health < max) player.health = Math.min(max, player.health + amount);
+    return player.health;
   }
 
-  async setPlayerInRoom(player: Player) {
-    const roomKey = this.getRoomPlayersKey(
-      player.room,
-    );
-
-    const playerKey = this.getPlayerKey(
-      player.room,
-      player.socketId,
-    );
-
-    await this.redisService.sAdd(
-      roomKey,
-      player.socketId,
-    );
-
-    await this.redisService.hSet(
-      playerKey,
-      this.serializePlayer(player),
-    );
+  deletePlayer(roomId: string, socketId: string): void {
+    const room = this.rooms.get(roomId);
+    if (room) delete room[socketId];
   }
 
-  async getPlayerFromRoom(
-    roomId: string,
-    socketId: string,
-  ): Promise<Player | null> {
-    const key = this.getPlayerKey(
-      roomId,
-      socketId,
-    );
-
-    const data =
-      await this.redisService.hGetAll(key);
-
-    if (!Object.keys(data).length) {
-      return null;
-    }
-
-    return this.deserializePlayer(data);
+  /** The players are live, the record holding them is the caller's own. */
+  getAllPlayersFromRoom(roomId: string): Record<string, Player> {
+    return { ...this.rooms.get(roomId) };
   }
 
-  async updatePlayerInRoom(
-    roomId: string,
-    socketId: string,
-    updates: Partial<Player>,
-  ) {
-    const key = this.getPlayerKey(
-      roomId,
-      socketId,
-    );
-
-    await this.redisService.hSet(
-      key,
-      this.serializePlayer(updates),
-    );
+  countPlayers(roomId: string): number {
+    return Object.keys(this.rooms.get(roomId) ?? {}).length;
   }
 
-  async deletePlayer(
-    roomId: string,
-    socketId: string,
-  ): Promise<void> {
-    await this.redisService.sRem(
-      this.getRoomPlayersKey(roomId),
-      socketId,
-    );
-    await this.redisService.del(
-      this.getPlayerKey(roomId, socketId),
-    );
-  }
-
-  async getAllPlayersFromRoom(
-    roomId: string,
-  ): Promise<Record<string, Player>> {
-    const roomKey =
-      this.getRoomPlayersKey(roomId);
-
-    const socketIds =
-      await this.redisService.sMembers(roomKey);
-
-    const pipeline =
-      this.redisService.pipeline();
-
-    for (const socketId of socketIds) {
-      pipeline.hgetall(
-        this.getPlayerKey(roomId, socketId),
-      );
-    }
-
-    const results = await pipeline.exec();
-
-    const players: Record<string, Player> = {};
-
-    results?.forEach((result, index) => {
-      const [, data] = result;
-
-      if (
-        data &&
-        typeof data === 'object' &&
-        Object.keys(data).length
-      ) {
-        const player =
-          this.deserializePlayer(
-            data as Record<string, string>,
-          );
-
-        players[socketIds[index]] = player;
-      }
-    });
-
-    return players;
+  /** Forgets a removed room: its number will be reused. */
+  clearRoom(roomId: string): void {
+    this.rooms.delete(roomId);
   }
 }

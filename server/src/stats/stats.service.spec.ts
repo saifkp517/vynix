@@ -22,7 +22,7 @@ describe('StatsService', () => {
     stats.watch({ engine } as never);
   });
   afterEach(() => {
-    accounts.onModuleDestroy();
+    accounts.onApplicationShutdown();
     if (env === undefined) delete process.env.ACCOUNTS_DB;
     else process.env.ACCOUNTS_DB = env;
   });
@@ -39,7 +39,7 @@ describe('StatsService', () => {
 
   const startRoom = async (roomId: string, matchId: string, sockets: StatSocket[], at = T0, kind: 'quick' | 'custom' = 'quick') => {
     metas[roomId] = { kind, matchId };
-    await stats.matchStarted(roomId, 10 * MIN, sockets, async () => metas[roomId], at);
+    await stats.matchStarted(roomId, 10 * MIN, sockets, () => metas[roomId], at);
   };
 
   const stays = (matchId: string) =>
@@ -224,15 +224,15 @@ describe('StatsService', () => {
       const failing = { get store(): never { throw new Error('no database'); } } as unknown as AccountsService;
       const off = new StatsService(failing);
       const a = connect('a');
-      await expect(off.matchStarted('1', MIN, [a], async () => ({ kind: 'quick', matchId: 'x' }))).resolves.toBeUndefined();
+      expect(() => off.matchStarted('1', MIN, [a], () => ({ kind: 'quick', matchId: 'x' }))).not.toThrow();
       expect(() => { off.playerJoined('1', a); off.playerLeft('1', a); off.timeIsUp('1'); off.matchEnded('1'); }).not.toThrow();
       expect(off.available).toBe(false);
       expect(off.summary('24h')).toBeNull();
     });
 
-    it('survives Redis failing while a match starts', async () => {
-      const redisDown = async (): Promise<never> => { throw new Error('redis down'); };
-      await expect(stats.matchStarted('1', MIN, [connect('a')], redisDown)).resolves.toBeUndefined();
+    it('survives a failing lookup while a match starts', () => {
+      const failing = (): never => { throw new Error('no such room'); };
+      expect(() => stats.matchStarted('1', MIN, [connect('a')], failing)).not.toThrow();
       expect(() => stats.matchEnded('1')).not.toThrow();
     });
 

@@ -1,8 +1,6 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { FireballService, FIREBALL_COOLDOWN_SLACK_MS, FIREBALL_MAX_ORIGIN_DISTANCE } from './fireball.service';
 import { CombatService } from './combat.service';
@@ -38,11 +36,11 @@ function player(id: string, eye: [number, number, number], extra: Partial<Player
 
 function harness(players: Record<string, Player>) {
   const playersService = {
-    getPlayerFromRoom: jest.fn(async (_room: string, id: string) => players[id] ?? null),
-    getAllPlayersFromRoom: jest.fn(async () => players),
+    getPlayerFromRoom: jest.fn((_room: string, id: string) => players[id] ?? null),
+    getAllPlayersFromRoom: jest.fn(() => players),
   } as unknown as PlayersService;
   const physics = new PhysicsService(playersService, { getHeight: () => 0 } as unknown as TerrainService);
-  const resolveExplosion = jest.fn(async () => ({ hits: [], knockbacks: [], blocked: [] }));
+  const resolveExplosion = jest.fn(() => ({ hits: [], knockbacks: [], blocked: [] }));
   const combat = { resolveExplosion } as unknown as CombatService;
   const mana = new ManaService();
   const fireballs = new FireballService(playersService, physics, combat, mana);

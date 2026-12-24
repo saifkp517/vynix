@@ -1,7 +1,5 @@
 import { Vector3 } from 'three';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { shieldBlocks } from './combat.service';
 import { PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';

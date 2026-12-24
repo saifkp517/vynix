@@ -91,7 +91,6 @@ export class FireballService implements OnModuleDestroy {
   private readonly active = new Map<string, ActiveFireball>();
   private readonly lastCastAt = new Map<string, number>();
   private interval: NodeJS.Timeout | null = null;
-  private ticking = false;
   private server: Server | null = null;
   private nextId = 1;
 
@@ -127,12 +126,12 @@ export class FireballService implements OnModuleDestroy {
    * Accepts or rejects a cast. Returns the new fireball's id, or null if it
    * was refused (cooldown, not enough mana, dead or shielded caster, malformed input).
    */
-  async castFireball(
+  castFireball(
     caster: ShooterIdentity,
     request: CastRequest,
     server: Server,
     now = Date.now(),
-  ): Promise<string | null> {
+  ): string | null {
     if (!request || !finite3(request.origin) || !finite3(request.direction)) return null;
 
     if (this.cooldownRemainingMs(caster.id, now) > 0) return null;
@@ -141,7 +140,7 @@ export class FireballService implements OnModuleDestroy {
       return null;
     }
 
-    const player = await this.playersService.getPlayerFromRoom(request.roomId, caster.id);
+    const player = this.playersService.getPlayerFromRoom(request.roomId, caster.id);
     if (!player || player.isDead || player.shieldUp) return null;
 
     const direction = new Vector3(request.direction.x, request.direction.y, request.direction.z);
@@ -155,7 +154,6 @@ export class FireballService implements OnModuleDestroy {
       origin.copy(player.position).addScaledVector(offset.normalize(), FIREBALL_MAX_ORIGIN_DISTANCE);
     }
 
-    // Re-checked here: another cast may have spent the mana while we awaited the player.
     if (!this.manaService.spend(request.roomId, caster.id, FIREBALL_MANA_COST, server, { activity: true, isBot: caster.isBot }, now)) {
       return null;
     }
@@ -204,13 +202,11 @@ export class FireballService implements OnModuleDestroy {
   private startTicking(): void {
     if (this.interval) return;
     this.interval = setInterval(() => {
-      if (this.ticking) return; // the previous tick (Redis round trips) is still running
-      this.ticking = true;
-      this.tick()
-        .catch((err) => console.error('[Fireball] tick threw:', err))
-        .finally(() => {
-          this.ticking = false;
-        });
+      try {
+        this.tick();
+      } catch (err) {
+        console.error('[Fireball] tick threw:', err);
+      }
     }, FIREBALL_TICK_MS);
   }
 
@@ -220,7 +216,7 @@ export class FireballService implements OnModuleDestroy {
   }
 
   /** Advances every fireball to the present. Exposed for tests. */
-  async tick(now = Date.now()): Promise<void> {
+  tick(now = Date.now()): void {
     if (this.active.size === 0) {
       this.stopTicking();
       return;
@@ -235,15 +231,15 @@ export class FireballService implements OnModuleDestroy {
     }
 
     for (const [roomId, fireballs] of byRoom) {
-      const players = await this.playersService.getAllPlayersFromRoom(roomId);
+      const players = this.playersService.getAllPlayersFromRoom(roomId);
       for (const fireball of fireballs) {
         if (!this.active.has(fireball.id)) continue;
-        await this.stepFireball(fireball, players, now);
+        this.stepFireball(fireball, players, now);
       }
     }
   }
 
-  private async stepFireball(fireball: ActiveFireball, players: Record<string, Player>, now: number): Promise<void> {
+  private stepFireball(fireball: ActiveFireball, players: Record<string, Player>, now: number): void {
     const server = this.server!;
     const ageNow = Math.min(FIREBALL_MAX_LIFE_S, fireball.headStartS + (now - fireball.startedAt) / 1000);
     const from = fireballPositionAt(fireball.origin, fireball.v0, fireball.testedAgeS, new Vector3());
@@ -288,7 +284,7 @@ export class FireballService implements OnModuleDestroy {
         // put it inside the wall (and its line to anyone beside it).
         const center = from.clone().addScaledVector(direction, Math.max(0, hitDistance - 0.1));
         this.active.delete(fireball.id);
-        await this.detonate(fireball, center, directTargetId, players, server);
+        this.detonate(fireball, center, directTargetId, players, server);
         return;
       }
     }
@@ -304,15 +300,15 @@ export class FireballService implements OnModuleDestroy {
     }
   }
 
-  private async detonate(
+  private detonate(
     fireball: ActiveFireball,
     center: Vector3,
     directTargetId: string | null,
     players: Record<string, Player>,
     server: Server,
-  ): Promise<void> {
+  ): void {
     const reach = distancePower(fireball.origin.distanceTo(center));
-    const result = await this.combatService.resolveExplosion({
+    const result = this.combatService.resolveExplosion({
       roomId: fireball.roomId,
       caster: fireball.caster,
       center,

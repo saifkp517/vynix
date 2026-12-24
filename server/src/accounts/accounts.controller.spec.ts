@@ -12,16 +12,16 @@ describe('GET /accounts/me/stats', () => {
     controller = new AccountsController(accounts);
   });
   afterEach(() => {
-    accounts.onModuleDestroy();
+    accounts.onApplicationShutdown();
     jest.restoreAllMocks();
     if (env === undefined) delete process.env.ACCOUNTS_DB;
     else process.env.ACCOUNTS_DB = env;
   });
 
   const save = (accountId: number, matchId: string, socketId: string, score: number) =>
-    accounts.saveMatchResult({
+    accounts.saveMatchResults([{
       matchId, socketId, accountId, kills: 2, deaths: 1, assists: 1, score, finished: true,
-    });
+    }]);
 
   it('needs a session', () => {
     expect(() => controller.myStats()).toThrow('Not logged in.');

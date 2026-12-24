@@ -1,8 +1,6 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { CombatService } from './combat.service';
 import { FireballService } from './fireball.service';
@@ -10,6 +8,7 @@ import { ManaService } from './mana.service';
 import { PotionsService } from './potions.service';
 import { StompService } from './stomp.service';
 import { PhysicsService } from '../physics/physics.service';
+import { PlayersService } from '../players/players.service';
 import { type Player } from '../players/players.types';
 import { leadingTeam, teamForNewcomer, type Team } from '../../../../shared/teams';
 import { POINTS } from '../../../../shared/scoring';
@@ -23,45 +22,12 @@ afterEach(() => jest.useRealTimers());
 
 function harness() {
   const store: Record<string, Player> = {};
-  const byKey = (k: string) => store[k.split(':')[2]] as any;
-  const write = (k: string, fields: Record<string, string>) => {
-    const p = byKey(k);
-    if (!p) return;
-    for (const [field, value] of Object.entries(fields)) {
-      if (field === 'health' || field === 'lastHitAt') p[field] = Number(value);
-      else if (field === 'isDead' || field === 'shieldUp') p[field] = value === 'true';
-      else if (field === 'position') p[field] = new Vector3().copy(JSON.parse(value));
-    }
-  };
-  const add = (k: string, field: string, by: number) => {
-    const p = byKey(k);
-    return p ? (p[field] = (p[field] ?? 0) + by) : by;
-  };
-  const redis = {
-    watch: async () => {},
-    unwatch: async () => {},
-    hGet: async (k: string, field: string) => String(byKey(k)?.[field]),
-    hSet: async (k: string, fields: Record<string, string>) => write(k, fields),
-    hIncrBy: async (k: string, field: string, by: number) => add(k, field, by),
-    healIfAlive: async () => -1,
-    multi: () => {
-      const ops: (() => void)[] = [];
-      return {
-        hincrby: (k: string, f: string, by: number) => ops.push(() => add(k, f, by)),
-        hset: (k: string, f: string, v: string) => ops.push(() => write(k, { [f]: v })),
-        exec: async () => ops.map((op) => op()),
-      };
-    },
-  } as any;
-  const players = {
-    getAllPlayersFromRoom: async () =>
-      Object.fromEntries(Object.entries(store).map(([id, p]) => [id, { ...p, position: p.position.clone() }])),
-    getPlayerFromRoom: async (_r: string, id: string) => store[id] ?? null,
-  } as any;
+  const players = new PlayersService();
+  (players as any).rooms.set(room, store);
   const physics = new PhysicsService(players, { getHeight: () => 0 } as any);
   const mana = new ManaService();
-  const potions = new PotionsService(players, physics, redis);
-  const combat = new CombatService(redis, players, physics, potions, mana);
+  const potions = new PotionsService(players, physics);
+  const combat = new CombatService(players, physics, potions, mana);
   const fireballs = new FireballService(players, physics, combat, mana);
   const stomps = new StompService(players, physics, combat, mana);
 

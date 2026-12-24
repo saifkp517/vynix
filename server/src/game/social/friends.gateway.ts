@@ -21,25 +21,23 @@ export class FriendsGateway {
   ) {}
 
   @SubscribeMessage('friends:list')
-  async list(@ConnectedSocket() socket: PlayerSocket) {
+  list(@ConnectedSocket() socket: PlayerSocket) {
     const me = socket.accountId;
     if (!me) return LOG_IN;
     const { friends, incoming, outgoing } = this.friends.listFor(me);
     return {
       incoming,
       outgoing,
-      friends: await Promise.all(
-        friends.map(async (friend) => {
-          const rooms = this.presence.roomsOf(friend.id);
-          return {
-            ...friend,
-            online: this.presence.isOnline(friend.id),
-            playing: rooms.length > 0,
-            // Only a room they host: that's the one you're allowed into.
-            room: (await this.game.hostedRoom(friend.id, rooms)) ?? undefined,
-          };
-        }),
-      ),
+      friends: friends.map((friend) => {
+        const rooms = this.presence.roomsOf(friend.id);
+        return {
+          ...friend,
+          online: this.presence.isOnline(friend.id),
+          playing: rooms.length > 0,
+          // Only a room they host: that's the one you're allowed into.
+          room: this.game.hostedRoom(friend.id, rooms) ?? undefined,
+        };
+      }),
     };
   }
 

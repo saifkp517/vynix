@@ -2,13 +2,12 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-jest.mock('../players/players.service', () => ({ PlayersService: class PlayersService {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class RedisService {} }));
 
 import { CombatService } from './combat.service';
 import { ManaService } from './mana.service';
 import { PotionsService } from './potions.service';
 import { PhysicsService } from '../physics/physics.service';
+import { PlayersService } from '../players/players.service';
 import { type Player, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { terrainHeight } from '../../../../shared/terrain';
 import { LEVEL_2_STREAK, LEVEL_3_STREAK } from '../../../../shared/levels';
@@ -34,45 +33,12 @@ const pass = (ms: number) => jest.advanceTimersByTimeAsync(ms);
 
 function harness() {
   const store: Record<string, Player> = {};
-  const byKey = (k: string) => store[k.split(':')[2]] as any;
-  const redis = {
-    watch: async () => {},
-    unwatch: async () => {},
-    hGet: async (k: string, field: string) => String(byKey(k)?.[field]),
-    hSet: async (k: string, fields: Record<string, string>) => {
-      const p = byKey(k);
-      if (!p) return;
-      for (const [f, v] of Object.entries(fields)) {
-        if (f === 'health' || f === 'lastHitAt') (p as any)[f] = Number(v);
-        else if (f === 'isDead') p.isDead = v === 'true';
-      }
-    },
-    hIncrBy: async (k: string, field: string, by: number) => ((byKey(k)[field] = byKey(k)[field] + by)),
-    // As the Redis script: nothing is added at or past the cap, so a stack is never lowered.
-    healIfAlive: async (k: string, amount: number, max: number) => {
-      const p = byKey(k);
-      if (!p || p.isDead || p.health <= 0) return -1;
-      if (p.health >= max) return p.health;
-      return (p.health = Math.min(max, p.health + amount));
-    },
-    multi: () => {
-      const ops: (() => void)[] = [];
-      return {
-        hincrby: (k: string, f: string, by: number) => ops.push(() => (byKey(k)[f] += by)),
-        hset: (k: string, f: string, v: string) => ops.push(() => ((byKey(k) as any)[f] = f === 'isDead' ? v === 'true' : Number(v))),
-        exec: async () => ops.map((op) => op()),
-      };
-    },
-  } as any;
-  const players = {
-    getAllPlayersFromRoom: async () =>
-      Object.fromEntries(Object.entries(store).map(([id, p]) => [id, { ...p, position: p.position.clone() }])),
-    getPlayerFromRoom: async (_r: string, id: string) => store[id] ?? null,
-  } as any;
+  const players = new PlayersService();
+  (players as any).rooms.set(room, store);
   const physics = new PhysicsService(players, { getHeight: terrainHeight } as any);
   const mana = new ManaService();
-  const potions = new PotionsService(players, physics, redis);
-  const combat = new CombatService(redis, players, physics, potions, mana);
+  const potions = new PotionsService(players, physics);
+  const combat = new CombatService(players, physics, potions, mana);
   const emits: { to: string; event: string; payload: any }[] = [];
   const server = { to: (to: string) => ({ emit: (event: string, payload: unknown) => emits.push({ to, event, payload }) }) } as any;
   const events = (event: string, to?: string) => emits.filter((e) => e.event === event && (!to || e.to === to)).map((e) => e.payload);
@@ -108,7 +74,7 @@ function harness() {
     const center = new Vector3(p.x, p.y - PLAYER_HITBOX_Y_OFFSET, p.z);
     return combat.resolveExplosion({
       roomId: room, caster: { id: by, username: by }, center, directTargetId: target, server,
-      players: { [target]: { ...store[target], position: p.clone() } }, ...extra,
+      players: { [target]: store[target] }, ...extra,
     });
   };
   const regen = () => (combat as any).tickRegen(room, server);
@@ -326,35 +292,11 @@ describe('the spill', () => {
     const again = h.events('potionsAdded', room).slice(before).pop().spots as PotionBox[];
     expect(again.some((b) => b.amount !== undefined)).toBe(false);
 
-    (h.potions as any).stacks.set('s', { roomId: room, peak: 400, life: 3 });
+    (h.potions as any).stacks.set('s', { roomId: room, peak: 400 });
     h.potions.forgetPlayer('s');
     expect(h.peakOf('s')).toBe(0);
-    (h.potions as any).stacks.set('s', { roomId: room, peak: 400, life: 3 });
+    (h.potions as any).stacks.set('s', { roomId: room, peak: 400 });
     h.potions.stopRoom(room);
-    expect(h.peakOf('s')).toBe(0);
-  });
-
-  it('leaves no peak behind for a pickup that finishes after the death', async () => {
-    const h = harness();
-    h.join('killer');
-    h.join('s', { health: 400 });
-    (h.potions as any).stacks.set('s', { roomId: room, peak: 400, life: 0 });
-    const box = h.place();
-    // The pickup began (and Redis said yes) before the killing hit; its answer lands after.
-    const redis = (h.potions as any).redisService;
-    const heal = redis.healIfAlive;
-    let release!: () => void;
-    redis.healIfAlive = async (...args: unknown[]) => {
-      const result = await heal(...args);
-      await new Promise<void>((r) => (release = r));
-      return result;
-    };
-    const taking = (h.potions as any).take(room, h.state(), 's', { ...h.store.s }, h.state().boxes.get(box.id), h.server);
-    await Promise.resolve();
-    await Promise.resolve();
-    h.potions.onDeath(room, 's', 1, h.store.s.position, h.server);
-    release();
-    await taking;
     expect(h.peakOf('s')).toBe(0);
   });
 });

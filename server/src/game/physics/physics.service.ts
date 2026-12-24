@@ -802,8 +802,8 @@ export class PhysicsService {
    * away from every enemy. Otherwise 100 to 200 units from some other player
    * and at least 100 from all of them.
    */
-  async getRespawnPosition(roomId: string, playerId: string, team?: Team): Promise<Vector3> {
-    const players = await this.playersService.getAllPlayersFromRoom(roomId);
+  getRespawnPosition(roomId: string, playerId: string, team?: Team): Vector3 {
+    const players = this.playersService.getAllPlayersFromRoom(roomId);
     const others = Object.entries(players)
       .filter(([id, p]) => id !== playerId && !p.isDead)
       .map(([, p]) => p);
@@ -865,8 +865,8 @@ export class PhysicsService {
     );
   }
 
-  async getSpawnPosition(roomId: string): Promise<Vector3> {
-    const roomPlayers = await this.playersService.getAllPlayersFromRoom(roomId);
+  getSpawnPosition(roomId: string): Vector3 {
+    const roomPlayers = this.playersService.getAllPlayersFromRoom(roomId);
     const playerList = Object.values(roomPlayers);
 
     // Widened from 50 — at 50 a full room (up to ~20 bots+players in the

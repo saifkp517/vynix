@@ -1,64 +1,54 @@
 import { Injectable } from '@nestjs/common';
 import { Vector3 } from 'three';
 
-import { RedisService } from '../redis/redis.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
 import { Player } from '../players/players.types';
 import { ROOM_MODES, type RoomMode, type Team } from '../../../../shared/teams';
 
-/** One pool per mode, so nobody is put in a match they didn't pick. */
-const poolKey = (mode: RoomMode) => `waitPool:${mode}`;
-
 @Injectable()
 export class MatchmakingService {
+  /** One pool per mode, so nobody is put in a match they didn't pick. */
+  private readonly pools: Record<RoomMode, Set<string>> = { ffa: new Set(), teams: new Set() };
+
   constructor(
-    private readonly redisService: RedisService,
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
   ) {}
 
   // ---- Wait pool management ----
 
-  async addToWaitPool(socketId: string, mode: RoomMode = 'ffa'): Promise<number> {
-    await this.redisService.sAdd(poolKey(mode), socketId);
-    return this.redisService.sCard(poolKey(mode));
+  addToWaitPool(socketId: string, mode: RoomMode = 'ffa'): number {
+    return this.pools[mode].add(socketId).size;
   }
 
-  async removeFromWaitPool(socketId: string): Promise<void> {
-    for (const mode of ROOM_MODES) await this.redisService.sRem(poolKey(mode), socketId);
+  removeFromWaitPool(socketId: string): void {
+    for (const mode of ROOM_MODES) this.pools[mode].delete(socketId);
   }
 
-  async getPoolCount(mode: RoomMode = 'ffa'): Promise<number> {
-    return this.redisService.sCard(poolKey(mode));
-  }
-
-  /**
-   * Atomically removes all current pool members in one Redis SPOP call.
-   * Reduces (but does not eliminate) the BUG-12 race window between sCard and pop.
-   */
-  async drainPool(mode: RoomMode = 'ffa'): Promise<string[]> {
-    const count = await this.redisService.sCard(poolKey(mode));
-    if (count === 0) return [];
-    return this.redisService.sPopCount(poolKey(mode), count);
+  /** Removes and returns everyone in the pool. */
+  drainPool(mode: RoomMode = 'ffa'): string[] {
+    const socketIds = [...this.pools[mode]];
+    this.pools[mode].clear();
+    return socketIds;
   }
 
   // ---- Player enrollment ----
 
   /**
-   * Computes a safe spawn position via PhysicsService and persists player state in Redis.
+   * Computes a safe spawn position via PhysicsService and adds the player to the room.
    * Does NOT join socket.io room or emit any events — the Gateway handles that.
    */
-  async enrollPlayer(
+  enrollPlayer(
     socketId: string,
     username: string,
     roomId: string,
     accountId?: number,
     team?: Team,
-  ): Promise<{ player: Player; spawnPoint: Vector3 }> {
+  ): { player: Player; spawnPoint: Vector3 } {
     const spawnPoint = team
-      ? await this.physicsService.getRespawnPosition(roomId, socketId, team)
-      : await this.physicsService.getSpawnPosition(roomId);
+      ? this.physicsService.getRespawnPosition(roomId, socketId, team)
+      : this.physicsService.getSpawnPosition(roomId);
 
     const player: Player = {
       socketId,
@@ -77,7 +67,7 @@ export class MatchmakingService {
       shieldUp: false,
     };
 
-    await this.playersService.setPlayerInRoom(player);
+    this.playersService.setPlayerInRoom(player);
     this.physicsService.updatePlayerCell(roomId, socketId, spawnPoint);
 
     return { player, spawnPoint };

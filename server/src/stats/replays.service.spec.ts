@@ -31,7 +31,7 @@ describe('ReplaysService', () => {
   });
 
   const start = (room = '1234', matchId = ID) =>
-    replays.matchStarted(room, Date.now(), 60_000, async () => ({
+    replays.matchStarted(room, Date.now(), 60_000, () => ({
       matchId, kind: 'quick', players: [{ id: 'a', username: 'Ann', position: { x: 1, y: 2, z: 3 }, health: 100 }],
     }));
   const saved = async (matchId = ID) => {
@@ -69,8 +69,8 @@ describe('ReplaysService', () => {
     expect(readdirSync(join(root, 'replays'))).toEqual([`${ID}.gz`]);
   });
 
-  it('never throws into the game when the match cannot be looked up', async () => {
-    await expect(replays.matchStarted('1', 0, 1, () => Promise.reject(new Error('redis')))).resolves.toBeUndefined();
+  it('never throws into the game when the match cannot be looked up', () => {
+    expect(() => replays.matchStarted('1', 0, 1, () => { throw new Error('no such room'); })).not.toThrow();
     expect(() => { replays.moved('1', { id: 'a', username: '' }, { x: 0, y: 0, z: 0 }); replays.matchEnded('1'); }).not.toThrow();
   });
 });

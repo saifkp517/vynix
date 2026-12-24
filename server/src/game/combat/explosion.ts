@@ -1,5 +1,5 @@
 // Fireball explosion rules, as pure functions so they can be tested without a
-// room, Redis or sockets. CombatService.resolveExplosion applies them. The rules
+// room or sockets. CombatService.resolveExplosion applies them. The rules
 // themselves are in shared/combat.ts, which the client's tutorial uses too.
 
 import { Vector3 } from 'three';

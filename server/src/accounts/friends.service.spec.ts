@@ -16,7 +16,7 @@ describe('FriendsService', () => {
     bob = (await accounts.signup('Bob', 'test-password')).account.id;
   });
   afterEach(() => {
-    accounts.onModuleDestroy();
+    accounts.onApplicationShutdown();
     if (env === undefined) delete process.env.ACCOUNTS_DB;
     else process.env.ACCOUNTS_DB = env;
   });

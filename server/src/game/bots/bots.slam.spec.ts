@@ -1,11 +1,9 @@
 import { Vector3 } from 'three';
 import { Logger } from '@nestjs/common';
 
-// Redis, the accounts database and uuid are faked; movement, physics, combat,
+// The accounts database and uuid are faked; movement, physics, combat,
 // mana, stomp, fireballs and the terrain are the real thing.
 jest.mock('uuid', () => ({ v4: () => 'test-id' }));
-jest.mock('../players/players.service', () => ({ PlayersService: class {} }));
-jest.mock('../redis/redis.service', () => ({ RedisService: class {} }));
 jest.mock('../rooms/rooms.service', () => ({ RoomsService: class {} }));
 jest.mock('../../stats/replays.service', () => ({ ReplaysService: class {} }));
 
@@ -16,6 +14,7 @@ import { pickAttack } from './bots.attack';
 import { pickPerch } from './bots.perch';
 import { MovementService } from '../movement/movement.service';
 import { PhysicsService } from '../physics/physics.service';
+import { PlayersService } from '../players/players.service';
 import { CombatService } from '../combat/combat.service';
 import { FireballService } from '../combat/fireball.service';
 import { ManaService } from '../combat/mana.service';
@@ -130,16 +129,8 @@ function player(id: string, at: { x: number; z: number }, extra: Partial<Player>
 
 function arena(list: Player[]) {
   const store = new Map(list.map((p) => [p.socketId, p]));
-  const copy = (p: Player) => ({ ...p, position: p.position.clone(), cameraDirection: p.cameraDirection.clone() });
-  const players = {
-    getAllPlayersFromRoom: async () => Object.fromEntries([...store].map(([id, p]) => [id, copy(p)])),
-    getPlayerFromRoom: async (_r: string, id: string) => (store.has(id) ? copy(store.get(id)!) : null),
-    updatePlayerInRoom: async (_r: string, id: string, patch: Partial<Player>) => void Object.assign(store.get(id)!, patch),
-  };
-  const redis = {
-    hIncrBy: async (key: string, field: 'health', by: number) => (store.get(key.split(':')[2])![field] += by),
-    hSet: async () => undefined,
-  };
+  const players = new PlayersService();
+  for (const p of list) players.setPlayerInRoom(p);
   const potions = {
     nearestSpot: () => null,
     speedMultiplier: () => 1,
@@ -151,7 +142,7 @@ function arena(list: Player[]) {
   const terrain = { getHeight: terrainHeight };
   const physics = new PhysicsService(players as never, terrain as never);
   const mana = new ManaService();
-  const combat = new CombatService(redis as never, players as never, physics, potions as never, mana);
+  const combat = new CombatService(players as never, physics, potions as never, mana);
   const movement = new MovementService(players as never, physics, { moved: () => {} } as never);
   const stomps = new StompService(players as never, physics, combat, mana);
   const fireballs = new FireballService(players as never, physics, combat, mana);

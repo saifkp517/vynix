@@ -10,7 +10,7 @@ describe('AccountsService', () => {
     accounts = new AccountsService();
   });
   afterEach(() => {
-    accounts.onModuleDestroy();
+    accounts.onApplicationShutdown();
     jest.restoreAllMocks();
     if (env === undefined) delete process.env.ACCOUNTS_DB;
     else process.env.ACCOUNTS_DB = env;
@@ -46,9 +46,10 @@ describe('AccountsService', () => {
       matchId: 'r1', socketId: 's1', accountId: account.id,
       kills: 3, deaths: 1, assists: 2, score: 400, finished: true,
     };
-    accounts.saveMatchResult(result);
-    accounts.saveMatchResult({ ...result, finished: false });
-    accounts.saveMatchResult({ ...result, matchId: 'r2', finished: false });
+    accounts.saveMatchResults([{ ...result, kills: 2, finished: false }]); // a checkpoint
+    accounts.saveMatchResults([result]);
+    accounts.saveMatchResults([{ ...result, score: 1, finished: false }]);
+    accounts.saveMatchResults([{ ...result, matchId: 'r2', finished: false }]);
     const saved = accounts.matchResultsFor(account.id);
     expect(saved).toHaveLength(2);
     expect(saved.find((r) => r.matchId === 'r1')).toMatchObject({

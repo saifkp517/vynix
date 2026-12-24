@@ -33,22 +33,20 @@ export class RoomsGateway {
   ) {}
 
   @SubscribeMessage('rooms:list')
-  async list() {
-    const rooms = await Promise.all(
-      (await this.rooms.getAllRooms()).map(
-        async ({ roomId }) => (await this.game.describeRoom(roomId)) ?? this.describeQuickMatch(roomId),
-      ),
-    );
+  list() {
+    const rooms = this.rooms
+      .getAllRooms()
+      .map(({ roomId }) => this.game.describeRoom(roomId) ?? this.describeQuickMatch(roomId));
     return { rooms: rooms.filter((r) => r?.visibility === 'public') };
   }
 
   /** A running quick match, for the public list. Null once it's over, or if it's a player-made room. */
-  private async describeQuickMatch(roomId: string): Promise<RoomInfo | null> {
-    const meta = await this.rooms.getMeta(roomId);
+  private describeQuickMatch(roomId: string): RoomInfo | null {
+    const meta = this.rooms.getMeta(roomId);
     if (meta?.kind !== 'quick') return null;
-    const start = await this.rooms.getRoomStart(roomId);
+    const start = this.rooms.getRoomStart(roomId);
     if (!start) return null;
-    const players = Object.values(await this.players.getAllPlayersFromRoom(roomId));
+    const players = Object.values(this.players.getAllPlayersFromRoom(roomId));
     const botCount = players.filter((p) => p.isBot).length;
     if (players.length === botCount) return null; // about to be removed
     return {
@@ -80,21 +78,21 @@ export class RoomsGateway {
     if (!isRoomMode(mode)) return { error: 'Pick free for all or teams.' };
 
     return this.rooms.exclusive(async () => {
-      const open = await this.rooms.getAllRooms();
+      const open = this.rooms.getAllRooms();
       for (const { roomId } of open) {
         // Another tab of the same account; this tab's own room is left below.
         if (roomId === socket.data.roomId) continue;
-        if ((await this.rooms.getMeta(roomId))?.hostAccountId === hostAccountId) {
+        if (this.rooms.getMeta(roomId)?.hostAccountId === hostAccountId) {
           return { error: `You’re already hosting room ${roomId}.` };
         }
       }
-      if (open.length >= MAX_OPEN_ROOMS || (await this.seatsTaken(socket)) >= MAX_CUSTOM_PLAYERS) {
+      if (open.length >= MAX_OPEN_ROOMS || this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) {
         return { error: SERVER_FULL };
       }
       await this.game.leaveCurrentRoom(socket);
       if (!socket.connected) return { error: 'Disconnected.' };
 
-      const roomId = await this.rooms.createRoom(mode, {
+      const roomId = this.rooms.createRoom(mode, {
         hostAccountId,
         hostSocketId: socket.id,
         hostName: socket.username,
@@ -106,8 +104,8 @@ export class RoomsGateway {
         () => this.game.closeRoom(roomId, 'The room closed because the match wasn’t started.'),
         WAITING_ROOM_MAX_MS,
       );
-      await this.game.joinSocketToRoom(socket, roomId);
-      return { room: await this.game.describeRoom(roomId) };
+      this.game.joinSocketToRoom(socket, roomId);
+      return { room: this.game.describeRoom(roomId) };
     });
   }
 
@@ -120,10 +118,10 @@ export class RoomsGateway {
     if (typeof roomId !== 'string' || !/^\d{4}$/.test(roomId)) return { error: 'That room has closed.' };
 
     return this.rooms.exclusive(async () => {
-      const meta = await this.rooms.getMeta(roomId);
+      const meta = this.rooms.getMeta(roomId);
       // A quick match is joinable only while it runs: anyone may, just as Find Match would put them there.
       if (!meta || (meta.kind === 'quick' && !meta.startTime)) return { error: 'That room has closed.' };
-      if (socket.data.roomId === roomId) return { room: await this.game.describeRoom(roomId) };
+      if (socket.data.roomId === roomId) return { room: this.game.describeRoom(roomId) };
 
       const me = socket.accountId;
       if (meta.visibility === 'private') {
@@ -132,9 +130,9 @@ export class RoomsGateway {
           return { error: 'This room is private. Only the host’s friends can join.' };
         }
       }
-      const inRoom = Object.values(await this.players.getAllPlayersFromRoom(roomId));
+      const inRoom = Object.values(this.players.getAllPlayersFromRoom(roomId));
       if (inRoom.length >= MAX_PLAYERS) return { error: 'That room is full.' };
-      if (meta.kind === 'custom' && (await this.seatsTaken(socket)) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
+      if (meta.kind === 'custom' && this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
       if (me && inRoom.some((p) => p.accountId === me)) {
         return { error: 'You’re already in this room in another tab.' };
       }
@@ -143,25 +141,25 @@ export class RoomsGateway {
 
       await this.game.leaveCurrentRoom(socket);
       if (!socket.connected) return { error: 'Disconnected.' };
-      await this.game.joinSocketToRoom(socket, roomId);
-      return { room: await this.game.describeRoom(roomId) };
+      this.game.joinSocketToRoom(socket, roomId);
+      return { room: this.game.describeRoom(roomId) };
     });
   }
 
   /** For a match page that may have been refreshed: is this socket still in the match? */
   @SubscribeMessage('match:status')
-  async status(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { roomId?: unknown }) {
+  status(@ConnectedSocket() socket: PlayerSocket, @MessageBody() body: { roomId?: unknown }) {
     const roomId = body?.roomId;
-    const meta = typeof roomId === 'string' ? await this.rooms.getMeta(roomId) : null;
+    const meta = typeof roomId === 'string' ? this.rooms.getMeta(roomId) : null;
     if (!meta?.startTime) return { status: 'ended' };
     return { status: socket.data.roomId === roomId ? 'in' : 'running' };
   }
 
   // Players across all player-made rooms, not counting `socket`, who is about to move.
-  private async seatsTaken(socket: PlayerSocket): Promise<number> {
+  private seatsTaken(socket: PlayerSocket): number {
     let seats = 0;
-    for (const { roomId, playerCount } of await this.rooms.getAllRooms()) {
-      if ((await this.rooms.getMeta(roomId))?.kind !== 'custom') continue;
+    for (const { roomId, playerCount } of this.rooms.getAllRooms()) {
+      if (this.rooms.getMeta(roomId)?.kind !== 'custom') continue;
       seats += playerCount - (socket.data.roomId === roomId ? 1 : 0);
     }
     return seats;
@@ -169,14 +167,14 @@ export class RoomsGateway {
 
   @SubscribeMessage('rooms:start')
   start(@ConnectedSocket() socket: PlayerSocket) {
-    return this.rooms.exclusive(async () => {
+    return this.rooms.exclusive(() => {
       const roomId = socket.data.roomId as string | undefined;
-      const meta = roomId ? await this.rooms.getMeta(roomId) : null;
+      const meta = roomId ? this.rooms.getMeta(roomId) : null;
       if (!roomId || meta?.kind !== 'custom') return { error: 'That room has closed.' };
       if (meta.hostSocketId !== socket.id) return { error: 'Only the host can start the match.' };
       if (meta.startTime) return { ok: true };
 
-      const inRoom = Object.values(await this.players.getAllPlayersFromRoom(roomId));
+      const inRoom = Object.values(this.players.getAllPlayersFromRoom(roomId));
       if (inRoom.length < CUSTOM_MIN_PLAYERS) return { error: 'You need at least 2 players to start.' };
       if (meta.mode === 'teams') {
         const count = countTeams(inRoom);
@@ -184,7 +182,7 @@ export class RoomsGateway {
         if (empty) return { error: `${TEAM_NAME[empty]} needs at least one player.` };
       }
 
-      await this.game.startMatch(roomId, meta.durationMs!);
+      this.game.startMatch(roomId, meta.durationMs!);
       return { ok: true };
     });
   }
@@ -195,19 +193,19 @@ export class RoomsGateway {
     const team = body?.team;
     if (!isTeam(team)) return { error: 'Pick a team.' };
 
-    return this.rooms.exclusive(async () => {
+    return this.rooms.exclusive(() => {
       const roomId = socket.data.roomId as string | undefined;
-      const meta = roomId ? await this.rooms.getMeta(roomId) : null;
+      const meta = roomId ? this.rooms.getMeta(roomId) : null;
       if (!roomId || !meta) return { error: 'That room has closed.' };
       if (meta.mode !== 'teams') return { error: 'This room has no teams.' };
       if (meta.startTime) return { error: 'Teams are locked once the match starts.' };
 
-      const inRoom = await this.players.getAllPlayersFromRoom(roomId);
+      const inRoom = this.players.getAllPlayersFromRoom(roomId);
       if (!inRoom[socket.id]) return { error: 'That room has closed.' };
       if (inRoom[socket.id].team === team) return { ok: true };
       if (countTeams(Object.values(inRoom))[team] >= TEAM_SIZE) return { error: `${TEAM_NAME[team]} is full.` };
 
-      await this.players.updatePlayerInRoom(roomId, socket.id, { team });
+      this.players.updatePlayerInRoom(roomId, socket.id, { team });
       this.game.server.to(roomId).emit('teamChanged', { id: socket.id, team });
       return { ok: true };
     });
