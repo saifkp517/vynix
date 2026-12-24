@@ -152,7 +152,10 @@ const stomps = {
     send(bot, 'stomp', { roomId: bot.room.id });
   },
 };
-const mana = { canSpend: (id: string, amount: number) => bots.get(id)!.mana >= amount };
+const mana = {
+  manaOf: (id: string) => bots.get(id)!.mana,
+  canSpend: (id: string, amount: number) => bots.get(id)!.mana >= amount,
+};
 const potions = {
   speedMultiplier: (id: string) => ((bots.get(id)?.speedUntil ?? 0) > Date.now() ? SPEED_MULTIPLIER : 1),
   nearestSpot: (roomId: string, x: number, z: number, types: string[], max: number) => {
@@ -174,7 +177,7 @@ const brain = new BotsService(
 );
 // The parts of BotsService the game reaches through its own room loop.
 const inner = brain as unknown as {
-  botStates: Map<string, unknown>;
+  botStates: Map<string, { roomId: string }>;
   spawnBot(roomId: string, server: unknown): Promise<void>;
   tickBot(roomId: string, id: string, bot: Player, all: [string, Player][], cluster: Vector3, server: unknown): Promise<void>;
   computeClusterCentroid(all: Player[]): Vector3;
@@ -184,7 +187,7 @@ const inner = brain as unknown as {
 async function newBrain() {
   await inner.spawnBot('none', nobody);
   const player = spawned!;
-  const state = inner.botStates.get(player.socketId);
+  const state = inner.botStates.get(player.socketId)!;
   inner.botStates.delete(player.socketId);
   return { player, state };
 }
@@ -287,6 +290,7 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
   bot.room = room;
   bots.set(id, bot);
   room.bots.set(id, bot);
+  state.roomId = room.id; // it only leaps when its room has space for one more in the air
   inner.botStates.set(id, state);
   return room;
 }
