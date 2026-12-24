@@ -473,15 +473,16 @@ cross-instance sync for this state. Redis holds the player data, but not the gri
 
 Bots are not a separate simulation bolted on the side — they are ordinary `Player{ isBot: true }`
 Redis records with **no socket and no `SocketStateService` entry**, driven by a per-room
-`setInterval` (`BotsService`, 250ms tick) that calls the *exact same*
-`MovementService.process` / `CombatService.handleShoot` functions a real client's socket events
-would trigger. This is why bots are bound by identical physics, hit detection, and broadcast rules
-as real players — a bot's shot goes through the same lag-comp/occlusion/capsule-hitbox pipeline
-described in §5c (minus the lag-compensation rewind, since a bot's ray is built same-tick).
+`setInterval` (`BotsService`, 250ms tick) that calls the same `MovementService.move`,
+`FireballService.castFireball`, `StompService.startSlam`/`stomp` and `ManaService` a real client's
+socket events end up in. So bots are bound by the same cooldowns, mana and drop measurement as real
+players. Movement is the exception the server takes on trust from everyone, so `bots/bots.air.ts`
+moves a bot with a player's own physics (walking, jumping up cliffs, leaping and falling).
 
-Each bot runs an independent 5-state FSM (`ROAMING` → `HUNTING` → `ENGAGED` → `FLEEING` →
-`HEALING`), with per-bot randomized traits (move speed, engagement radius, reaction delay, fire
-cooldown, aim error) seeded at spawn so a room of bots doesn't move/fire/retarget in lockstep.
+Each bot runs an independent 4-state FSM (`ROAMING` → `HUNTING` → `ENGAGED`, and `RECOVERING` when
+hurt), with per-bot randomized traits (move speed, engagement radius, reaction delay, fire cooldown,
+aim error, how keen it is on slamming from height) seeded at spawn so a room of bots doesn't
+move/fire/retarget in lockstep.
 Full behavioral detail is in `server/MODULE_MAP.md`'s `BotsService` section — the point for this
 doc is: **from the client's perspective, a bot is indistinguishable from a real player** (same
 events, same payload shapes, `BOT_ID_PREFIX` even renders as `Guest_` in production) — there is no

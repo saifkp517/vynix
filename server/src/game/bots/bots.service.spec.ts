@@ -137,7 +137,8 @@ function world(entities: Player[]) {
     getVelocityEstimate: () => null,
   };
   const potions = { nearestSpot: () => null, speedMultiplier: () => 1 };
-  const mana = { canSpend: () => true, manaOf: () => 0 };
+  const bar = { mana: 100 };
+  const mana = { canSpend: (_id: string, amount: number) => bar.mana >= amount, manaOf: () => bar.mana };
   const stomps = { startSlam: jest.fn(), stomp: jest.fn(async () => true) };
   const terrain = { getHeight: () => 0 };
   const svc = new BotsService(
@@ -164,6 +165,14 @@ function world(entities: Player[]) {
     lastSlamAt: 0,
     slamCooldownMs: 2000,
     slam: null,
+    roomId: room,
+    heightKeenness: 0,
+    slamAimError: 0,
+    slamHangTicks: 1,
+    slamMiss: { x: 0, z: 0 },
+    perch: null,
+    nextPerchAt: 0,
+    vy: 0,
     targetAcquiredAt: 0,
     velocity: new Vector3(),
     knockback: new Vector3(),
@@ -185,7 +194,7 @@ function world(entities: Player[]) {
     await svc.tickBot(room, id, all.get(id)!, entries, new Vector3(), server);
   };
   const dist = (a: string, b: string) => all.get(a)!.position.distanceTo(all.get(b)!.position);
-  return { svc, all, states, baseState, tick, dist, combat, fireballs, movement, stomps };
+  return { svc, all, states, baseState, tick, dist, bar, combat, fireballs, movement, stomps };
 }
 
 const at = (id: string, x: number, z: number, extra: Partial<Player> = {}, look = new Vector3(0, 0, 1)) =>
@@ -368,19 +377,31 @@ describe('bot slams', () => {
     w.states.set('bot', w.baseState({ holdDistance: 5 }));
     return w;
   };
+  const height = (w: ReturnType<typeof setup>) => w.all.get('bot')!.position.y - PLAYER_HEIGHT;
+  /** Ticks until the leap under way has landed. */
+  const fly = async (w: ReturnType<typeof setup>) => {
+    for (let i = 0; i < 20 && w.states.get('bot').slam?.leap.phase !== 'landed'; i++) await w.tick('bot');
+  };
 
-  it('throws fireballs on the way in, then leaps, lands and only then stomps', async () => {
+  it('throws fireballs on the way in, then leaps at the target, lands and only then stomps', async () => {
     const w = setup(40);
     let ticks = 0;
-    while (w.stomps.startSlam.mock.calls.length === 0 && ticks++ < 20) await w.tick('bot');
+    while (!w.states.get('bot').slam && ticks++ < 20) await w.tick('bot');
     expect(w.fireballs.castFireball).toHaveBeenCalled();
     expect(w.dist('bot', 'e')).toBeLessThan(18);
     const casts = w.fireballs.castFireball.mock.calls.length;
-    expect(w.all.get('bot')!.position.y).toBe(PLAYER_HEIGHT + 9);
+    expect(height(w)).toBeGreaterThan(3); // off the ground at once
     expect(w.stomps.stomp).not.toHaveBeenCalled();
 
-    await w.tick('bot');
-    expect(w.all.get('bot')!.position.y).toBe(PLAYER_HEIGHT);
+    const heights = [height(w)];
+    for (let i = 0; i < 20 && w.states.get('bot').slam.leap.phase !== 'landed'; i++) {
+      await w.tick('bot');
+      heights.push(height(w));
+    }
+    expect(w.stomps.startSlam).toHaveBeenCalledTimes(1);
+    expect(Math.max(...heights)).toBeGreaterThan(4);
+    expect(heights.at(-1)).toBeCloseTo(0, 5);
+    expect(w.dist('bot', 'e')).toBeLessThan(2); // no aim error here: right on top
     expect(w.stomps.stomp).not.toHaveBeenCalled();
 
     await w.tick('bot');
@@ -391,7 +412,7 @@ describe('bot slams', () => {
   it('does not leap at someone out of reach', async () => {
     const w = setup(40);
     await w.tick('bot');
-    expect(w.stomps.startSlam).not.toHaveBeenCalled();
+    expect(w.states.get('bot').slam).toBeNull();
     expect(w.dist('bot', 'e')).toBeLessThan(40);
   });
 
@@ -399,22 +420,54 @@ describe('bot slams', () => {
     const w = setup(10);
     w.states.get('bot').lastSlamAt = Date.now();
     await w.tick('bot');
-    expect(w.stomps.startSlam).not.toHaveBeenCalled();
+    expect(w.states.get('bot').slam).toBeNull();
     expect(w.fireballs.castFireball).toHaveBeenCalledTimes(1);
+  });
+
+  it('neither slams nor casts without the mana', async () => {
+    const w = setup(10);
+    w.bar.mana = 4;
+    for (let i = 0; i < 4; i++) await w.tick('bot');
+    expect(w.states.get('bot').slam).toBeNull();
+    expect(w.fireballs.castFireball).not.toHaveBeenCalled();
+  });
+
+  it('casts when it has the mana for that but not for a slam', async () => {
+    const w = setup(10);
+    w.bar.mana = 14;
+    await w.tick('bot');
+    expect(w.states.get('bot').slam).toBeNull();
+    expect(w.fireballs.castFireball).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one bot of a room in the air at a time', async () => {
+    const w = world([at('bot', 0, 0), at('e', 0, 10), at('bot2', 100, 0), at('e2', 100, 10)]);
+    w.states.set('bot', w.baseState({ holdDistance: 5, engagementRadius: 30 }));
+    w.states.set('bot2', w.baseState({ holdDistance: 5, engagementRadius: 30 }));
+    await w.tick('bot');
+    await w.tick('bot2');
+    expect(w.states.get('bot').slam).not.toBeNull();
+    expect(w.states.get('bot2').slam).toBeNull();
   });
 
   it('finishes a slam even when hurt, but forgets one it died in', async () => {
     const w = setup(10);
     await w.tick('bot');
     w.all.get('bot')!.health = 20;
-    await w.tick('bot');
+    await fly(w);
     await w.tick('bot');
     expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
 
     const s = w.states.get('bot');
-    s.slam = { phase: 'down', startedAt: Date.now() - 5000 };
+    s.lastSlamAt = 0;
+    w.all.get('bot')!.health = 100;
+    s.fsmState = 'ROAMING';
+    s.nextThinkAt = 0;
+    w.svc.roomLastLeapAt.clear();
     await w.tick('bot');
-    expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
+    expect(s.slam).not.toBeNull();
+    w.svc.dropFlight('bot'); // what tickRoom does for the dead
     expect(s.slam).toBeNull();
+    expect(w.stomps.stomp).toHaveBeenCalledTimes(1);
   });
 });

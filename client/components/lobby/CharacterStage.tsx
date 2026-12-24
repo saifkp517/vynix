@@ -37,7 +37,7 @@ class CanvasBoundary extends Component<{ onError: () => void; children: ReactNod
 }
 
 // The canvas places the ball by the same measure: see CharacterPreview.
-const RADIUS = "[--r:min(41cqh,22cqw)]";
+const RADIUS = "[--r:min(38cqh,22cqw)]";
 
 export function CharacterStage() {
   // Null until known, on the client.

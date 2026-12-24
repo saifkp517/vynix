@@ -59,16 +59,92 @@ export const BOT_REACTION_DELAY_MAX_MS = 600;
 export const BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS = 300;
 
 // ── Slams ──
-// A bot slams as soon as its target is this close (and throws fireballs otherwise).
+// Bots slam with a player's own movement: a jump toward the target, the slam
+// pressed in the air, a short hang, then straight down. These four must match
+// client/components/game-components/player/TPP.tsx (SPRINT_SPEED x keyboard,
+// jumpStrength, gravity, SLAM_FALL_SPEED).
+export const BOT_AIR_SPEED = 24;
+export const BOT_JUMP_SPEED = 25;
+export const BOT_GRAVITY = 39.2;
+export const BOT_SLAM_FALL_SPEED = 65;
+
+// On level ground a bot slams once its target is this close.
 // A stomp reaches 24 (STOMP_RADIUS), but the edge barely hurts.
 export const BOT_STOMP_RANGE = 14;
+
+// A slam that drops at least this far is worth taking from farther than
+// BOT_STOMP_RANGE (a jump on the flat drops about 8), if it should also do
+// BOT_HEIGHT_SLAM_MIN_DAMAGE to someone who stands still.
+export const BOT_HEIGHT_SLAM_DROP = 16;
+export const BOT_HEIGHT_SLAM_MIN_DAMAGE = 40;
+
+// A bot this far above its target, and no farther than BOT_DROP_REACH from it
+// on the map, looks for a leap off the edge.
+export const BOT_DROP_ADVANTAGE = 10;
+export const BOT_DROP_REACH = 45;
 
 // Each bot waits up to this much longer than the cooldown between slams, fixed at spawn.
 export const BOT_SLAM_COOLDOWN_EXTRA_MAX_MS = 1500;
 
-// How high it leaps: a player's jump, so its slam hits about 1.3x (distancePower).
-// Leap, fall and stomp take one BOT_TICK_MS each, so there is half a second to get away.
-export const BOT_LEAP_HEIGHT = 9;
+// How far from the target a bot's landing may be off (per bot, fixed at spawn;
+// each slam picks a random spot within it). It aims at where the target was
+// when it pressed the slam, never ahead of it, so moving away works.
+export const BOT_SLAM_AIM_ERROR_MIN = 4;
+export const BOT_SLAM_AIM_ERROR_MAX = 11;
+
+// Ticks a bot hangs in the air before falling (per bot, 1 to this): the
+// warning its target gets. A player's hang is 0.2 to 1.2 s.
+export const BOT_SLAM_HANG_MAX_TICKS = 3;
+
+// So a room never slams all at once: at most this many bots of a room in the
+// air, and this long between two of its takeoffs.
+export const BOT_ROOM_MAX_AIRBORNE = 1;
+export const BOT_ROOM_SLAM_GAP_MS = 1000;
+
+// Holding the slam's mana back: a target this close means a slam is coming.
+export const BOT_SLAM_RESERVE_RANGE = 30;
+
+// ── Going for height ──
+// This share of bots ever climbs for a slam; each of those looks for a perch
+// with a chance of its own in this range, every BOT_PERCH_RETHINK_*.
+export const BOT_HEIGHT_SEEKER_SHARE = 0.65;
+export const BOT_HEIGHT_KEENNESS_MIN = 0.5;
+export const BOT_HEIGHT_KEENNESS_MAX = 1;
+export const BOT_PERCH_RETHINK_MIN_MS = 2000;
+export const BOT_PERCH_RETHINK_MAX_MS = 4000;
+
+// Only for a target within this distance.
+export const BOT_PERCH_TARGET_RANGE = 70;
+
+// The search: this many spots around the target, this far from it...
+export const BOT_PERCH_SAMPLES = 48;
+export const BOT_PERCH_RING_MIN = 8;
+export const BOT_PERCH_RING_MAX = 38;
+// ...of which only the most promising few are walked and leapt from in
+// advance. This is what bounds its cost.
+export const BOT_PERCH_CHECKS = 3;
+// A perch stands at least this much above the target, gives a drop of at least
+// BOT_HEIGHT_SLAM_DROP and is no farther than BOT_PERCH_MAX_WALK to walk.
+export const BOT_PERCH_MIN_HEIGHT = 8;
+export const BOT_PERCH_MAX_WALK = 80;
+
+// A climb is given up after this long, when the target gets farther than
+// BOT_DROP_REACH from the perch, or when the bot has lost this much health on
+// the way.
+export const BOT_PERCH_TIMEOUT_MS = 7000;
+export const BOT_PERCH_GIVE_UP_DAMAGE = 30;
+
+// Units per second a bot climbs at: a player's run, faster than a bot's stroll,
+// so the target is still there when it arrives.
+export const BOT_CLIMB_SPEED = 24;
+
+// The beat a bot takes on its perch before it leaps (per climb, random in range).
+export const BOT_PERCH_SETTLE_MIN_MS = 250;
+export const BOT_PERCH_SETTLE_MAX_MS = 900;
+
+// Walking off a ledge higher than this is a fall, not one step down (a walkable
+// slope drops less than this in a tick).
+export const BOT_MAX_STEP_DOWN = 8;
 
 // How much of its horizontal knockback speed a bot keeps from one tick
 // (BOT_TICK_MS) to the next; 0.5 plays a 25 u/s blast out over ~1 second.

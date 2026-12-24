@@ -6,35 +6,44 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Euler, Quaternion, type Group, type Material, type Mesh } from "three";
+import { Matrix4, Quaternion, Vector3, type Group, type Material, type Mesh } from "three";
 
 import { PlayerBall } from "@/components/game-components/player/PlayerBall";
 import { WizardOrb } from "@/components/game-components/player/WizardOrb";
 
-/** Radians per second. */
-const SPIN = 0.35;
+/** It sways either side of its best angle: radians each way, and radians per second of the cycle. */
+const SWAY = 0.4;
+const SWAY_SPEED = 0.6;
 
-// The straps as an X facing the camera; spinning starts from here.
-const STRAPS_CROSSED = new Quaternion()
-  .setFromEuler(new Euler(0, 0, Math.PI / 4))
-  .multiply(new Quaternion().setFromEuler(new Euler(0, -Math.PI / 2, 0)));
+// A plate up front, a little right and high, with another below it.
+const FRONT = new Vector3(0.33, 0.57, 0.75).normalize();
+const SIDE = new Vector3(-0.38, 0.8, -0.46).cross(FRONT).normalize();
+const POSE = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(SIDE, FRONT.clone().cross(SIDE), FRONT));
+const ORB_AT = [1.4, -0.35, 0.6] as const;
 
 /** Frees what the models hold on the GPU, including the meshes the match shares. */
-function Character({ still }: { still: boolean }) {
+function Character({ still, seen }: { still: boolean; seen: boolean }) {
   const size = useThree((s) => s.size);
+  const invalidate = useThree((s) => s.invalidate);
   const root = useRef<Group>(null);
   const spin = useRef<Group>(null);
+  const swayed = useRef(0);
 
   // Pixels (the camera is orthographic at zoom 1). CharacterStage draws its ring
-  // with the same numbers: radius min(41% of the height, 22% of the width), and
+  // with the same numbers: radius min(38% of the height, 22% of the width), and
   // the ball's centre 1.36 radii above the bottom.
-  const radius = Math.min(size.height * 0.41, size.width * 0.22);
+  const radius = Math.min(size.height * 0.38, size.width * 0.22);
   const y = -size.height / 2 + radius * 1.36;
 
   useFrame((_, delta) => {
     // A long gap (a hidden tab) must not turn into a jump.
-    if (spin.current && !still) spin.current.rotation.y += Math.min(delta, 0.05) * SPIN;
+    if (!spin.current || still) return;
+    swayed.current += Math.min(delta, 0.05) * SWAY_SPEED;
+    spin.current.rotation.y = Math.sin(swayed.current) * SWAY;
   });
+
+  // Standing still, nothing else asks for a frame when the canvas becomes visible.
+  useEffect(() => invalidate(), [invalidate, seen, size]);
 
   useEffect(() => {
     const drawn = root.current;
@@ -49,15 +58,14 @@ function Character({ still }: { still: boolean }) {
 
   return (
     <group ref={root} position={[0, y, 0]} scale={radius}>
-      {/* Tipped a little, to look down on it as the match's camera does. */}
-      <group rotation={[0.2, 0, 0]}>
-        <group ref={spin}>
-          <group quaternion={STRAPS_CROSSED}>
-            <PlayerBall />
-          </group>
+      <group ref={spin}>
+        <group quaternion={POSE}>
+          <PlayerBall fill={0.85} />
         </group>
       </group>
-      <group position={[1.4, -0.35, 0.6]} scale={0.75}>
+      {/* The orb's own light: the match's orb lights don't run here. */}
+      <pointLight position={ORB_AT} color="#ff8a45" intensity={0.9} decay={0} distance={radius * 1.7} />
+      <group position={ORB_AT} scale={0.75}>
         <WizardOrb getLevel={() => 3} getStreak={() => 1} />
       </group>
     </group>
@@ -92,15 +100,14 @@ export default function CharacterPreview({ still }: { still: boolean }) {
     <div ref={box} className="h-full w-full">
       <Canvas
         orthographic
+        flat
         camera={{ position: [0, 0, 1000], near: 1, far: 2000 }}
         dpr={[1, 1.5]}
         gl={{ antialias: true, alpha: true, powerPreference: "low-power" }}
         frameloop={!seen ? "never" : still ? "demand" : "always"}
         style={{ pointerEvents: "none" }}
       >
-        <hemisphereLight args={["#dcecff", "#3d5240", 2]} />
-        <directionalLight position={[0.6, 1.6, 1.4]} intensity={1.9} color="#fff3e2" />
-        <Character still={still} />
+        <Character still={still} seen={seen} />
       </Canvas>
     </div>
   );

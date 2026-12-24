@@ -43,7 +43,7 @@ import { TerrainService } from '../terrain/terrain.service';
 import { RoomsService } from '../rooms/rooms.service';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { STOMP_COOLDOWN_MS, STOMP_MANA_COST } from '../../../../shared/stomp';
-import { climbStep, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
+import { climbStep, isInsideMap, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
 import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
 import {
@@ -61,7 +61,26 @@ import {
   BOT_HOLD_DISTANCE_MIN,
   BOT_HOLD_DISTANCE_MAX,
   BOT_STOMP_RANGE,
-  BOT_LEAP_HEIGHT,
+  BOT_AIR_SPEED,
+  BOT_DROP_ADVANTAGE,
+  BOT_DROP_REACH,
+  BOT_SLAM_AIM_ERROR_MIN,
+  BOT_SLAM_AIM_ERROR_MAX,
+  BOT_SLAM_HANG_MAX_TICKS,
+  BOT_ROOM_MAX_AIRBORNE,
+  BOT_ROOM_SLAM_GAP_MS,
+  BOT_HEIGHT_SEEKER_SHARE,
+  BOT_HEIGHT_KEENNESS_MIN,
+  BOT_HEIGHT_KEENNESS_MAX,
+  BOT_PERCH_RETHINK_MIN_MS,
+  BOT_PERCH_RETHINK_MAX_MS,
+  BOT_PERCH_TARGET_RANGE,
+  BOT_PERCH_TIMEOUT_MS,
+  BOT_PERCH_GIVE_UP_DAMAGE,
+  BOT_CLIMB_SPEED,
+  BOT_PERCH_SETTLE_MIN_MS,
+  BOT_PERCH_SETTLE_MAX_MS,
+  BOT_MAX_STEP_DOWN,
   BOT_REACTION_DELAY_MIN_MS,
   BOT_REACTION_DELAY_MAX_MS,
   BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS,
@@ -85,6 +104,14 @@ import {
   BOT_VENGEANCE_RATE,
   BOT_TEAM_FILL_TARGET,
 } from './bots.constants';
+import { advanceLeap, flyOut, isAirborne, isPathClear, type Leap, type LeapPlan, planLeap, stepAir, type World } from './bots.air';
+import { pickAttack } from './bots.attack';
+import { PERCH_REACHED, pickPerch, walkRoute } from './bots.perch';
+
+// A slam still unfinished after this long is dropped (the server's own limit is 5 s).
+const SLAM_STALE_MS = 5000;
+// More than the thickest canopy, to tell whether a spot is inside one.
+const CANOPY_DEPTH = 18;
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const randomJoinDelay = () =>
@@ -93,6 +120,12 @@ const randomJoinDelay = () =>
 const randomBetween = (min: number, max: number) => min + Math.random() * (max - min);
 const randomThinkInterval = () =>
   randomBetween(BOT_THINK_INTERVAL_MIN_MS, BOT_THINK_INTERVAL_MAX_MS);
+/** Where one slam's aim is off by: a random spot around the target, up to `max` away. */
+const randomMiss = (max: number) => {
+  const angle = Math.random() * Math.PI * 2;
+  const distance = randomBetween(max * 0.3, max);
+  return { x: Math.cos(angle) * distance, z: Math.sin(angle) * distance };
+};
 
 // A bot's behavioral state. Movement and state transitions run on every
 // room tick regardless of state (so bots are always visibly moving); only
@@ -123,8 +156,21 @@ interface BotState {
   lastFiredAt: number;
   slamCooldownMs: number;
   lastSlamAt: number;
-  // A slam under way, and when it left the ground. See tickSlam.
-  slam: { phase: 'up' | 'down'; startedAt: number } | null;
+  // A slam under way: its flight, who it is for, and when it left the ground. See tickSlam.
+  slam: { leap: Leap; targetId: string; startedAt: number } | null;
+  roomId: string;
+  // Slam traits: how often it goes for height (0 = never), how far its aim
+  // may be off, and how long it hangs before falling.
+  heightKeenness: number;
+  slamAimError: number;
+  slamHangTicks: number;
+  // How far off the next slam is aimed, re-rolled after each.
+  slamMiss: { x: number; z: number };
+  // A climb under way, see planPerch. readyAt is set on arrival.
+  perch: { point: Vector3; targetId: string; expiresAt: number; health: number; readyAt: number | null } | null;
+  nextPerchAt: number;
+  // Vertical speed while off the ground on a climb or a fall.
+  vy: number;
   targetAcquiredAt: number;
   /** Making room for a real player: gone on the next tick. */
   leaving?: boolean;
@@ -168,6 +214,10 @@ export class BotsService implements OnModuleDestroy {
   private readonly botStates = new Map<string, BotState>();
   // Matches whose teams are being filled (keyed by their tick loop); true: look again when done.
   private readonly balancing = new Map<NodeJS.Timeout, boolean>();
+  // Per room, so its bots don't leap on the same beat or all search on one tick.
+  private readonly roomLastLeapAt = new Map<string, number>();
+  private readonly roomLastSearchAt = new Map<string, number>();
+  private readonly world: World = { height: (x, z) => this.terrainService.getHeight(x, z) };
 
   constructor(
     private readonly playersService: PlayersService,
@@ -289,6 +339,8 @@ export class BotsService implements OnModuleDestroy {
       clearInterval(interval);
       this.roomIntervals.delete(roomId);
     }
+    this.roomLastLeapAt.delete(roomId);
+    this.roomLastSearchAt.delete(roomId);
   }
 
   /**
@@ -370,6 +422,11 @@ export class BotsService implements OnModuleDestroy {
       lastFiredAt: 0,
       lastSlamAt: 0,
       slam: null,
+      roomId,
+      ...this.rollSlamTraits(),
+      perch: null,
+      nextPerchAt: 0,
+      vy: 0,
       targetAcquiredAt: 0,
       velocity: new Vector3(0, 0, 0),
       knockback: new Vector3(0, 0, 0),
@@ -394,6 +451,17 @@ export class BotsService implements OnModuleDestroy {
       deaths: 0,
       isDead: false,
     });
+  }
+
+  private rollSlamTraits(): Pick<BotState, 'heightKeenness' | 'slamAimError' | 'slamHangTicks' | 'slamMiss'> {
+    const slamAimError = randomBetween(BOT_SLAM_AIM_ERROR_MIN, BOT_SLAM_AIM_ERROR_MAX);
+    return {
+      heightKeenness:
+        Math.random() < BOT_HEIGHT_SEEKER_SHARE ? randomBetween(BOT_HEIGHT_KEENNESS_MIN, BOT_HEIGHT_KEENNESS_MAX) : 0,
+      slamAimError,
+      slamHangTicks: 1 + Math.floor(Math.random() * BOT_SLAM_HANG_MAX_TICKS),
+      slamMiss: randomMiss(slamAimError),
+    };
   }
 
   private startTicking(roomId: string, server: Server): void {
@@ -433,6 +501,9 @@ export class BotsService implements OnModuleDestroy {
       await this.roomsService.removeRoom(roomId);
       return;
     }
+
+    // Whatever a bot was doing in the air ended with it.
+    for (const [id, p] of entities) if (p.isDead) this.dropFlight(id);
 
     const bots = entities.filter(([, p]) => p.isBot && !p.isDead);
     if (bots.length === 0) return;
@@ -487,7 +558,14 @@ export class BotsService implements OnModuleDestroy {
     this.updateRecovering(botId, bot, state);
 
     // A slam under way is finished whatever its health says: it can't be called off.
-    if (state.slam && (await this.tickSlam(roomId, botId, bot, state, now, server))) return;
+    if (state.slam && (await this.tickSlam(roomId, botId, bot, state, entities, now, server))) return;
+
+    // A climb is for a fighting bot; one off the ground without one just falls.
+    if (state.fsmState === 'RECOVERING') state.perch = null;
+    if (!state.perch && isAirborne(bot.position, this.world)) {
+      await this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
+      return;
+    }
 
     // Retreating (not healed enough to fight back): no target scan, no
     // chasing, just get away. See tickRecovery.
@@ -507,7 +585,11 @@ export class BotsService implements OnModuleDestroy {
       if (id === botId || entity.isDead) return null;
 
       const distance = bot.position.distanceTo(entity.position);
-      if (distance > engageRadius) return null;
+      // A target being climbed for stays one: the cliff itself may hide it
+      // from the way up, and a perch can be a little past hunting range.
+      const climbingFor = state.perch?.targetId === id;
+      if (distance > engageRadius * (climbingFor ? 1.3 : 1)) return null;
+      if (climbingFor) return distance;
 
       const aimPoint = entity.position.clone().setY(entity.position.y - PLAYER_HITBOX_Y_OFFSET);
       const direction = aimPoint.clone().sub(bot.position).normalize();
@@ -572,22 +654,68 @@ export class BotsService implements OnModuleDestroy {
       }
     }
 
+    if (state.perch && this.givesUpClimb(botId, bot, state, nearestTarget, now)) state.perch = null;
+    // Off the ground with nobody left to fight: come down first.
+    if (!nearestTarget && isAirborne(bot.position, this.world)) {
+      await this.tickAirborne(roomId, botId, bot, state, bot.cameraDirection, server);
+      return;
+    }
+
     // Healed enough to fight but nobody in front of it: keep away from fights.
     if (recovering && !nearestTarget) {
       await this.tickRecovery(roomId, botId, bot, state, entities, server);
       return;
     }
 
+    // What it could do from where it stands now, decided before it moves.
+    const reacted = !!nearestTarget && now - state.targetAcquiredAt >= state.reactionDelayMs;
+    const slamReady =
+      reacted && now - state.lastSlamAt >= state.slamCooldownMs && this.manaService.canSpend(botId, STOMP_MANA_COST, now);
+    const leap =
+      slamReady && this.roomCanLeap(roomId, now) ? this.considerLeap(bot, state, nearestTarget!, now) : null;
+    const attack = nearestTarget
+      ? pickAttack({
+          distance: nearestTarget.distance,
+          reacted,
+          mana: this.manaService.manaOf(botId, now),
+          fireReady: now - state.lastFiredAt >= state.fireCooldownMs,
+          planning: !!state.perch,
+          leap,
+        })
+      : null;
+
+    if (attack === 'slam') {
+      // A shield would call the slam off: down first, if it may be lowered yet.
+      const held =
+        bot.shieldUp &&
+        (await this.updateShield(roomId, botId, bot, bot.position, state, entities, now, true, BOT_SHIELD_CHANCE_CLOSE, server));
+      if (!held) {
+        state.fsmState = recovering ? 'RECOVERING' : 'ENGAGED';
+        state.slam = { leap: leap!.leap, targetId: nearestTarget!.id, startedAt: now };
+        state.perch = null;
+        this.roomLastLeapAt.set(roomId, now);
+        await this.tickSlam(roomId, botId, bot, state, entities, now, server);
+        return;
+      }
+    } else if (slamReady && !recovering && !state.perch) {
+      this.planPerch(roomId, botId, bot, state, nearestTarget!, now);
+    }
+
     let newPosition = bot.position.clone();
     let velocity = new Vector3(0, 0, 0);
+    let airborne = false;
 
     if (nearestTarget) {
       // Locked on someone — chase them if they drift back out past hold
       // distance, otherwise hold and just shoot. Never gives up until dead,
       // out of range, or terrain breaks line of sight (handled above).
-      if (!recovering) state.fsmState = nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
+      const climbing = state.perch || isAirborne(bot.position, this.world);
+      if (!recovering) state.fsmState = climbing || nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
 
-      if (nearestTarget.distance > state.holdDistance && !recovering) {
+      if (climbing) {
+        ({ position: newPosition, velocity } = this.stepClimb(bot, state, now));
+        airborne = true;
+      } else if (nearestTarget.distance > state.holdDistance && !recovering) {
         // (A recovering bot holds its ground: it fights what comes at it, it doesn't chase.)
         const toTarget = nearestTarget.player.position.clone().sub(bot.position);
         toTarget.y = 0;
@@ -616,8 +744,7 @@ export class BotsService implements OnModuleDestroy {
       }
     }
 
-    newPosition = this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS);
-    newPosition.y = this.terrainService.getHeight(newPosition.x, newPosition.z) + PLAYER_HEIGHT;
+    if (!airborne) newPosition = this.standAt(bot, this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS), state);
     state.velocity = velocity;
 
     let cameraDirection = nearestTarget
@@ -634,19 +761,6 @@ export class BotsService implements OnModuleDestroy {
 
     // Shield: raised against someone aiming at the bot, facing them while it is
     // up. A bot that is ready to cast drops it first (after the minimum hold).
-    // It slams whoever is close enough and throws fireballs at everyone else, and
-    // at the close ones too while the slam recharges.
-    const reacted = !!nearestTarget && now - state.targetAcquiredAt >= state.reactionDelayMs;
-    const readyToSlam =
-      reacted &&
-      nearestTarget!.distance <= BOT_STOMP_RANGE &&
-      now - state.lastSlamAt >= state.slamCooldownMs &&
-      this.manaService.canSpend(botId, STOMP_MANA_COST, now);
-    const readyToFire =
-      readyToSlam ||
-      (reacted &&
-        now - state.lastFiredAt >= state.fireCooldownMs &&
-        this.manaService.canSpend(botId, FIREBALL_MANA_COST, now));
     const shieldFacing = await this.updateShield(
       roomId,
       botId,
@@ -655,7 +769,7 @@ export class BotsService implements OnModuleDestroy {
       state,
       entities,
       now,
-      readyToFire,
+      attack !== null,
       BOT_SHIELD_CHANCE_CLOSE,
       server,
     );
@@ -663,66 +777,246 @@ export class BotsService implements OnModuleDestroy {
 
     await this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
 
-    if (!nearestTarget) return;
-
-    // Shielded bots can't attack (the server refuses): hold fire.
-    if (shieldFacing) return;
-
     // Human-like reaction time before the first shot of an engagement, then
     // a tight per-bot cooldown between subsequent shots — every tick once
     // engaged, not paced to the (much slower) think cadence, so a locked-on
     // bot reads as relentless rather than taking occasional potshots.
     // Out of mana it holds fire too (no cast attempt, no cooldown spent).
-    if (!readyToFire) return;
+    // Shielded bots can't attack (the server refuses): hold fire.
+    if (attack !== 'fireball' || shieldFacing) return;
     state.lastFiredAt = now;
-
-    if (readyToSlam) {
-      await this.leap(roomId, botId, bot, newPosition, cameraDirection, state, now, server);
-      return;
-    }
-
-    await this.castAt(roomId, botId, bot, newPosition, nearestTarget.id, nearestTarget.player, server);
+    await this.castAt(roomId, botId, bot, newPosition, nearestTarget!.id, nearestTarget!.player, server);
   }
 
-  /** Starts a slam: straight up from where the bot stands. tickSlam does the rest. */
-  private async leap(
-    roomId: string,
-    botId: string,
-    bot: Player,
-    from: Vector3,
-    look: Vector3,
-    state: BotState,
-    now: number,
-    server: Server,
-  ): Promise<void> {
-    state.slam = { phase: 'up', startedAt: now };
-    const top = from.clone().setY(from.y + BOT_LEAP_HEIGHT);
-    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, top, new Vector3(), look);
-    this.stompService.startSlam(botId); // the server measures the drop from here
+  // ── Slams ────────────────────────────────────────────────────────────────────
+
+  /** A bot's room has space for another slam in the air. */
+  private roomCanLeap(roomId: string, now: number): boolean {
+    if (now - (this.roomLastLeapAt.get(roomId) ?? 0) < BOT_ROOM_SLAM_GAP_MS) return false;
+    let airborne = 0;
+    for (const state of this.botStates.values()) if (state.roomId === roomId && state.slam) airborne++;
+    return airborne < BOT_ROOM_MAX_AIRBORNE;
+  }
+
+  private readonly clearPath = (from: Vector3, to: Vector3): boolean => {
+    const direction = to.clone().sub(from);
+    const distance = direction.length();
+    return !this.physicsService.isPathOccluded(from, direction.divideScalar(distance), distance);
+  };
+
+  private airSpeed(bot: Player): number {
+    return BOT_AIR_SPEED * this.potionsService.speedMultiplier(bot.socketId);
   }
 
   /**
-   * The rest of a slam, one step per tick: come down, then stomp. The stomp waits
-   * a tick so that on players' screens (which smooth movement) the bot has landed.
-   * False if the slam is stale (the bot died in the middle of it), which drops it.
+   * The leap a bot could slam with from where it stands, if it is worth
+   * working out: the target is close, or far enough below to drop onto.
    */
-  private async tickSlam(roomId: string, botId: string, bot: Player, state: BotState, now: number, server: Server): Promise<boolean> {
+  private considerLeap(
+    bot: Player,
+    state: BotState,
+    target: { id: string; player: Player; distance: number },
+    now: number,
+  ): LeapPlan | null {
+    const at = target.player.position;
+    const close = target.distance <= BOT_STOMP_RANGE;
+    const above =
+      bot.position.y - at.y >= BOT_DROP_ADVANTAGE &&
+      Math.hypot(at.x - bot.position.x, at.z - bot.position.z) <= BOT_DROP_REACH;
+    if ((!close && !above) || isAirborne(bot.position, this.world)) return null;
+    // The beat on a perch before jumping off it.
+    if (state.perch?.readyAt != null && now < state.perch.readyAt) return null;
+    return planLeap({
+      from: bot.position,
+      aim: { x: at.x + state.slamMiss.x, z: at.z + state.slamMiss.z },
+      target: at,
+      speed: this.airSpeed(bot),
+      hangTicks: state.slamHangTicks,
+      world: this.world,
+      clear: this.clearPath,
+    });
+  }
+
+  /**
+   * Now and then, if this bot likes height, looks for a perch to slam its
+   * target from and sets out for it. The search is the costly part: each bot
+   * waits a few seconds between tries, and a room makes one per tick.
+   */
+  private planPerch(
+    roomId: string,
+    botId: string,
+    bot: Player,
+    state: BotState,
+    target: { id: string; player: Player; distance: number },
+    now: number,
+  ): void {
+    if (now < state.nextPerchAt || state.heightKeenness <= 0 || target.distance > BOT_PERCH_TARGET_RANGE) return;
+    if (isAirborne(bot.position, this.world)) return;
+    if (now - (this.roomLastSearchAt.get(roomId) ?? 0) < BOT_TICK_MS / 2) return;
+    state.nextPerchAt = now + randomBetween(BOT_PERCH_RETHINK_MIN_MS, BOT_PERCH_RETHINK_MAX_MS);
+    if (Math.random() >= state.heightKeenness) return;
+    this.roomLastSearchAt.set(roomId, now);
+
+    const at = target.player.position;
+    const speed = BOT_CLIMB_SPEED * this.potionsService.speedMultiplier(botId);
+    const push = (position: Vector3) => this.physicsService.resolveGroundObstacles(position, PLAYER_RADIUS);
+    const perch = pickPerch({
+      from: bot.position,
+      target: at,
+      world: this.world,
+      route: (point) => walkRoute(bot.position, point, speed, this.world, push),
+      leapFrom: (point) => {
+        // Not inside a canopy, where a player would be up on the leaves.
+        if (!this.clearPath(point.clone().setY(point.y + CANOPY_DEPTH), point)) return null;
+        return planLeap({
+          from: point,
+          aim: { x: at.x, z: at.z },
+          target: at,
+          speed: this.airSpeed(bot),
+          hangTicks: state.slamHangTicks,
+          world: this.world,
+          clear: this.clearPath,
+        });
+      },
+    });
+    if (!perch) return;
+    state.perch = {
+      point: perch.point,
+      targetId: target.id,
+      expiresAt: now + BOT_PERCH_TIMEOUT_MS,
+      health: bot.health,
+      readyAt: null,
+    };
+  }
+
+  /** Too slow, the target gone or moved on, the bot hurt or without the mana: forget the perch. */
+  private givesUpClimb(
+    botId: string,
+    bot: Player,
+    state: BotState,
+    target: { id: string; player: Player } | null,
+    now: number,
+  ): boolean {
+    const perch = state.perch!;
+    return (
+      target?.id !== perch.targetId ||
+      now >= perch.expiresAt ||
+      Math.hypot(target.player.position.x - perch.point.x, target.player.position.z - perch.point.z) > BOT_DROP_REACH ||
+      perch.health - bot.health >= BOT_PERCH_GIVE_UP_DAMAGE ||
+      !this.manaService.canSpend(botId, STOMP_MANA_COST, now)
+    );
+  }
+
+  /**
+   * One tick toward the perch (jumping up whatever is in the way), or down to
+   * the ground if the climb was given up in mid-air. The velocity is the one
+   * that leads to next tick's spot, so clients glide along the same arc.
+   */
+  private stepClimb(bot: Player, state: BotState, now: number): { position: Vector3; velocity: Vector3 } {
+    const goal = state.perch?.point ?? bot.position;
+    const speed = BOT_CLIMB_SPEED * this.potionsService.speedMultiplier(bot.socketId);
+    const input = { goal, speed, jumpAtWalls: !!state.perch };
+    const body = stepAir({ position: bot.position, vy: state.vy }, this.world, { ...input, drift: this.takeDrift(state) });
+    const position = this.physicsService.resolveGroundObstacles(body.position, PLAYER_RADIUS);
+    position.y = Math.max(position.y, this.world.height(position.x, position.z) + PLAYER_HEIGHT);
+    state.vy = body.vy;
+
+    const perch = state.perch;
+    if (
+      perch &&
+      perch.readyAt === null &&
+      Math.hypot(goal.x - position.x, goal.z - position.z) <= PERCH_REACHED &&
+      !isAirborne(position, this.world)
+    ) {
+      perch.readyAt = now + randomBetween(BOT_PERCH_SETTLE_MIN_MS, BOT_PERCH_SETTLE_MAX_MS);
+    }
+
+    const ahead = stepAir({ position, vy: body.vy }, this.world, input).position;
+    return { position, velocity: ahead.sub(position).multiplyScalar(1000 / BOT_TICK_MS) };
+  }
+
+  /** A tick of a bot that is off the ground and has nothing better to do than land. */
+  private async tickAirborne(
+    roomId: string,
+    botId: string,
+    bot: Player,
+    state: BotState,
+    look: Vector3,
+    server: Server,
+  ): Promise<void> {
+    const { position, velocity } = this.stepClimb(bot, state, Date.now());
+    state.velocity = velocity;
+    await this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, look);
+  }
+
+  /** Forgets a climb or slam (the bot died). */
+  private dropFlight(botId: string): void {
+    const state = this.botStates.get(botId);
+    if (!state) return;
+    state.slam = null;
+    state.perch = null;
+    state.vy = 0;
+    state.knockback.set(0, 0, 0);
+  }
+
+  /**
+   * One tick of a slam: along the flight, the slam pressed partway up, and the
+   * stomp a tick after landing, so that on players' screens (which smooth
+   * movement) the bot has landed. False if the slam is stale, which drops it.
+   */
+  private async tickSlam(
+    roomId: string,
+    botId: string,
+    bot: Player,
+    state: BotState,
+    entities: [string, Player][],
+    now: number,
+    server: Server,
+  ): Promise<boolean> {
     const slam = state.slam!;
-    if (now - slam.startedAt > BOT_TICK_MS * 6) {
+    if (now - slam.startedAt > SLAM_STALE_MS) {
       state.slam = null;
       return false;
     }
-    if (slam.phase === 'up') {
-      slam.phase = 'down';
-      const ground = bot.position.clone();
-      ground.y = this.terrainService.getHeight(ground.x, ground.z) + PLAYER_HEIGHT;
-      await this.movementService.move(server, roomId, { id: botId, username: bot.username }, ground, new Vector3(), bot.cameraDirection);
+    if (slam.leap.phase === 'landed') {
+      state.slam = null;
+      state.lastFiredAt = state.lastSlamAt = now; // the cooldowns run from the landing
+      state.slamMiss = randomMiss(state.slamAimError);
+      await this.stompService.stomp(roomId, { id: botId, username: bot.username, isBot: true }, server);
       return true;
     }
-    state.slam = null;
-    state.lastFiredAt = state.lastSlamAt = now; // the cooldowns run from the landing
-    await this.stompService.stomp(roomId, { id: botId, username: bot.username, isBot: true }, server);
+
+    const next = advanceLeap(slam.leap, this.world, this.takeDrift(state));
+    next.position = this.physicsService.resolveGroundObstacles(next.position, PLAYER_RADIUS);
+    next.position.y = Math.max(next.position.y, this.world.height(next.position.x, next.position.z) + PLAYER_HEIGHT);
+    const pressed = next.tick === next.pressTick && next.phase !== 'aborted';
+    if (pressed) this.reaim(next, state, entities.find(([id]) => id === slam.targetId)?.[1]);
+    slam.leap = next;
+    if (next.phase === 'aborted') state.slam = null;
+
+    // The velocity that leads to next tick's spot, so clients glide along the arc.
+    const velocity = advanceLeap(next, this.world).position.clone().sub(next.position).multiplyScalar(1000 / BOT_TICK_MS);
+    const look = new Vector3(next.aim.x - next.position.x, 0, next.aim.z - next.position.z);
+    await this.movementService.move(
+      server,
+      roomId,
+      { id: botId, username: bot.username },
+      next.position,
+      velocity,
+      look.lengthSq() > 0.01 ? look.normalize() : bot.cameraDirection,
+    );
+    if (pressed) this.stompService.startSlam(botId); // the server measures the drop from here
     return true;
+  }
+
+  /** As the slam is pressed, turns the fall toward where the target is by then, if that way is open. */
+  private reaim(leap: Leap, state: BotState, target: Player | undefined): void {
+    if (!target || target.isDead) return;
+    const aim = { x: target.position.x + state.slamMiss.x, z: target.position.z + state.slamMiss.z };
+    const { end, path } = flyOut({ ...leap, aim }, this.world);
+    if (end.phase === 'landed' && isInsideMap(end.position.x, end.position.z) && isPathClear(path, this.clearPath)) {
+      leap.aim = aim;
+    }
   }
 
   /**
@@ -828,8 +1122,7 @@ export class BotsService implements OnModuleDestroy {
 
     let newPosition = this.moveOnTerrain(bot, state, direction, speed, now);
     const velocity = newPosition.clone().sub(bot.position).setY(0);
-    newPosition = this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS);
-    newPosition.y = this.terrainService.getHeight(newPosition.x, newPosition.z) + PLAYER_HEIGHT;
+    newPosition = this.standAt(bot, this.physicsService.resolveGroundObstacles(newPosition, PLAYER_RADIUS), state);
     state.velocity = velocity;
 
     // The shield's arc is centred on cameraDirection, which is independent of
@@ -1022,10 +1315,10 @@ export class BotsService implements OnModuleDestroy {
    * Bots have no client to run the push, so it is played out here: queued
    * impulses (CombatService.queueKnockback) become a horizontal velocity that
    * moves the bot a little each tick while it decays. The walk respects the
-   * cliff climb limit and trunks, and the bot is re-snapped to the ground, so a
-   * blast never leaves it somewhere it could not have walked. The vertical part
-   * of the impulse is dropped (bots always stand on the terrain). Returns the
-   * bot as it now stands.
+   * cliff climb limit and trunks, so a blast never leaves it somewhere it could
+   * not have walked (or fallen: off a ledge it drops). Off the ground the push
+   * is part of the flight. The vertical part of the impulse is dropped. Returns
+   * the bot as it now stands.
    */
   private async applyKnockback(roomId: string, botId: string, bot: Player, state: BotState, server: Server): Promise<Player> {
     const impulse = this.combatService.takeKnockback(botId);
@@ -1033,22 +1326,45 @@ export class BotsService implements OnModuleDestroy {
       state.knockback.x += impulse.x;
       state.knockback.z += impulse.z;
     }
-    if (state.knockback.lengthSq() < 1) {
-      state.knockback.set(0, 0, 0);
-      return bot;
-    }
+    // In the air the push is part of the flight instead (takeDrift).
+    if ((state.slam && state.slam.leap.phase !== 'landed') || isAirborne(bot.position, this.world)) return bot;
+    const drift = this.takeDrift(state);
+    if (!drift) return bot;
 
     const dt = BOT_TICK_MS / 1000;
-    const delta = state.knockback.clone().multiplyScalar(dt);
-    state.knockback.multiplyScalar(BOT_KNOCKBACK_DECAY);
+    const delta = drift.clone().multiplyScalar(dt);
 
     let position = this.walkOnTerrain(bot.position, delta).position;
-    position = this.physicsService.resolveGroundObstacles(position, PLAYER_RADIUS);
-    position.y = this.terrainService.getHeight(position.x, position.z) + PLAYER_HEIGHT;
+    position = this.standAt(bot, this.physicsService.resolveGroundObstacles(position, PLAYER_RADIUS), state);
 
     const velocity = delta.clone().divideScalar(dt);
     await this.movementService.move(server, roomId, { id: botId, username: bot.username }, position, velocity, bot.cameraDirection);
     return { ...bot, position };
+  }
+
+  /**
+   * Where a walk (or push) from the bot's spot to `to` leaves it: on the ground
+   * there, or, over a ledge, the first tick of the fall (the rest is stepClimb's).
+   */
+  private standAt(bot: Player, to: Vector3, state: BotState): Vector3 {
+    const floor = this.terrainService.getHeight(to.x, to.z) + PLAYER_HEIGHT;
+    state.vy = 0;
+    if (bot.position.y - floor <= BOT_MAX_STEP_DOWN) return to.setY(floor);
+    const speed = (Math.hypot(to.x - bot.position.x, to.z - bot.position.z) * 1000) / BOT_TICK_MS;
+    const body = stepAir({ position: bot.position, vy: 0 }, this.world, { goal: to, speed });
+    state.vy = body.vy;
+    return body.position;
+  }
+
+  /** This tick's share of the push left over, decayed for the next; undefined once spent. */
+  private takeDrift(state: BotState): Vector3 | undefined {
+    if (state.knockback.lengthSq() < 1) {
+      state.knockback.set(0, 0, 0);
+      return undefined;
+    }
+    const drift = state.knockback.clone();
+    state.knockback.multiplyScalar(BOT_KNOCKBACK_DECAY);
+    return drift;
   }
 
   // ── Terrain walking ──────────────────────────────────────────────────────────
@@ -1072,7 +1388,7 @@ export class BotsService implements OnModuleDestroy {
     const sx = delta.x / steps;
     const sz = delta.z / steps;
     for (let i = 0; i < steps; i++) {
-      // Bots stand on the ground, so their feet are at the ground height here.
+      // Walking bots stand on the ground, so their feet are at the ground height here.
       const feetY = this.terrainService.getHeight(position.x, position.z);
       const step = climbStep(feetY, position.x, position.z, sx, sz);
       if (step.dx === 0 && step.dz === 0) break;
