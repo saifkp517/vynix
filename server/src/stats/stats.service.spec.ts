@@ -55,7 +55,7 @@ describe('StatsService', () => {
     const c = connect('c');
     await startRoom('1234', 'm1', [a, b]);
     stats.playerJoined('1234', c, T0 + 1 * MIN); // late join
-    stats.playerLeft('1234', b, T0 + 90_000); // early leave
+    stats.playerLeft('1234', b.id, T0 + 90_000); // early leave
     stats.playerJoined('1234', b, T0 + 2 * MIN); // rejoin: a second stay
     stats.timeIsUp('1234');
     stats.matchEnded('1234', T0 + 5 * MIN);
@@ -75,7 +75,7 @@ describe('StatsService', () => {
 
     await startRoom('1234', 'm1', [a, b]);
     await startRoom('5678', 'm2', [c], T0 + 2 * MIN);
-    stats.playerLeft('1234', b, T0 + 3 * MIN);
+    stats.playerLeft('1234', b.id, T0 + 3 * MIN);
     const during = stats.summary('24h', T0 + 5 * MIN)!;
     expect(during.live).toEqual({ matches: 2, players: 2, longestMs: 5 * MIN });
     expect(during.current.matches).toBe(0);
@@ -89,7 +89,7 @@ describe('StatsService', () => {
   it('does not count waiting-room time, and a waiting room that never starts is not a match', async () => {
     const a = connect('a', 1);
     stats.playerJoined('4321', a, T0); // before the start: no match running
-    stats.playerLeft('4321', a, T0 + 5 * MIN);
+    stats.playerLeft('4321', a.id, T0 + 5 * MIN);
     stats.matchEnded('4321', T0 + 6 * MIN);
     expect(accounts.store.prepare('SELECT COUNT(*) AS n FROM stat_matches').get()).toEqual({ n: 0 });
 
@@ -102,7 +102,7 @@ describe('StatsService', () => {
   it('keeps a match that ended early because everyone left, flagged as not full time', async () => {
     const a = connect('a');
     await startRoom('1111', 'early', [a]);
-    stats.playerLeft('1111', a, T0 + 30_000);
+    stats.playerLeft('1111', a.id, T0 + 30_000);
     stats.matchEnded('1111', T0 + 30_000);
     expect(match('early')).toMatchObject({ duration_ms: 30_000, full_time: 0, stays: 1 });
   });
@@ -110,8 +110,8 @@ describe('StatsService', () => {
   it('ignores ids it does not know, such as bots', async () => {
     const a = connect('a');
     await startRoom('2222', 'bots', [a]);
-    stats.playerLeft('2222', { id: 'bot-1' }, T0 + MIN);
-    stats.playerLeft('9999', a, T0 + MIN); // a room with no match
+    stats.playerLeft('2222', 'bot-1', T0 + MIN);
+    stats.playerLeft('9999', a.id, T0 + MIN); // a room with no match
     stats.matchEnded('2222', T0 + 2 * MIN);
     expect(match('bots')).toMatchObject({ stays: 1 });
   });
@@ -123,7 +123,7 @@ describe('StatsService', () => {
     stats.matchEnded('5555', T0 + 2 * MIN);
 
     await startRoom('5555', 'second', [b], T0 + 3 * MIN);
-    stats.playerLeft('5555', a, T0 + 4 * MIN); // a late leave from the old room: no effect
+    stats.playerLeft('5555', a.id, T0 + 4 * MIN); // a late leave from the old room: no effect
     stats.matchEnded('5555', T0 + 8 * MIN);
 
     expect(stays('first')).toHaveLength(1);
@@ -143,7 +143,7 @@ describe('StatsService', () => {
     stats.playerJoined('6666', b, T0 + MIN);
     b.send(200);
     b.receive(50);
-    stats.playerLeft('6666', b, T0 + 2 * MIN);
+    stats.playerLeft('6666', b.id, T0 + 2 * MIN);
     b.send(99999); // after leaving
     a.send(10);
     stats.matchEnded('6666', T0 + 3 * MIN);
@@ -225,7 +225,7 @@ describe('StatsService', () => {
       const off = new StatsService(failing);
       const a = connect('a');
       expect(() => off.matchStarted('1', MIN, [a], () => ({ kind: 'quick', matchId: 'x' }))).not.toThrow();
-      expect(() => { off.playerJoined('1', a); off.playerLeft('1', a); off.timeIsUp('1'); off.matchEnded('1'); }).not.toThrow();
+      expect(() => { off.playerJoined('1', a); off.playerLeft('1', a.id); off.timeIsUp('1'); off.matchEnded('1'); }).not.toThrow();
       expect(off.available).toBe(false);
       expect(off.summary('24h')).toBeNull();
     });

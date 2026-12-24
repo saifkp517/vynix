@@ -547,8 +547,8 @@ export class TutorialSim {
     this.slam = null;
     this.send('youDied', { message: 'You are dead!' });
     this.send('playerDead', {
-      killerSocketId: killer.id,
-      victimSocketId: PLAYER_ID,
+      killerId: killer.id,
+      victimId: PLAYER_ID,
       killerName: killer.spec.name,
       victimName: this.username,
       bonuses: [],
@@ -758,8 +758,8 @@ export class TutorialSim {
     const bonuses = killBonuses({ king: false, victimLevel: 1, style });
     const points = pointsFor(bonuses);
     this.send('playerDead', {
-      killerSocketId: PLAYER_ID,
-      victimSocketId: dummy.id,
+      killerId: PLAYER_ID,
+      victimId: dummy.id,
       killerName: this.username,
       victimName: dummy.spec.name,
       bonuses,

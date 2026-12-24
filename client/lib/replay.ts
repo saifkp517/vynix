@@ -213,10 +213,10 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
       if (s.kingId === p.id) s.kingId = null;
       break;
     case "playerDead":
-      edit(p.victimSocketId, (v) => ({ dead: true, burst: watched, shield: false, health: 0, deaths: v.deaths + 1 }));
-      edit(p.killerSocketId, (k) => ({ kills: k.kills + 1, score: p.killerScore ?? k.score }));
+      edit(p.victimId, (v) => ({ dead: true, burst: watched, shield: false, health: 0, deaths: v.deaths + 1 }));
+      edit(p.killerId, (k) => ({ kills: k.kills + 1, score: p.killerScore ?? k.score }));
       for (const a of p.assisters ?? []) edit(a.id, () => ({ assists: a.assists, score: a.score }));
-      delete s.healing[p.victimSocketId];
+      delete s.healing[p.victimId];
       s.kills.push({ t, killer: p.killerName, victim: p.victimName });
       break;
     case "playerRespawned":

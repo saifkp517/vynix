@@ -4,7 +4,7 @@
 // Self-contained (no imports), like shared/fireball.ts.
 
 /** Raise when old files could no longer be played correctly. */
-export const REPLAY_VERSION = 1;
+export const REPLAY_VERSION = 2;
 
 /** First line. */
 export interface ReplayHeader {

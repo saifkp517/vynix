@@ -29,7 +29,7 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useIsTouch } from '@/hooks/useIsTouch';
 
 interface Player {
-  socketId: string;
+  playerId: string;
   room: string;
   username: string;
   position: Vector3;
@@ -73,7 +73,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
   ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit, practice = false, inputBlocked = false }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
-    const userid = usePlayerStore((s) => s.socketId);
+    const userid = usePlayerStore((s) => s.playerId);
     const isTouch = useIsTouch();
 
     // Server-pushed HUD state — useArenaSocket writes these into

@@ -40,7 +40,7 @@ function harness() {
   const join = (id: string, extra: Partial<Player> = {}) => {
     spawned++;
     return (store[id] = {
-      socketId: id, room, username: id, position: new Vector3(5000 + spawned * 100, 50, 5000), velocity: new Vector3(),
+      playerId: id, room, username: id, position: new Vector3(5000 + spawned * 100, 50, 5000), velocity: new Vector3(),
       health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false,
       ...extra,
     });
@@ -317,7 +317,7 @@ describe('poison', () => {
     expect(h.store.victim.isDead).toBe(true);
     expect(h.store.poisoner.kills).toBe(1);
     const [death] = h.events('playerDead', room);
-    expect(death).toMatchObject({ killerSocketId: 'poisoner', victimSocketId: 'victim', bonuses: [] });
+    expect(death).toMatchObject({ killerId: 'poisoner', victimId: 'victim', bonuses: [] });
     expect(death.assisters.map((a: any) => a.id)).toEqual(['helper']);
     expect((h.combat as any).streaks.get('poisoner')).toBe(1);
     expect(h.boxes('heal')).toHaveLength(2);
@@ -360,7 +360,7 @@ describe('wizard kill bonus', () => {
     h.join('victim');
     h.store.victim.health = 3;
     await h.shoot('wiz', 'victim', { directTargetId });
-    expect(h.events('playerDead', room)[0]).toMatchObject({ victimSocketId: 'victim', bonuses });
+    expect(h.events('playerDead', room)[0]).toMatchObject({ victimId: 'victim', bonuses });
   });
 });
 

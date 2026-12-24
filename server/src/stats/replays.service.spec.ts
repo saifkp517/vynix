@@ -43,16 +43,16 @@ describe('ReplaysService', () => {
   it('writes the players, their moves and the room events, and still sends the events', async () => {
     await start();
     replays.moved('1234', { id: 'b', username: 'Bob' }, { x: 1.239, y: 0, z: -5 }, { x: 0, y: 0, z: 1 });
-    send('1234', 'playerDead', { victimSocketId: 'a', at: 1.23456 });
+    send('1234', 'playerDead', { victimId: 'a', at: 1.23456 });
     send('1234', 'radar', []); // not kept
     send('9999', 'playerDead', {}); // another room
     replays.matchEnded('1234');
     const lines = await saved();
 
-    expect(lines[0]).toMatchObject({ v: 1, matchId: ID, kind: 'quick', plannedMs: 60_000 });
+    expect(lines[0]).toMatchObject({ v: 2, matchId: ID, kind: 'quick', plannedMs: 60_000 });
     expect(lines).toContainEqual(['i', 0, 'a', 'Ann']);
     expect(lines).toContainEqual(['i', 1, 'b', 'Bob']);
-    expect(lines).toContainEqual(['e', expect.any(Number), 'playerDead', { victimSocketId: 'a', at: 1.235 }]);
+    expect(lines).toContainEqual(['e', expect.any(Number), 'playerDead', { victimId: 'a', at: 1.235 }]);
     expect(lines).toContainEqual(['p', expect.any(Number), [0, 100, 200, 300, 0, 0, 0], [1, 124, 0, -500, 0, 0, 100]]);
     expect(lines.at(-1)).toEqual(['end', expect.any(Number)]);
     expect(lines.filter((l) => Array.isArray(l) && l[0] === 'e')).toHaveLength(2);

@@ -38,7 +38,7 @@ function harness() {
   /** High above the ground, in a line along z, where nothing else can be hit. */
   const join = (id: string, z: number, team?: Team, extra: Partial<Player> = {}) =>
     (store[id] = {
-      socketId: id, room, username: id, position: new Vector3(0, 200, z), velocity: new Vector3(), team,
+      playerId: id, room, username: id, position: new Vector3(0, 200, z), velocity: new Vector3(), team,
       health: 100, isDead: false, kills: 0, deaths: 0, cameraDirection: new Vector3(0, 0, -1), lastHitAt: 0, shieldUp: false,
       ...extra,
     });

@@ -40,18 +40,18 @@ export class MatchmakingService {
    * Does NOT join socket.io room or emit any events — the Gateway handles that.
    */
   enrollPlayer(
-    socketId: string,
+    playerId: string,
     username: string,
     roomId: string,
     accountId?: number,
     team?: Team,
   ): { player: Player; spawnPoint: Vector3 } {
     const spawnPoint = team
-      ? this.physicsService.getRespawnPosition(roomId, socketId, team)
+      ? this.physicsService.getRespawnPosition(roomId, playerId, team)
       : this.physicsService.getSpawnPosition(roomId);
 
     const player: Player = {
-      socketId,
+      playerId,
       room: roomId,
       position: spawnPoint,
       velocity: new Vector3(0, 0, 0),
@@ -68,7 +68,7 @@ export class MatchmakingService {
     };
 
     this.playersService.setPlayerInRoom(player);
-    this.physicsService.updatePlayerCell(roomId, socketId, spawnPoint);
+    this.physicsService.updatePlayerCell(roomId, playerId, spawnPoint);
 
     return { player, spawnPoint };
   }

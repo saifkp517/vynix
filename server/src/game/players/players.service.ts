@@ -20,16 +20,16 @@ export class PlayersService {
   setPlayerInRoom(player: Player): void {
     let room = this.rooms.get(player.room);
     if (!room) this.rooms.set(player.room, (room = {}));
-    room[player.socketId] = player;
+    room[player.playerId] = player;
   }
 
-  getPlayerFromRoom(roomId: string, socketId: string): Player | null {
-    return this.rooms.get(roomId)?.[socketId] ?? null;
+  getPlayerFromRoom(roomId: string, playerId: string): Player | null {
+    return this.rooms.get(roomId)?.[playerId] ?? null;
   }
 
   /** Does nothing if the player has left. */
-  updatePlayerInRoom(roomId: string, socketId: string, updates: Partial<Player>): void {
-    const player = this.getPlayerFromRoom(roomId, socketId);
+  updatePlayerInRoom(roomId: string, playerId: string, updates: Partial<Player>): void {
+    const player = this.getPlayerFromRoom(roomId, playerId);
     if (player) Object.assign(player, updates);
   }
 
@@ -38,16 +38,16 @@ export class PlayersService {
    * it is left alone). Returns the new health, or -1 when there is nothing to
    * heal: the player is dead, dying (health 0) or gone.
    */
-  healIfAlive(roomId: string, socketId: string, amount: number, max: number): number {
-    const player = this.getPlayerFromRoom(roomId, socketId);
+  healIfAlive(roomId: string, playerId: string, amount: number, max: number): number {
+    const player = this.getPlayerFromRoom(roomId, playerId);
     if (!player || player.isDead || player.health <= 0) return -1;
     if (player.health < max) player.health = Math.min(max, player.health + amount);
     return player.health;
   }
 
-  deletePlayer(roomId: string, socketId: string): void {
+  deletePlayer(roomId: string, playerId: string): void {
     const room = this.rooms.get(roomId);
-    if (room) delete room[socketId];
+    if (room) delete room[playerId];
   }
 
   /** The players are live, the record holding them is the caller's own. */

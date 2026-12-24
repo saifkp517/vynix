@@ -11,7 +11,7 @@ import { MAX_PLAYERS } from './rooms.constants';
 export interface CustomRoomOptions {
     /** 0 once every logged-in player has left a running match. */
     hostAccountId: number;
-    hostSocketId: string;
+    hostId: string;
     hostName: string;
     visibility: 'public' | 'private';
     durationMs: number;
@@ -89,9 +89,9 @@ export class RoomsService {
         return this.rooms.get(roomId) ?? null;
     }
 
-    setHost(roomId: string, accountId: number, socketId: string, name: string): void {
+    setHost(roomId: string, accountId: number, playerId: string, name: string): void {
         const meta = this.rooms.get(roomId);
-        if (meta) Object.assign(meta, { hostAccountId: accountId, hostSocketId: socketId, hostName: name });
+        if (meta) Object.assign(meta, { hostAccountId: accountId, hostId: playerId, hostName: name });
     }
 
     getAllRooms(): { roomId: string; playerCount: number }[] {

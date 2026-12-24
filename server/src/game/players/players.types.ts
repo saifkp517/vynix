@@ -4,7 +4,9 @@ import { Socket } from 'socket.io';
 import { type Team } from '../../../../shared/teams';
 
 export interface Player {
-    socketId: string;
+    // Random, new for every visit. Public: the whole room is sent it, so it must
+    // never be enough to act as this player.
+    playerId: string;
     room: string;
     username: string;
     position: Vector3;
@@ -46,7 +48,7 @@ export interface ShooterIdentity {
 }
 
 export interface PlayerMap {
-    [socketId: string]: Player;
+    [playerId: string]: Player;
 }
 
 export interface RayIntersectionResult {
@@ -69,6 +71,13 @@ export interface Vegetation {
 }
 
 export interface PlayerSocket extends Socket {
+    data: {
+        // The room this socket plays in, and who it is there (Player.playerId).
+        // The only record of either; both unset outside a room.
+        roomId?: string;
+        playerId?: string;
+        joinedAt?: number;
+    };
     username: string;
     // Set at matchmaking when the player is logged in.
     accountId?: number;

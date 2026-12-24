@@ -21,7 +21,7 @@ interface ScoreboardProps {
 }
 
 interface Player {
-  socketId: string;
+  playerId: string;
   room: string;
   position: Vector3;
   velocity: Vector3;
@@ -171,12 +171,12 @@ const Scoreboard: React.FC<ScoreboardProps> = ({
               <React.Fragment key={team ?? 'all'}>
               {team && <TeamHeading team={team} mine={team === myTeam} points={teamScores?.[team] ?? 0} />}
               {ranked.map((player, index) => {
-                const isCurrentPlayer = player.socketId === currentUserId;
+                const isCurrentPlayer = player.playerId === currentUserId;
                 const kdRatio = getKDRatio(player.kills, player.deaths);
 
                 return (
                   <div
-                    key={player.socketId}
+                    key={player.playerId}
                     className={`grid grid-cols-12 gap-2 items-center p-2 rounded text-xs transition-colors ${isCurrentPlayer
                       ? 'bg-blue-500/20 border border-blue-500/30'
                       : 'bg-black/50 hover:bg-black/30'

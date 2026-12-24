@@ -204,11 +204,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // may take its stand-in out again before this effect cleans up).
     const socket = arenaSocket();
 
-    // --- connect: keep the local player's socket id in the store, current
-    // across reconnects (socket.id is reassigned on every connect). Consumers
-    // read it from the store instead of having it prop-drilled through the scene.
-    const syncSocketId = () => usePlayerStore.getState().setSocketId(socket.id ?? '');
-    syncSocketId();
+    // Who we are in this match: the server says so as it lets us in, before this
+    // page opens (useMatchmaking). Not the socket's id, which changes on reconnecting.
+    const me = () => usePlayerStore.getState().playerId;
 
     // --- pong-check: RTT + a ping-derived smoothing factor. Registered once;
     // the interval below only emits.
@@ -242,16 +240,16 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // Scoreboard's kills/deaths + kill feed (B3), GameInfo's killer name
     // (B4), and RemoteOpponents' death animation + delayed removal (B5).
     const handlePlayerDead = ({
-      killerSocketId,
-      victimSocketId,
+      killerId,
+      victimId,
       killerName,
       victimName,
       killerScore,
       bonuses = [],
       assisters = [],
     }: {
-      killerSocketId: string;
-      victimSocketId: string;
+      killerId: string;
+      victimId: string;
       killerName: string;
       victimName: string;
       killerScore?: number;
@@ -260,23 +258,23 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     }) => {
       // effect 1 of 4 — killcam capture, only when we're the victim
       // effect 3 of 4 — GameInfo's "Eliminated by <name>" toast, same guard
-      if (victimSocketId === socket.id) {
-        killerIdRef.current = killerSocketId;
+      if (victimId === me()) {
+        killerIdRef.current = killerId;
         useGameInfoStore.getState().setKillerName(killerName);
       }
 
       // effect 2 of 4 — Scoreboard: kills/deaths tally + kill feed entry
       const room = useRoomStore.getState();
-      room.updatePlayer(killerSocketId, {
-        kills: (room.getPlayer(killerSocketId)?.kills || 0) + 1,
+      room.updatePlayer(killerId, {
+        kills: (room.getPlayer(killerId)?.kills || 0) + 1,
         ...(killerScore !== undefined && { score: killerScore }),
       });
       for (const a of assisters) room.updatePlayer(a.id, { score: a.score, assists: a.assists });
-      room.updatePlayer(victimSocketId, { deaths: (room.getPlayer(victimSocketId)?.deaths || 0) + 1 });
+      room.updatePlayer(victimId, { deaths: (room.getPlayer(victimId)?.deaths || 0) + 1 });
       room.addKillFeedItem({
         id: `${killerName}-${victimName}-${Date.now()}`,
-        killerId: killerSocketId,
-        victimId: victimSocketId,
+        killerId,
+        victimId,
         killerName,
         victimName,
         timestamp: Date.now(),
@@ -287,13 +285,13 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       // effect 4 of 4 — RemoteOpponents: kill toast (only when we're the
       // killer), death animation, then delayed removal. The delay must stay
       // above DeathExplosion's LIFETIME or debris pops out early.
-      if (killerSocketId === socket.id) {
+      if (killerId === me()) {
         onKillCreditedRef.current?.(victimName);
       }
-      remoteDeathEvent.emit('playDeathAnimation', { id: victimSocketId });
-      deadPlayersRef.current.add(victimSocketId);
+      remoteDeathEvent.emit('playDeathAnimation', { id: victimId });
+      deadPlayersRef.current.add(victimId);
       setTimeout(() => {
-        removeRemotePlayer(victimSocketId);
+        removeRemotePlayer(victimId);
       }, 2500);
     };
 
@@ -305,8 +303,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // --- playerJoined: append the new player to the room store; Scoreboard
     // reads from there.
     const handlePlayerJoined = (player: Player & { id: string }) => {
-      // The server calls it `id`; the store looks players up by socketId (their name, score).
-      useRoomStore.getState().addPlayers([{ ...player, socketId: player.id }]);
+      // The server calls it `id`; the store looks players up by playerId (their name, score).
+      useRoomStore.getState().addPlayers([{ ...player, playerId: player.id }]);
     };
 
     // roomNotice — a real player joined or left; RoomNotices shows it.
@@ -354,13 +352,13 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // HUD state (GameInfo). Filtered against our own socket id since the
     // server broadcasts these room-wide.
     const handleHealthRegen = ({ id, health }: { id: string; health: number }) => {
-      if (id === socket.id) {
+      if (id === me()) {
         useGameInfoStore.getState().setHealth(health);
       }
     };
 
     const handlePlayerRespawned = ({ id, health, position }: { id: string; health?: number; position: { x: number; y: number; z: number } }) => {
-      if (id === socket.id) {
+      if (id === me()) {
         // TPP stands us there as soon as we are no longer dead.
         useRoomStore.getState().setSpawnPoint(new Vector3(position.x, position.y, position.z));
         comeBack();
@@ -387,7 +385,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // player's own state is already set optimistically by TPP, so this only
     // fans out to whichever Opponent the id belongs to.
     const handleShieldChanged = ({ id, up }: { id: string; up: boolean }) => {
-      if (id === socket.id) return;
+      if (id === me()) return;
       remoteAbilityEvent.emit('shieldChanged', { id, up });
     };
 
@@ -399,8 +397,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // shieldHit — a blast stopped by someone's shield: flash that shield, and
     // if the blast was ours, show the "blocked" marker instead of a hit marker.
     const handleShieldHit = ({ id, by }: { id: string; by: string }) => {
-      if (id !== socket.id) remoteAbilityEvent.emit('shieldHit', { id });
-      if (by === socket.id) crosshairRef?.current?.triggerBlock();
+      if (id !== me()) remoteAbilityEvent.emit('shieldHit', { id });
+      if (by === me()) crosshairRef?.current?.triggerBlock();
     };
 
     // youHit — server-authoritative hit marker for a fireball blast we fired:
@@ -414,7 +412,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // including us: matched to our predicted one by clientId) or detonated.
     // lib/fireballs.ts owns the flight; FireballRenderer draws it.
     const handleFireballSpawned = (payload: FireballSpawnedPayload) => {
-      onFireballSpawned(payload, socket.id ?? '', pingRef.current / 2);
+      onFireballSpawned(payload, me(), pingRef.current / 2);
     };
     const handleFireballExploded = (payload: FireballExplodedPayload) => {
       onFireballExploded(payload);
@@ -422,7 +420,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     // stomped — someone slammed the ground. Our own was drawn when it landed.
     const handleStomped = (payload: StompedPayload) => {
-      if (payload.id !== socket.id) queueStomp(payload);
+      if (payload.id !== me()) queueStomp(payload);
     };
 
     // playerLevel — someone's streak level changed (1-3). Drives fireball
@@ -432,10 +430,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       const before = levels.levels[id] ?? 1;
       levels.setLevel(id, level);
       if (level <= before) return;
-      const me = id === socket.id;
+      const mine = id === me();
       if (level === 3) {
-        levels.announce({ text: me ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
-      } else if (me) {
+        levels.announce({ text: mine ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
+      } else if (mine) {
         levels.announce({ text: 'Level 2: attacks empowered', level, at: Date.now() });
       }
     };
@@ -452,7 +450,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handlePotionsRemoved = ({ spotIds }: { spotIds: string[] }) => usePotionsStore.getState().removeBoxes(spotIds);
     const handlePotionTaken = ({ spotId, playerId, type }: { spotId: string; playerId: string; type: PotionType }) => {
       pullBox(spotId, playerId);
-      if (playerId === socket.id) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
+      if (playerId === me()) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
     };
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
@@ -460,7 +458,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // poisonTick — poison hurt someone: a number rises from them, wherever they are.
     // Our own shows in the health bar.
     const handlePoisonTick = ({ id, damage }: { id: string; damage: number }) => {
-      if (id !== socket.id) addPoisonNumber(id, damage);
+      if (id !== me()) addPoisonNumber(id, damage);
     };
 
     // manaChanged — our own mana, after a spend and while it regenerates
@@ -548,7 +546,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
     };
 
-    socket.on('connect', syncSocketId);
     socket.on('pong-check', handlePong);
     socket.on('youDied', handleYouDied);
     socket.on('playerDead', handlePlayerDead);
@@ -595,7 +592,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     return () => {
       clearInterval(pingInterval);
       clearTimeout(respawnFallback);
-      socket.off('connect', syncSocketId);
       socket.off('pong-check', handlePong);
       socket.off('youDied', handleYouDied);
       socket.off('playerDead', handlePlayerDead);
@@ -638,7 +634,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('playerWalking', handlePlayerWalking);
       socket.off('playerStopped', handlePlayerStopped);
       socket.off('playerHealthChanged', handlePlayerHealthChanged);
-      usePlayerStore.getState().setSocketId('');
     };
   }, [playerDataRef, crosshairRef, addRemotePlayer, removeRemotePlayer, remoteDeathEvent, remoteHitEvent, remoteAbilityEvent, remoteHealthEvent]);
 
@@ -666,10 +661,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  *
  * event               | payload (rough)                                  | current owner
  * --------------------|-------------------------------------------------|------------------------
- * connect             | —                                               | useArenaSocket → usePlayerStore.socketId
  * pong-check          | clientTime: number                              | useArenaSocket → pingRef / smoothnessRef
  * youDied             | —                                               | useArenaSocket → isPlayerDeadRef (+ respawn timer)
- * playerDead          | { killerSocketId, victimSocketId, killerName,   | useArenaSocket — killcam, Scoreboard
+ * playerDead          | { killerId, victimId, killerName,               | useArenaSocket — killcam, Scoreboard
  *                     |   victimName }                                  |   tally/feed, GameInfo killer name,
  *                     |                                                 |   RemoteOpponents death anim + removal
  * gameOver            | —                                               | useArenaSocket → gameOver (+ disconnect)

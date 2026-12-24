@@ -18,9 +18,9 @@ describe('GET /accounts/me/stats', () => {
     else process.env.ACCOUNTS_DB = env;
   });
 
-  const save = (accountId: number, matchId: string, socketId: string, score: number) =>
+  const save = (accountId: number, matchId: string, playerId: string, score: number) =>
     accounts.saveMatchResults([{
-      matchId, socketId, accountId, kills: 2, deaths: 1, assists: 1, score, finished: true,
+      matchId, playerId, accountId, kills: 2, deaths: 1, assists: 1, score, finished: true,
     }]);
 
   it('needs a session', () => {

@@ -6,8 +6,9 @@ import { AccountsService } from '../accounts/accounts.service';
 import { WireMeter, type EngineConn } from './wire-meter';
 import { summarize, type Period } from './stats.queries';
 
-/** The part of a socket this service looks at. */
+/** A real player's connection. */
 export interface StatSocket {
+  /** Player.playerId */
   id: string;
   accountId?: number;
   conn: unknown;
@@ -49,7 +50,7 @@ const KEEP_MS = 180 * 24 * 60 * 60_000;
  * Records how long real players stay in running matches, how long matches last
  * and how many bytes they cost, in the accounts SQLite file. Nothing is written until
  * a match ends, so a server crash loses the matches running at that moment.
- * Stores no names, addresses or socket ids, only whether a player had an account.
+ * Stores no names, addresses or player ids, only whether a player had an account.
  *
  * Every method that GameGateway calls swallows its own errors: stats must never
  * break or delay a match, and without a database they do nothing.
@@ -161,12 +162,12 @@ export class StatsService {
   }
 
   /** A real player left the room, or disconnected. */
-  playerLeft(roomId: string, socket: { id: string }, now = Date.now()): void {
+  playerLeft(roomId: string, playerId: string, now = Date.now()): void {
     try {
       const match = this.live.get(roomId);
-      const stay = match?.open.get(socket.id);
+      const stay = match?.open.get(playerId);
       if (!match || !stay) return;
-      match.open.delete(socket.id);
+      match.open.delete(playerId);
       this.finish(match, stay, now);
     } catch (err) {
       this.logger.warn(`Stats: leave not recorded: ${String(err)}`);
@@ -208,7 +209,7 @@ export class StatsService {
     };
   }
 
-  // Open stays are keyed by socket id, which is never stored.
+  // Open stays are keyed by player id, which is never stored.
   private begin(match: LiveMatch, socket: StatSocket, now: number): void {
     const id = socket.id;
     if (match.open.has(id) || match.open.size + match.done.length >= MAX_STAYS_PER_MATCH) return;

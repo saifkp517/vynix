@@ -43,7 +43,7 @@ describe('AccountsService', () => {
   it('saves a match result once, and keeps the finished one', async () => {
     const { account } = await accounts.signup('Merlin', 'test-password');
     const result = {
-      matchId: 'r1', socketId: 's1', accountId: account.id,
+      matchId: 'r1', playerId: 's1', accountId: account.id,
       kills: 3, deaths: 1, assists: 2, score: 400, finished: true,
     };
     accounts.saveMatchResults([{ ...result, kills: 2, finished: false }]); // a checkpoint

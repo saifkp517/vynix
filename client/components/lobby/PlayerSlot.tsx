@@ -3,7 +3,7 @@ import { Crown } from "lucide-react";
 import { CharacterIcon } from "./CharacterIcon";
 
 export interface SlotPlayer {
-  socketId: string;
+  playerId: string;
   username: string;
 }
 

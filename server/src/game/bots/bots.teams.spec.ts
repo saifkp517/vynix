@@ -27,7 +27,7 @@ function harness() {
   const store: Record<string, Player> = {};
   const players = {
     getAllPlayersFromRoom: () => ({ ...store }),
-    setPlayerInRoom: (p: Player) => void (store[p.socketId] = p),
+    setPlayerInRoom: (p: Player) => void (store[p.playerId] = p),
     deletePlayer: (_r: string, id: string) => void delete store[id],
   };
   const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn() };
@@ -48,7 +48,7 @@ function harness() {
   const emit = jest.fn();
   const server = { to: () => ({ emit }) } as never;
   const join = (id: string, team?: Team) =>
-    (store[id] = { socketId: id, username: id, team, position: new Vector3(), isDead: false } as Player);
+    (store[id] = { playerId: id, username: id, team, position: new Vector3(), isDead: false } as Player);
   const count = () => countTeams(Object.values(store));
   const wait = () => jest.advanceTimersByTimeAsync(60_000);
   return { bots, store, server, emit, join, count, wait, tickBot };

@@ -2,8 +2,8 @@
 // Lobby traffic: hooks/useMatchmaking.ts. roomId is read from useRoomStore, never passed.
 //
 //   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, roomId }  -- at most 20 a second (POSITION_SEND_MS), plus slam start/landing
-//   playerWalking            TPP       { userId }
-//   playerStopped            TPP       { userId }
+//   playerWalking            TPP       {}  -- the server adds who we are
+//   playerStopped            TPP       {}
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
 //                                      direction (fireballs fly straight); clientId is echoed in 'fireballSpawned'
 //   slam                     TPP       { roomId }  -- a stomper's slam starts; the drop from here multiplies its damage
@@ -39,12 +39,12 @@ export function emitPositionAndCamera(position: Vector3, velocity: Vector3, came
   send('updatePositionAndCamera', { position, velocity, cameraDirection, roomId });
 }
 
-export function emitPlayerWalking(userId: string) {
-  send('playerWalking', { userId });
+export function emitPlayerWalking() {
+  send('playerWalking', {});
 }
 
-export function emitPlayerStopped(userId: string) {
-  send('playerStopped', { userId });
+export function emitPlayerStopped() {
+  send('playerStopped', {});
 }
 
 export function emitCastFireball(

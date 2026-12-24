@@ -22,7 +22,7 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
   const teamScores = useRoomStore((s) => s.teamScores);
   const myTeam = useMyTeam();
   const groups = standings(players, myTeam);
-  const place = groups[0].players.findIndex((p) => p.socketId === currentUserId) + 1;
+  const place = groups[0].players.findIndex((p) => p.playerId === currentUserId) + 1;
 
   const winner = teamScores && leadingTeam(teamScores);
   const title = !myTeam || !teamScores ? 'Game Over' : !winner ? 'Draw' : winner === myTeam ? 'Your team won' : 'Your team lost';
@@ -66,10 +66,10 @@ const GameOverScreen: React.FC<GameOverScreenProps> = ({ currentUserId, onExit }
               <React.Fragment key={team ?? 'all'}>
               {team && <li><TeamHeading team={team} mine={team === myTeam} points={teamScores?.[team] ?? 0} /></li>}
               {ranked.map((player, index) => {
-                const isYou = player.socketId === currentUserId;
+                const isYou = player.playerId === currentUserId;
                 return (
                   <li
-                    key={player.socketId}
+                    key={player.playerId}
                     className={`${COLUMNS} rounded-lg border py-2 text-sm tabular-nums short:py-1 ${isYou ? 'border-emerald-400/60 bg-emerald-400/10 text-white' : 'border-transparent bg-white/[0.05] text-neutral-200'}`}
                   >
                     <span className="text-neutral-400">{index + 1}</span>

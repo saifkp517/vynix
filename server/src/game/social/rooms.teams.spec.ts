@@ -10,7 +10,7 @@ function harness(teams: Record<string, Team>, meta: object = {}) {
   let queue: Promise<unknown> = Promise.resolve();
   const rooms = {
     exclusive: (change: () => Promise<unknown>) => (queue = queue.then(change)),
-    getMeta: () => ({ kind: 'custom', mode: 'teams', hostSocketId: 'host', durationMs: 60_000, ...meta }),
+    getMeta: () => ({ kind: 'custom', mode: 'teams', hostId: 'host', durationMs: 60_000, ...meta }),
   };
   const players = {
     getAllPlayersFromRoom: () => ({ ...inRoom }),
@@ -20,7 +20,7 @@ function harness(teams: Record<string, Team>, meta: object = {}) {
   const startMatch = jest.fn();
   const game = { server: { to: () => ({ emit }) }, startMatch };
   const gateway = new RoomsGateway(rooms as any, players as any, {} as any, game as any);
-  const socket = (id: string) => ({ id, data: { roomId: '1234' } }) as any;
+  const socket = (id: string) => ({ id, data: { roomId: '1234', playerId: id } }) as any;
   return { inRoom, emit, startMatch, gateway, socket };
 }
 

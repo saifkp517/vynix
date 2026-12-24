@@ -24,13 +24,13 @@ const JUMP = 60;
 const target = new Vector3();
 
 export function TeammateNames({ snapshotRef }: { snapshotRef: Snapshots }) {
-  const me = usePlayerStore((s) => s.socketId);
+  const me = usePlayerStore((s) => s.playerId);
   const team = useMyTeam();
   const players = useRoomStore((s) => s.players);
   if (!team) return null;
   return players
-    .filter((p) => p.team === team && p.socketId !== me)
-    .map((p) => <TeammateName key={p.socketId} id={p.socketId} name={p.username} snapshotRef={snapshotRef} />);
+    .filter((p) => p.team === team && p.playerId !== me)
+    .map((p) => <TeammateName key={p.playerId} id={p.playerId} name={p.username} snapshotRef={snapshotRef} />);
 }
 
 function TeammateName({ id, name, snapshotRef }: { id: string; name: string; snapshotRef: Snapshots }) {

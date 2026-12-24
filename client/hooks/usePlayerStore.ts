@@ -25,13 +25,11 @@ interface PlayerStore {
   restoreChoices: () => void;
 
   /**
-   * The socket connection id — the local player's identity inside a match
-   * (which remote-player record is "me"). Reassigned on every (re)connect,
-   * kept current by a single effect in the arena page. Empty when the socket
-   * is not connected.
+   * Who we are inside a match (which player record is "me"): given by the
+   * server on joining a room. Everyone in the room can see it. Empty outside one.
    */
-  socketId: string;
-  setSocketId: (socketId: string) => void;
+  playerId: string;
+  setPlayerId: (playerId: string) => void;
 }
 
 export const usePlayerStore = create<PlayerStore>((set) => ({
@@ -52,6 +50,6 @@ export const usePlayerStore = create<PlayerStore>((set) => ({
     } catch { /* storage blocked */ }
   },
 
-  socketId: "",
-  setSocketId: (socketId) => set({ socketId }),
+  playerId: "",
+  setPlayerId: (playerId) => set({ playerId }),
 }));

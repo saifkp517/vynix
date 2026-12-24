@@ -506,8 +506,8 @@ export class CombatService {
     server.to(playerId).emit('youDied', { message: 'You are dead!' });
     this.recentHits.delete(playerId);
     server.to(roomId).emit('playerDead', {
-      killerSocketId: shooter.id,
-      victimSocketId: playerId,
+      killerId: shooter.id,
+      victimId: playerId,
       killerName: shooter.username,
       victimName: player.username,
       killerScore: killer?.score ?? killPoints,

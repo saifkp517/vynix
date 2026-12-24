@@ -1,4 +1,5 @@
 import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { randomUUID } from 'node:crypto';
 
 import { FriendsService } from '../../accounts/friends.service';
 import { corsOrigins } from '../../cors-origins';
@@ -51,7 +52,7 @@ export class RoomsGateway {
     if (players.length === botCount) return null; // about to be removed
     return {
       roomId,
-      hostSocketId: '',
+      hostId: '',
       hostName: '',
       visibility: 'public',
       durationMs: start.duration,
@@ -92,9 +93,10 @@ export class RoomsGateway {
       await this.game.leaveCurrentRoom(socket);
       if (!socket.connected) return { error: 'Disconnected.' };
 
+      const playerId = randomUUID();
       const roomId = this.rooms.createRoom(mode, {
         hostAccountId,
-        hostSocketId: socket.id,
+        hostId: playerId,
         hostName: socket.username,
         visibility,
         durationMs: (minutes as number) * 60_000,
@@ -104,7 +106,7 @@ export class RoomsGateway {
         () => this.game.closeRoom(roomId, 'The room closed because the match wasn’t started.'),
         WAITING_ROOM_MAX_MS,
       );
-      this.game.joinSocketToRoom(socket, roomId);
+      this.game.joinSocketToRoom(socket, roomId, playerId);
       return { room: this.game.describeRoom(roomId) };
     });
   }
@@ -168,10 +170,10 @@ export class RoomsGateway {
   @SubscribeMessage('rooms:start')
   start(@ConnectedSocket() socket: PlayerSocket) {
     return this.rooms.exclusive(() => {
-      const roomId = socket.data.roomId as string | undefined;
+      const roomId = socket.data.roomId;
       const meta = roomId ? this.rooms.getMeta(roomId) : null;
       if (!roomId || meta?.kind !== 'custom') return { error: 'That room has closed.' };
-      if (meta.hostSocketId !== socket.id) return { error: 'Only the host can start the match.' };
+      if (meta.hostId !== socket.data.playerId) return { error: 'Only the host can start the match.' };
       if (meta.startTime) return { ok: true };
 
       const inRoom = Object.values(this.players.getAllPlayersFromRoom(roomId));
@@ -194,19 +196,20 @@ export class RoomsGateway {
     if (!isTeam(team)) return { error: 'Pick a team.' };
 
     return this.rooms.exclusive(() => {
-      const roomId = socket.data.roomId as string | undefined;
+      const roomId = socket.data.roomId;
       const meta = roomId ? this.rooms.getMeta(roomId) : null;
       if (!roomId || !meta) return { error: 'That room has closed.' };
       if (meta.mode !== 'teams') return { error: 'This room has no teams.' };
       if (meta.startTime) return { error: 'Teams are locked once the match starts.' };
 
       const inRoom = this.players.getAllPlayersFromRoom(roomId);
-      if (!inRoom[socket.id]) return { error: 'That room has closed.' };
-      if (inRoom[socket.id].team === team) return { ok: true };
+      const { playerId } = socket.data;
+      if (!playerId || !inRoom[playerId]) return { error: 'That room has closed.' };
+      if (inRoom[playerId].team === team) return { ok: true };
       if (countTeams(Object.values(inRoom))[team] >= TEAM_SIZE) return { error: `${TEAM_NAME[team]} is full.` };
 
-      this.players.updatePlayerInRoom(roomId, socket.id, { team });
-      this.game.server.to(roomId).emit('teamChanged', { id: socket.id, team });
+      this.players.updatePlayerInRoom(roomId, playerId, { team });
+      this.game.server.to(roomId).emit('teamChanged', { id: playerId, team });
       return { ok: true };
     });
   }

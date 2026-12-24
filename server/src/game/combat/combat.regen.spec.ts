@@ -14,7 +14,7 @@ const SECOND = 1000;
 
 function player(id: string, extra: Partial<Player> = {}): Player {
   return {
-    socketId: id,
+    playerId: id,
     room,
     username: id,
     position: new Vector3(),
@@ -32,7 +32,7 @@ function player(id: string, extra: Partial<Player> = {}): Player {
 
 // Regen as the real combat service runs it.
 function harness(list: Player[]) {
-  const store = new Map(list.map((p) => [p.socketId, p]));
+  const store = new Map(list.map((p) => [p.playerId, p]));
   const players = new PlayersService();
   for (const p of list) players.setPlayerInRoom(p);
   const combat = new CombatService(players, {} as never, { takeDuePoison: () => [] } as never, {} as never) as any;

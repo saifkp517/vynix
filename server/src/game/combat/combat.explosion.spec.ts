@@ -22,7 +22,7 @@ const room = 'room1';
 /** An eye-level player whose body centre is at (x, y, z). */
 function player(id: string, centre: [number, number, number], extra: Partial<Player> = {}): Player {
   return {
-    socketId: id,
+    playerId: id,
     room,
     username: id,
     position: new Vector3(centre[0], centre[1] + PLAYER_HITBOX_Y_OFFSET, centre[2]),

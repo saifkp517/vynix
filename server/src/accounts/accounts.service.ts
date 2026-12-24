@@ -19,7 +19,7 @@ export interface Account {
 export interface MatchResult {
   /** RoomMeta.matchId, not the room number: numbers are reused. */
   matchId: string;
-  socketId: string;
+  playerId: string;
   accountId: number;
   kills: number;
   deaths: number;
@@ -213,7 +213,7 @@ export class AccountsService implements OnApplicationShutdown {
       try {
         for (const r of results) {
           save.run(
-            r.matchId, r.socketId, r.accountId, r.kills, r.deaths, r.assists, r.score,
+            r.matchId, r.playerId, r.accountId, r.kills, r.deaths, r.assists, r.score,
             r.finished ? 1 : 0, Date.now(),
           );
         }

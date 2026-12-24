@@ -8,7 +8,7 @@ import type { Team, TeamScores } from "../../shared/teams";
 import { clearKnownHealth, forgetKnownHealth, setKnownHealth } from "@/lib/playerHealth";
 
 export interface Player {
-    socketId: string;
+    playerId: string;
     room: string;
     position: Vector3;
     velocity: Vector3;
@@ -110,24 +110,24 @@ export const useRoomStore = create<RoomStore>((set) => ({
     },
     players: [] as Player[],
     getPlayer: (id: string): Player | undefined => {
-        return useRoomStore.getState().players.find((p: Player) => p.socketId === id);
+        return useRoomStore.getState().players.find((p: Player) => p.playerId === id);
     },
     setPlayers: (list) => {
         // The roster carries everyone's real health, any stack included.
         clearKnownHealth();
-        for (const p of list) setKnownHealth(p.socketId, p.health);
+        for (const p of list) setKnownHealth(p.playerId, p.health);
         set({ players: list });
     },
     addPlayers: (newPlayers) => {
         const have = useRoomStore.getState().players;
         for (const p of newPlayers) {
-            if (!have.some((q) => q.socketId === p.socketId)) setKnownHealth(p.socketId, p.health ?? 100);
+            if (!have.some((q) => q.playerId === p.playerId)) setKnownHealth(p.playerId, p.health ?? 100);
         }
         set((state) => {
             const combined = [...state.players, ...newPlayers];
             const unique = combined.filter(
                 (player, index, self) =>
-                    index === self.findIndex((p) => p.socketId === player.socketId)
+                    index === self.findIndex((p) => p.playerId === player.playerId)
             );
             return { players: unique };
         });
@@ -135,13 +135,13 @@ export const useRoomStore = create<RoomStore>((set) => ({
     updatePlayer: (id: string, updatedData: Partial<Player>) => {
         set((state) => {
             const players = state.players.map((player) =>
-                player.socketId === id ? { ...player, ...updatedData } : player
+                player.playerId === id ? { ...player, ...updatedData } : player
             );
             return { players };
         });
     },
     removePlayer: (id) => {
         forgetKnownHealth(id);
-        set((state) => ({ players: state.players.filter((p) => p.socketId !== id) }));
+        set((state) => ({ players: state.players.filter((p) => p.playerId !== id) }));
     },
 }));

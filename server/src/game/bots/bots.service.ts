@@ -372,7 +372,7 @@ export class BotsService implements OnModuleDestroy {
     spawnPoint = this.physicsService.resolveGroundObstacles(spawnPoint, PLAYER_RADIUS);
 
     const bot: Player = {
-      socketId: botId,
+      playerId: botId,
       team,
       room: roomId,
       username: `${BOT_ID_PREFIX}${botId.slice(BOT_ID_PREFIX.length, BOT_ID_PREFIX.length + 6)}`,
@@ -810,7 +810,7 @@ export class BotsService implements OnModuleDestroy {
   };
 
   private airSpeed(bot: Player): number {
-    return BOT_AIR_SPEED * this.potionsService.speedMultiplier(bot.socketId);
+    return BOT_AIR_SPEED * this.potionsService.speedMultiplier(bot.playerId);
   }
 
   /**
@@ -919,7 +919,7 @@ export class BotsService implements OnModuleDestroy {
    */
   private stepClimb(bot: Player, state: BotState, now: number): { position: Vector3; velocity: Vector3 } {
     const goal = state.perch?.point ?? bot.position;
-    const speed = BOT_CLIMB_SPEED * this.potionsService.speedMultiplier(bot.socketId);
+    const speed = BOT_CLIMB_SPEED * this.potionsService.speedMultiplier(bot.playerId);
     const input = { goal, speed, jumpAtWalls: !!state.perch };
     const body = stepAir({ position: bot.position, vy: state.vy }, this.world, { ...input, drift: this.takeDrift(state) });
     const position = this.physicsService.resolveGroundObstacles(body.position, PLAYER_RADIUS);
@@ -1416,7 +1416,7 @@ export class BotsService implements OnModuleDestroy {
     else state.detourDir = null;
 
     // Speed potion.
-    speed *= this.potionsService.speedMultiplier(bot.socketId);
+    speed *= this.potionsService.speedMultiplier(bot.playerId);
     const intended = heading.clone().setY(0).multiplyScalar(speed);
     const result = this.walkOnTerrain(bot.position, intended);
 

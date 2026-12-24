@@ -8,7 +8,7 @@ import { Globe, Loader2, Lock } from "lucide-react";
 import { ErrorNote, Screen } from "@/components/menu/Frame";
 import { PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
 import { errorText, type RoomInfo } from "@/lib/lobby";
-import socket from "@/lib/socket";
+import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { countTeams, TEAM_COLOR, TEAM_NAME, TEAM_SIZE, TEAMS, type Team } from "../../../shared/teams";
 import { PlayerSlot, type SlotPlayer } from "./PlayerSlot";
 
@@ -34,6 +34,7 @@ export function WaitingRoomScreen({
   onSetTeam: (team: Team) => Promise<void>;
   onLeave: () => void;
 }) {
+  const me = usePlayerStore((s) => s.playerId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const teams = room.mode === "teams";
@@ -56,10 +57,10 @@ export function WaitingRoomScreen({
 
   const slot = (player: RoomPlayer | undefined, i: number) => (
     <PlayerSlot
-      key={player?.socketId ?? i}
+      key={player?.playerId ?? i}
       player={player}
-      you={!!player && player.socketId === socket.id}
-      host={!!player && player.socketId === room.hostSocketId}
+      you={!!player && player.playerId === me}
+      host={!!player && player.playerId === room.hostId}
     />
   );
   const seats = (members: RoomPlayer[], size: number) =>
@@ -108,7 +109,7 @@ export function WaitingRoomScreen({
           <div className="grid gap-3 sm:grid-cols-2">
             {TEAMS.map((team) => {
               const members = players.filter((p) => p.team === team);
-              const mine = members.some((p) => p.socketId === socket.id);
+              const mine = members.some((p) => p.playerId === me);
               const full = members.length >= TEAM_SIZE;
               return (
                 <section key={team} aria-label={TEAM_NAME[team]} className={`${PANEL} flex min-w-0 flex-col gap-2 p-3 short:gap-1.5 short:p-2`}>

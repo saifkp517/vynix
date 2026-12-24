@@ -264,7 +264,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
           // Big and bright up close, small but still easy to see far away.
           const near = closeness(distance);
           const king = playerId === kingId;
-          const teammate = sameTeam(myTeam, roster.find((p) => p.socketId === playerId)?.team);
+          const teammate = sameTeam(myTeam, roster.find((p) => p.playerId === playerId)?.team);
           const size = isTouch ? 3.5 + 3 * near : 5 + 6 * near;
           const glow = isTouch ? 4 + 4 * near : 7 + 9 * near;
           return (

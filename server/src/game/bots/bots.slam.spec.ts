@@ -111,7 +111,7 @@ const atCliff = (up: number, side = 0) => ({ x: 421 - 0.55 * up - 0.835 * side, 
 
 function player(id: string, at: { x: number; z: number }, extra: Partial<Player> = {}): Player {
   return {
-    socketId: id,
+    playerId: id,
     room,
     username: id,
     position: new Vector3(at.x, terrainHeight(at.x, at.z) + PLAYER_HEIGHT, at.z),
@@ -128,7 +128,7 @@ function player(id: string, at: { x: number; z: number }, extra: Partial<Player>
 }
 
 function arena(list: Player[]) {
-  const store = new Map(list.map((p) => [p.socketId, p]));
+  const store = new Map(list.map((p) => [p.playerId, p]));
   const players = new PlayersService();
   for (const p of list) players.setPlayerInRoom(p);
   const potions = {

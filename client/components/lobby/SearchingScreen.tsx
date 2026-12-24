@@ -7,7 +7,7 @@ import { Loader2 } from "lucide-react";
 
 import { Screen } from "@/components/menu/Frame";
 import { PANEL, PRIMARY, SECONDARY } from "@/components/menu/theme";
-import socket from "@/lib/socket";
+import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { PlayerSlot, type SlotPlayer } from "./PlayerSlot";
 import { LOBBY_TIPS } from "./tips";
 
@@ -22,6 +22,7 @@ export function SearchingScreen({
   status: string;
   onCancel: () => void;
 }) {
+  const me = usePlayerStore((s) => s.playerId);
   const filled = Math.min(players.length, matchSize);
   const full = filled >= matchSize;
   const [tip] = useState(() => LOBBY_TIPS[Math.floor(Math.random() * LOBBY_TIPS.length)]);
@@ -54,7 +55,7 @@ export function SearchingScreen({
         <div className={`${PANEL} w-full p-3 short:p-2`}>
           <ul className="grid grid-cols-5 gap-1.5 sm:gap-2.5">
             {Array.from({ length: matchSize }, (_, i) => (
-              <PlayerSlot key={i} player={players[i]} you={!!players[i] && players[i].socketId === socket.id} />
+              <PlayerSlot key={i} player={players[i]} you={!!players[i] && players[i].playerId === me} />
             ))}
           </ul>
         </div>

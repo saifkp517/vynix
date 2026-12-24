@@ -18,7 +18,7 @@ const room = 'room1';
 
 function player(id: string, eye: [number, number, number], extra: Partial<Player> = {}): Player {
   return {
-    socketId: id,
+    playerId: id,
     room,
     username: id,
     position: new Vector3(...eye),

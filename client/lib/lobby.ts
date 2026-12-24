@@ -6,7 +6,7 @@ import type { RoomMode } from "../../shared/teams";
 export interface RoomInfo {
   /** 4 digits; reused once the room is gone. */
   roomId: string;
-  hostSocketId: string;
+  hostId: string;
   /** Empty if a running match has no host left. */
   hostName: string;
   visibility: "public" | "private";

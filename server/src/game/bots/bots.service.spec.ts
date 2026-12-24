@@ -22,7 +22,7 @@ const room = 'room1';
 
 function player(id: string, x: number, z: number, look: Vector3, extra: Partial<Player> = {}): Player {
   return {
-    socketId: id,
+    playerId: id,
     room,
     username: id,
     position: new Vector3(x, 2, z),
@@ -115,7 +115,7 @@ describe('bot shield', () => {
 // direction and shield in `world`, so a bot can be ticked and watched.
 
 function world(entities: Player[]) {
-  const all = new Map(entities.map((p) => [p.socketId, p]));
+  const all = new Map(entities.map((p) => [p.playerId, p]));
   const combat = {
     takeKnockback: () => null,
     setShield: jest.fn((_room: string, id: string, up: boolean) => {

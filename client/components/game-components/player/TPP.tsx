@@ -110,7 +110,7 @@ const Player: React.FC<PlayerProps> = ({
     listenerRef
 }) => {
 
-    const userId = usePlayerStore((s) => s.socketId);
+    const userId = usePlayerStore((s) => s.playerId);
     // Mid-slam: what it's doing, for how long (s), and the height it started from. Null otherwise.
     const slam = useRef<{ phase: 'hop' | 'hang' | 'fall'; time: number; fromY: number } | null>(null);
 
@@ -902,10 +902,10 @@ const Player: React.FC<PlayerProps> = ({
             walkSound.volume(0.8);
             walkSound.rate(2);
             walkSound.play();
-            emitPlayerWalking(userId);
+            emitPlayerWalking();
         } else if (!isWalkingNow && wasWalkingRef.current) {
             walkSound.stop();
-            emitPlayerStopped(userId);
+            emitPlayerStopped();
         } else if (isWalkingNow && walkSound.playing()) {
             walkSound.volume(0.8);
             walkSound.rate(2);

@@ -112,7 +112,7 @@ const movement = {
     bot.player.position = position.clone();
     bot.player.cameraDirection = camera.clone();
     const walking = Math.hypot(bot.velocity.x, bot.velocity.z) > 0.5;
-    if (walking !== bot.walking) send(bot, walking ? 'playerWalking' : 'playerStopped', { userId: bot.id });
+    if (walking !== bot.walking) send(bot, walking ? 'playerWalking' : 'playerStopped', {});
     bot.walking = walking;
   },
 };
@@ -186,8 +186,8 @@ const inner = brain as unknown as {
 function newBrain() {
   inner.spawnBot('none', nobody);
   const player = spawned!;
-  const state = inner.botStates.get(player.socketId)!;
-  inner.botStates.delete(player.socketId);
+  const state = inner.botStates.get(player.playerId)!;
+  inner.botStates.delete(player.playerId);
   return { player, state };
 }
 
@@ -229,7 +229,7 @@ async function hostToken(index: number): Promise<string> {
 async function addPlayer(room: Room | null, index: number): Promise<Room> {
   const { player, state } = newBrain();
   const socket = await connect(room ? undefined : await hostToken(index));
-  const id = socket.id!;
+  let id = ''; // Player.playerId, given with the room
   socket.on('disconnect', () => count.disconnects++);
   socket.onAny(() => count.received++);
 
@@ -247,10 +247,11 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
   const boxes = (spots: { id: string; type: string; x: number; z: number }[]) => {
     for (const spot of spots) bot.room?.potions.set(spot.id, spot);
   };
+  socket.on('roomAssigned', (e) => void (id = bot.id = e.playerId));
   socket.on('spawnPoint', stand);
   socket.on('playerHealthChanged', (e) => void (e.id === id && (player.health = e.health)));
   socket.on('playerDead', (e) => {
-    if (e.victimSocketId !== id) return;
+    if (e.victimId !== id) return;
     count.deaths++;
     player.isDead = true;
     player.health = 0;
@@ -285,7 +286,7 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
     room = { id: made.room.roomId, bots: new Map(), potions: new Map() };
     rooms.set(room.id, room);
   }
-  Object.assign(player, { socketId: id, room: room.id });
+  Object.assign(player, { playerId: id, room: room.id });
   bot.room = room;
   bots.set(id, bot);
   room.bots.set(id, bot);

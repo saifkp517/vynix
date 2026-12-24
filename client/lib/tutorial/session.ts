@@ -17,7 +17,7 @@ import { requestTeleport, takeTeleport } from '@/lib/teleport';
 
 import { standing } from './layout';
 import { TutorialRunner } from './runner';
-import { TutorialSim } from './sim';
+import { PLAYER_ID, TutorialSim } from './sim';
 
 export interface TutorialSession {
   sim: TutorialSim;
@@ -45,6 +45,8 @@ export function enterTutorial(): TutorialSession {
   const { x, y, z } = standing(0, 0);
   useRoomStore.setState({ roomId: 'tutorial', spawnPoint: new Vector3(x, y, z) });
 
+  usePlayerStore.getState().setPlayerId(PLAYER_ID);
+
   const sim = new TutorialSim({
     username: usePlayerStore.getState().username,
     teleport: requestTeleport,
@@ -58,6 +60,7 @@ export function enterTutorial(): TutorialSession {
     leave() {
       runner.dispose();
       restoreSocket();
+      usePlayerStore.getState().setPlayerId('');
       emptyArena();
       stopAllSounds();
       document.exitPointerLock?.();

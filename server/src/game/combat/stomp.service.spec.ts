@@ -28,7 +28,7 @@ const T0 = 1_000_000;
 /** A player standing on flat ground at (x, z). */
 function player(id: string, x: number, z: number, extra: Partial<Player> = {}): Player {
   return {
-    socketId: id, room, username: id,
+    playerId: id, room, username: id,
     position: new Vector3(x, PLAYER_HEIGHT, z),
     velocity: new Vector3(),
     health: 100, isDead: false, kills: 0, deaths: 0,
@@ -39,7 +39,7 @@ function player(id: string, x: number, z: number, extra: Partial<Player> = {}): 
 }
 
 function harness(list: Player[], height: (x: number, z: number) => number = () => 0) {
-  const players = Object.fromEntries(list.map((p) => [p.socketId, p]));
+  const players = Object.fromEntries(list.map((p) => [p.playerId, p]));
   const playersService = new PlayersService();
   (playersService as any).rooms.set(room, players);
   const physics = new PhysicsService(playersService, { getHeight: height } as any);

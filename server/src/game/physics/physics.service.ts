@@ -626,7 +626,7 @@ export class PhysicsService {
     return `${roomId}:${cellX}_${cellZ}`;
   }
 
-  getNearbySocketIds(roomId: string, socketId: string, cellKey: string): string[] {
+  getNearbyIds(roomId: string, playerId: string, cellKey: string): string[] {
     const parts = cellKey.split(':');
     const [xStr, zStr] = parts[parts.length - 1].split('_');
     const cx = parseInt(xStr);
@@ -643,7 +643,7 @@ export class PhysicsService {
       }
     }
 
-    nearby.delete(socketId);
+    nearby.delete(playerId);
     return Array.from(nearby);
   }
 
@@ -655,22 +655,22 @@ export class PhysicsService {
    */
   updatePlayerCell(
     roomId: string,
-    socketId: string,
+    playerId: string,
     position: Vector3,
   ): { nearby: string[]; entered: string[]; left: string[] } {
     const cellKey = this.getCellKey(roomId, position);
-    const oldKey = this.cellOf(socketId);
+    const oldKey = this.cellOf(playerId);
     if (oldKey === cellKey) {
-      return { nearby: this.getNearbySocketIds(roomId, socketId, cellKey), entered: [], left: [] };
+      return { nearby: this.getNearbyIds(roomId, playerId, cellKey), entered: [], left: [] };
     }
 
     // Nobody to compare with on a first placement in this room.
-    const before = oldKey?.startsWith(`${roomId}:`) ? this.getNearbySocketIds(roomId, socketId, oldKey) : null;
-    if (oldKey) this.dropFromCell(oldKey, socketId);
+    const before = oldKey?.startsWith(`${roomId}:`) ? this.getNearbyIds(roomId, playerId, oldKey) : null;
+    if (oldKey) this.dropFromCell(oldKey, playerId);
     if (!this.grid.has(cellKey)) this.grid.set(cellKey, new Set());
-    this.grid.get(cellKey)!.add(socketId);
+    this.grid.get(cellKey)!.add(playerId);
 
-    const nearby = this.getNearbySocketIds(roomId, socketId, cellKey);
+    const nearby = this.getNearbyIds(roomId, playerId, cellKey);
     return {
       nearby,
       entered: before ? nearby.filter((id) => !before.includes(id)) : [],
@@ -681,17 +681,17 @@ export class PhysicsService {
   /** True if the two are close enough to be sent each other's movement. */
   areNearby(roomId: string, a: string, b: string): boolean {
     const key = this.cellOf(a);
-    return !!key?.startsWith(`${roomId}:`) && this.getNearbySocketIds(roomId, a, key).includes(b);
+    return !!key?.startsWith(`${roomId}:`) && this.getNearbyIds(roomId, a, key).includes(b);
   }
 
-  private cellOf(socketId: string): string | undefined {
-    for (const [key, set] of this.grid) if (set.has(socketId)) return key;
+  private cellOf(playerId: string): string | undefined {
+    for (const [key, set] of this.grid) if (set.has(playerId)) return key;
     return undefined;
   }
 
-  private dropFromCell(key: string, socketId: string): void {
+  private dropFromCell(key: string, playerId: string): void {
     const set = this.grid.get(key);
-    set?.delete(socketId);
+    set?.delete(playerId);
     if (set?.size === 0) this.grid.delete(key);
   }
 
@@ -700,20 +700,20 @@ export class PhysicsService {
     for (const key of this.grid.keys()) if (key.startsWith(`${roomId}:`)) this.grid.delete(key);
   }
 
-  removeFromGrid(socketId: string): void {
-    this.clearPositionHistory(socketId);
-    const key = this.cellOf(socketId);
-    if (key) this.dropFromCell(key, socketId);
+  removeFromGrid(playerId: string): void {
+    this.clearPositionHistory(playerId);
+    const key = this.cellOf(playerId);
+    if (key) this.dropFromCell(key, playerId);
   }
 
   // ── Position history (lag compensation) ─────────────────────────────────────
 
   /** Records a position sample and trims anything older than the buffer needs. */
-  recordPosition(socketId: string, position: Vector3, time: number = Date.now()): void {
-    let history = this.positionHistory.get(socketId);
+  recordPosition(playerId: string, position: Vector3, time: number = Date.now()): void {
+    let history = this.positionHistory.get(playerId);
     if (!history) {
       history = [];
-      this.positionHistory.set(socketId, history);
+      this.positionHistory.set(playerId, history);
     }
 
     history.push({ position: position.clone(), time });
@@ -722,8 +722,8 @@ export class PhysicsService {
     while (history.length > 1 && history[0].time < cutoff) history.shift();
   }
 
-  clearPositionHistory(socketId: string): void {
-    this.positionHistory.delete(socketId);
+  clearPositionHistory(playerId: string): void {
+    this.positionHistory.delete(playerId);
   }
 
   /**
@@ -733,8 +733,8 @@ export class PhysicsService {
    * `time` falls outside the buffered range, and to `null` if nothing's
    * buffered yet (caller should fall back to the live position).
    */
-  getPositionAt(socketId: string, time: number): Vector3 | null {
-    const history = this.positionHistory.get(socketId);
+  getPositionAt(playerId: string, time: number): Vector3 | null {
+    const history = this.positionHistory.get(playerId);
     if (!history || history.length === 0) return null;
 
     if (time <= history[0].time) return history[0].position.clone();
@@ -760,8 +760,8 @@ export class PhysicsService {
    * only report their vertical velocity, so aim prediction (bots leading a
    * moving target) works from the position history instead.
    */
-  getVelocityEstimate(socketId: string, windowMs: number): Vector3 | null {
-    const history = this.positionHistory.get(socketId);
+  getVelocityEstimate(playerId: string, windowMs: number): Vector3 | null {
+    const history = this.positionHistory.get(playerId);
     if (!history || history.length < 2) return null;
     const last = history[history.length - 1];
     let first = history[0];

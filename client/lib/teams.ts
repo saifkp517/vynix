@@ -8,12 +8,12 @@ import { sameTeam, type Team } from '../../shared/teams';
 /** Teammates' names. */
 export const TEAMMATE_COLOR = '#22e06b';
 
-const teamOf = (players: { socketId: string; team?: Team }[], id: string | null) =>
-  players.find((p) => p.socketId === id)?.team;
+const teamOf = (players: { playerId: string; team?: Team }[], id: string | null) =>
+  players.find((p) => p.playerId === id)?.team;
 
 /** Our team, or undefined in a free-for-all. */
 export function useMyTeam(): Team | undefined {
-  const me = usePlayerStore((s) => s.socketId);
+  const me = usePlayerStore((s) => s.playerId);
   return useRoomStore((s) => teamOf(s.players, me));
 }
 

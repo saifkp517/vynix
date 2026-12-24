@@ -125,7 +125,7 @@ describe('tutorial simulation', () => {
 
     expect(w.sim.dummies).toHaveLength(0);
     expect(w.of('kill')).toEqual([{ type: 'kill', targetId: target.id, direct: true }]);
-    expect(w.told('playerDead')[0]).toMatchObject({ killerSocketId: PLAYER_ID, victimSocketId: target.id, bonuses: ['directHit'] });
+    expect(w.told('playerDead')[0]).toMatchObject({ killerId: PLAYER_ID, victimId: target.id, bonuses: ['directHit'] });
     expect(w.told('manaChanged')).toContainEqual({ mana: 95 });
   });
 

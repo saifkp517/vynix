@@ -30,6 +30,7 @@ export function useMatchmaking() {
   // Joined a running quick match from the public list: nothing to wait for.
   const [joinedQuick, setJoinedQuick] = useState(false);
   const players = useRoomStore((s) => s.players);
+  const playerId = usePlayerStore((s) => s.playerId);
 
   const reset = useCallback((message: string | null = null) => {
     setStatus("Find Match");
@@ -55,7 +56,8 @@ export function useMatchmaking() {
     // Room is assigned as soon as the player is placed — this does NOT mean the
     // match is full yet. Bots trickle in afterward; the redirect effect below
     // waits for the player count to hit MATCH_SIZE.
-    const handleRoomAssigned = ({ roomId, room }: { roomId: string; room?: RoomInfo }) => {
+    const handleRoomAssigned = ({ roomId, playerId, room }: { roomId: string; playerId: string; room?: RoomInfo }) => {
+      usePlayerStore.getState().setPlayerId(playerId);
       setRoom(room ?? null);
       useRoomStore.getState().setTeamScores(null); // the server sends them if there are teams
       setRoomStarted(false);
@@ -71,7 +73,7 @@ export function useMatchmaking() {
     const handlePlayerJoined = (player: any) => {
       useRoomStore.getState().addPlayers([
         {
-          socketId: player.id,
+          playerId: player.id,
           room: "",
           position: player.position,
           velocity: player.velocity,
@@ -216,7 +218,7 @@ export function useMatchmaking() {
   }, [reset]);
 
   const clearError = useCallback(() => setError(null), []);
-  const isHost = !!room && room.hostSocketId === socket.id;
+  const isHost = !!room && room.hostId === playerId;
 
   return {
     status, isMatchmaking, roomId, players, error, clearError, findMatch, cancelMatch,

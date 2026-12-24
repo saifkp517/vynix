@@ -32,7 +32,7 @@ export class PresenceService {
   /** The rooms an account is in: one per tab, so normally none or one. */
   roomsOf(accountId: number): string[] {
     return [...(this.online.get(accountId) ?? [])]
-      .map((s) => s.data?.roomId as string | undefined)
+      .map((s) => s.data.roomId)
       .filter((id): id is string => !!id);
   }
 
