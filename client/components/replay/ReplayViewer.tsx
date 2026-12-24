@@ -38,7 +38,7 @@ const clock = (ms: number) => {
 };
 
 /** Loads a match, then plays it. */
-export default function ReplayViewer({ matchId }: { matchId: string }) {
+export default function ReplayViewer({ id }: { id: string }) {
   const [loaded, setLoaded] = useState<{ engine: ReplayEngine; trees: Vegetation[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +51,7 @@ export default function ReplayViewer({ matchId }: { matchId: string }) {
     const abort = new AbortController();
     let engine: ReplayEngine | undefined;
     Promise.all([
-      fetchReplay(key, matchId, abort.signal),
+      fetchReplay(key, id, abort.signal),
       fetch("/api/data", { signal: abort.signal }).then((r) => r.json() as Promise<Vegetation[]>),
     ])
       .then(([replay, trees]) => {
@@ -70,7 +70,7 @@ export default function ReplayViewer({ matchId }: { matchId: string }) {
       stopAllSounds();
       Howler.mute(false);
     };
-  }, [matchId]);
+  }, [id]);
 
   if (loaded) return <Playback {...loaded} />;
   return (

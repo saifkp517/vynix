@@ -28,11 +28,12 @@ const result = {
   // The dead send nothing, as in the real client.
   movesPerLivingPlayerPerS: total('moves') / (total('aliveMs') / 1000),
   fireballs: total('fireballs'), stomps: total('stomps'), deaths: total('deaths'),
-  disconnects: total('disconnects'),
+  disconnects: total('disconnects'), corrections: total('corrections'),
   busiestBotProcessCpu: Math.max(...bots.map((b) => b.cpu)),
 };
 writeFileSync(`${dir}/result.json`, JSON.stringify(result, null, 2));
 const n = (x, digits = 0) => x.toFixed(digits);
 console.log(`| ${rooms} | ${result.players} | ${n(result.cpuAvg)}% / ${n(result.cpuPeak)}% | ${n(result.ramAvg)} / ${n(result.ramPeak)} MB | ${n(result.lagP99, 1)} / ${n(result.lagMax, 1)} ms | ${n(result.replyP50, 1)} / ${n(result.replyP95, 1)} ms | ${n(result.inPerS)} | ${n(result.outPerS)} |`);
+if (result.corrections) console.log(`  ! ${result.corrections} moves were refused: the movement check is too strict.`);
 if (result.disconnects) console.log(`  ! ${result.disconnects} players were disconnected.`);
 if (result.busiestBotProcessCpu > 80) console.log(`  ! A bot process used ${n(result.busiestBotProcessCpu)}% of a core: the bots, not the server, may be the limit.`);

@@ -8,7 +8,7 @@ import { Mesh, SRGBColorSpace, Vector3 } from 'three';
 import type { Vegetation } from '@/app/types/types';
 import type { ArenaStage } from '@/hooks/useArenaStage';
 import type { UseArenaSocket } from '@/hooks/useArenaSocket';
-import { arenaSocket } from '@/lib/arenaSocket';
+import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { getAntialias, getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
 
 import Player from './player/TPP';
@@ -152,7 +152,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
             <FireballRenderer />
             <StompRenderer />
             <PotionBoxes
-              positionOf={(id) => (id === arenaSocket().id ? playerCenterRef.current : playerDataRef.current[id]?.position)}
+              positionOf={(id) => (id === usePlayerStore.getState().playerId ? playerCenterRef.current : playerDataRef.current[id]?.position)}
             />
             <PoisonNumbers snapshotRef={arena.remoteSnapshotRef} />
             {children}

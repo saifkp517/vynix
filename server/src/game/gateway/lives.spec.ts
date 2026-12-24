@@ -81,6 +81,7 @@ describe('lives and visits', () => {
     pa.position = pa.position.clone().set(0, 200, 0);
     pb.position = pb.position.clone().set(0, 200, -60);
     pb.health = 1;
+    pb.spawnShield = undefined;
     w.fireballs.castFireball(
       { id: pa.playerId, username: pa.username },
       { roomId, origin: { x: 0, y: 198.5, z: 0 }, direction: { x: 0, y: 0, z: -1 } }, w.server as never,

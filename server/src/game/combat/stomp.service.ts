@@ -67,6 +67,7 @@ export class StompService {
       return false;
     }
     this.lastStompAt.set(stomper.id, now);
+    this.combatService.noteAttack(roomId, stomper.id, server);
 
     const level = this.combatService.levelOf(stomper.id);
     const radius = STOMP_RADIUS * STOMP_LEVEL_RADIUS[level];

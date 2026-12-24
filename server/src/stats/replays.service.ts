@@ -11,10 +11,10 @@ import {
   REPLAY_SAMPLE_MS,
   REPLAY_VERSION,
   type PositionSample,
+  type ReplayEvent,
   type ReplayHeader,
   type ReplayLine,
 } from '../../../shared/replay';
-import { type Team } from '../../../shared/teams';
 
 interface Vec {
   x: number;
@@ -22,24 +22,32 @@ interface Vec {
   z: number;
 }
 
-/** A player already in the room when the match starts. */
-export interface ReplayPlayer {
-  id: string;
-  username: string;
-  position: Vec;
-  cameraDirection?: Vec;
-  health: number;
-  team?: Team;
-}
-
+/** All that is true in an arena at some moment: a recording can start at any. */
 export interface ReplayStart {
   matchId: string;
   kind: 'quick' | 'custom';
-  players: ReplayPlayer[];
+  players: { id: string; username: string; position: Vec; cameraDirection?: Vec }[];
+  /** What a viewer must have heard to know the rest, 'playerJoined' for each player first. */
+  events: [name: ReplayEvent, payload: unknown][];
+}
+
+/** An arena that is running, whether it is being recorded right now or not. */
+interface Arena {
+  load: () => ReplayStart | null;
+  nextAt: number;
+}
+
+/** A finished recording on disk. */
+interface Saved {
+  bytes: number;
+  matchId: string;
+  kind: 'quick' | 'custom';
+  startedAt: number;
+  endedAt: number;
 }
 
 interface Recording {
-  matchId: string;
+  id: string;
   startedAt: number;
   gzip: Gzip;
   /** Lines not yet handed to gzip. */
@@ -52,39 +60,50 @@ interface Recording {
 }
 
 // The VPS has 512 MB of memory, shared with another app (about 77 MB free), and a 10 GB disk.
-const MAX_RECORDINGS = 3; // further matches run unrecorded
-const MAX_RAW_BYTES = 60 * 1024 * 1024; // one match, before compression
+const MAX_RECORDINGS = 3; // further arenas run unrecorded
+const CHUNK_MS = 5 * 60_000; // an arena has no end, so it is recorded in pieces
+const MAX_RAW_BYTES = 60 * 1024 * 1024; // one piece, before compression
 const MAX_UNWRITTEN_BYTES = 1024 * 1024; // the disk can't keep up
-const KEEP_MS = 30 * 24 * 60 * 60_000;
+const KEEP_MS = 60 * 60_000;
 const KEEP_BYTES = 300 * 1024 * 1024; // all replays together
 const FLUSH_MS = 2000;
+const PRUNE_MS = 60_000;
 
 const EVENTS: ReadonlySet<unknown> = new Set(REPLAY_EVENTS);
 const MATCH_ID = /^[0-9a-f-]{36}$/;
+// Everything about a recording is in its name and its file's date: nothing else keeps track.
+const RECORDING_ID = /^([0-9a-f-]{36})\.(quick|custom)\.(\d{1,15})$/;
 const hundredths = (n: number) => Math.round(n * 100) || 0;
 const shortNumbers = (_key: string, value: unknown) =>
   typeof value === 'number' ? Math.round(value * 1000) / 1000 : value;
 
 /**
- * Records each match so it can be watched again from the stats page: the events
- * its room was sent, and everyone's position ten times a second (shared/replay.ts).
+ * Records arenas so they can be watched again from the stats page: the events the
+ * room was sent, and everyone's position ten times a second (shared/replay.ts). Each
+ * recording covers five minutes and can be played by itself; they are kept for an hour.
  *
- * Memory stays small and constant per match: lines go through gzip to a file every
+ * Memory stays small and constant per arena: lines go through gzip to a file every
  * two seconds. Like StatsService, no method the game calls ever throws, and a
- * recording that gets into trouble is dropped rather than slow the match down.
+ * recording that gets into trouble is dropped rather than slow the match down. The next
+ * one starts afresh. Nothing else may depend on recordings.
  */
 @Injectable()
 export class ReplaysService {
   private readonly logger = new Logger(ReplaysService.name);
   private readonly dir: string | null;
   // By room number, dropped when the room is removed (numbers are reused).
+  private readonly arenas = new Map<string, Arena>();
   private readonly live = new Map<string, Recording>();
-  /** Finished replays on disk, by match id. */
-  private readonly saved = new Map<string, { bytes: number; at: number }>();
+  /** By recording id. */
+  private readonly saved = new Map<string, Saved>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor() {
     this.dir = this.openDir();
+    if (!this.dir) return;
+    // On a timer too: with nobody playing, nothing new comes to push out the old.
+    setInterval(() => void this.prune(), PRUNE_MS).unref();
+    void this.prune();
   }
 
   // Next to the accounts database: deploys leave that folder alone.
@@ -100,8 +119,9 @@ export class ReplaysService {
         if (file.endsWith('.part')) {
           unlinkSync(path); // the server stopped mid-match
         } else if (file.endsWith('.gz')) {
+          const id = file.slice(0, -'.gz'.length);
           const { size, mtimeMs } = statSync(path);
-          this.saved.set(file.slice(0, -'.gz'.length), { bytes: size, at: mtimeMs });
+          if (!this.remember(id, size, mtimeMs)) unlinkSync(path); // from when a whole match was one file
         }
       }
       return dir;
@@ -111,8 +131,15 @@ export class ReplaysService {
     }
   }
 
-  private file(matchId: string): string {
-    return join(this.dir!, `${matchId}.gz`);
+  private remember(id: string, bytes: number, endedAt: number): boolean {
+    const [, matchId, kind, startedAt] = RECORDING_ID.exec(id) ?? [];
+    if (!matchId) return false;
+    this.saved.set(id, { bytes, matchId, kind: kind as Saved['kind'], startedAt: Number(startedAt), endedAt });
+    return true;
+  }
+
+  private file(id: string): string {
+    return join(this.dir!, `${id}.gz`);
   }
 
   /** Listens in on what every room is sent. Call once, when the socket server is ready. */
@@ -136,38 +163,45 @@ export class ReplaysService {
     }
   }
 
-  /** The match clock has started. `load` looks up its id and players, inside the try. */
+  /** The arena has opened. `load` looks up everything in it, now and for each later recording, inside the try. */
   matchStarted(roomId: string, startedAt: number, load: () => ReplayStart | null): void {
+    if (!this.dir) return;
+    this.arenas.set(roomId, { load, nextAt: startedAt });
+    this.timer ??= setInterval(() => this.tick(), REPLAY_SAMPLE_MS).unref();
+    this.begin(roomId, startedAt);
+  }
+
+  private begin(roomId: string, startedAt: number): void {
+    const arena = this.arenas.get(roomId);
+    if (!arena) return;
+    arena.nextAt = startedAt + CHUNK_MS;
     try {
-      if (!this.dir) return;
       if (this.live.size >= MAX_RECORDINGS) {
-        this.logger.warn(`Not recording room ${roomId}: ${MAX_RECORDINGS} matches are being recorded already`);
+        this.logger.warn(`Not recording room ${roomId}: ${MAX_RECORDINGS} arenas are being recorded already`);
         return;
       }
-      const match = load();
-      if (!match || !MATCH_ID.test(match.matchId)) return;
+      const start = arena.load();
+      if (!start || !MATCH_ID.test(start.matchId)) return;
 
+      const id = `${start.matchId}.${start.kind}.${startedAt}`;
       const gzip = createGzip();
       const recording: Recording = {
-        matchId: match.matchId, startedAt, gzip, lines: [], indexes: new Map(), moved: new Map(), rawBytes: 0, lastFlush: startedAt,
+        id, startedAt, gzip, lines: [], indexes: new Map(), moved: new Map(), rawBytes: 0, lastFlush: startedAt,
       };
-      const part = `${this.file(match.matchId)}.part`;
+      const part = `${this.file(id)}.part`;
       pipeline(gzip, createWriteStream(part, { mode: 0o600 }))
-        .then(() => this.keep(match.matchId, part))
+        .then(() => this.keep(id, part))
         .catch(async (err) => {
           if (this.live.get(roomId) === recording) this.live.delete(roomId);
-          this.logger.warn(`Replay of ${match.matchId} dropped: ${String(err)}`);
+          this.logger.warn(`Replay ${id} dropped: ${String(err)}`);
           await unlink(part).catch(() => undefined);
         });
       this.live.set(roomId, recording);
 
-      const header: ReplayHeader = { v: REPLAY_VERSION, matchId: match.matchId, kind: match.kind, startedAt };
+      const header: ReplayHeader = { v: REPLAY_VERSION, matchId: start.matchId, kind: start.kind, startedAt };
       recording.lines.push(JSON.stringify(header));
-      for (const p of match.players) {
-        this.line(recording, ['e', 0, 'playerJoined', { id: p.id, username: p.username, health: p.health, team: p.team }]);
-        this.moved(roomId, p, p.position, p.cameraDirection);
-      }
-      this.timer ??= setInterval(() => this.sample(), REPLAY_SAMPLE_MS).unref();
+      for (const [name, payload] of start.events) this.line(recording, ['e', 0, name, payload]);
+      for (const p of start.players) this.moved(roomId, p, p.position, p.cameraDirection);
     } catch (err) {
       this.logger.warn(`Replay: could not start room ${roomId}: ${String(err)}`);
     }
@@ -191,30 +225,38 @@ export class ReplaysService {
 
   /** The room was removed, whatever the reason: finishes its file. */
   matchEnded(roomId: string, now = Date.now()): void {
-    const recording = this.live.get(roomId);
-    if (!recording) return;
-    this.live.delete(roomId);
-    if (!this.live.size && this.timer) {
+    this.arenas.delete(roomId);
+    if (!this.arenas.size && this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
+    this.finish(roomId, now);
+  }
+
+  private finish(roomId: string, now: number): void {
+    const recording = this.live.get(roomId);
+    if (!recording) return;
+    this.live.delete(roomId);
     try {
       this.positions(recording, now);
       this.line(recording, ['end', now - recording.startedAt]);
       this.flush(recording, now);
       recording.gzip.end();
     } catch (err) {
-      this.logger.warn(`Replay: could not finish ${recording.matchId}: ${String(err)}`);
+      this.logger.warn(`Replay: could not finish ${recording.id}: ${String(err)}`);
     }
   }
 
-  has(matchId: string): boolean {
-    return this.saved.has(matchId);
+  /** What can be watched, newest first. */
+  list(): { id: string; matchId: string; kind: 'quick' | 'custom'; startedAt: number; endedAt: number }[] {
+    return [...this.saved]
+      .map(([id, { matchId, kind, startedAt, endedAt }]) => ({ id, matchId, kind, startedAt, endedAt }))
+      .sort((a, b) => b.startedAt - a.startedAt);
   }
 
   /** The gzipped file; null if there is none. */
-  open(matchId: string): ReadStream | null {
-    return this.saved.has(matchId) ? createReadStream(this.file(matchId)) : null;
+  open(id: string): ReadStream | null {
+    return this.saved.has(id) ? createReadStream(this.file(id)) : null;
   }
 
   private event(roomId: string, recording: Recording, data: unknown): void {
@@ -237,7 +279,16 @@ export class ReplaysService {
     recording.moved.clear();
   }
 
-  private sample(now = Date.now()): void {
+  private tick(now = Date.now()): void {
+    this.sample(now);
+    for (const [roomId, arena] of this.arenas) {
+      if (now < arena.nextAt) continue;
+      this.finish(roomId, now);
+      this.begin(roomId, now);
+    }
+  }
+
+  private sample(now: number): void {
     for (const [roomId, recording] of this.live) {
       try {
         this.positions(recording, now);
@@ -266,21 +317,21 @@ export class ReplaysService {
     recording.gzip.destroy(new Error(why));
   }
 
-  private async keep(matchId: string, part: string): Promise<void> {
-    const path = this.file(matchId);
+  private async keep(id: string, part: string): Promise<void> {
+    const path = this.file(id);
     await rename(part, path);
-    this.saved.set(matchId, { bytes: statSync(path).size, at: Date.now() });
+    this.remember(id, statSync(path).size, Date.now());
     await this.prune();
   }
 
-  /** Deletes replays that are too old, then the oldest until the rest fit. */
+  /** Deletes recordings that are too old, then the oldest until the rest fit. */
   private async prune(now = Date.now()): Promise<void> {
     let total = [...this.saved.values()].reduce((sum, r) => sum + r.bytes, 0);
-    for (const [matchId, { bytes, at }] of [...this.saved].sort((a, b) => a[1].at - b[1].at)) {
-      if (total <= KEEP_BYTES && now - at <= KEEP_MS) break;
-      this.saved.delete(matchId);
+    for (const [id, { bytes, endedAt }] of [...this.saved].sort((a, b) => a[1].endedAt - b[1].endedAt)) {
+      if (total <= KEEP_BYTES && now - endedAt <= KEEP_MS) break;
+      this.saved.delete(id);
       total -= bytes;
-      await unlink(this.file(matchId)).catch(() => undefined);
+      await unlink(this.file(id)).catch(() => undefined);
     }
   }
 }

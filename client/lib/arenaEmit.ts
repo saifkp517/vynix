@@ -1,7 +1,7 @@
 // Every outbound in-match message (client -> server). Inbound: hooks/useArenaSocket.ts.
 // Lobby traffic: hooks/useMatchmaking.ts. roomId is read from useRoomStore, never passed.
 //
-//   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, roomId }  -- at most 20 a second (POSITION_SEND_MS), plus slam start/landing
+//   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, moving, roomId }  -- at most 20 a second (POSITION_SEND_MS), plus slam start/landing
 //   playerWalking            TPP       {}  -- the server adds who we are
 //   playerStopped            TPP       {}
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch
@@ -40,7 +40,7 @@ function currentRoomId(event: string): string | null {
   return roomId;
 }
 
-export function emitPositionAndCamera(position: Vector3, velocity: Vector3, cameraDirection: Vector3) {
+export function emitPositionAndCamera(position: Vector3, velocity: Vector3, cameraDirection: Vector3, moving: boolean) {
   const roomId = currentRoomId('updatePositionAndCamera');
   if (!roomId) return;
   send('updatePositionAndCamera', { position, velocity, cameraDirection, roomId });

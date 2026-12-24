@@ -13,6 +13,7 @@ import { DeathExplosion } from "./DeathExplosion"
 import { aimShield, ShieldArc } from "../shield/ShieldArc";
 import { RuneAura } from "../levels/RuneAura";
 import { PotionAura } from "../potions/PotionAura";
+import { SpawnBubble } from "../status/SpawnBubble";
 import { HealGlow } from "../status/HealGlow";
 import { KingCrown } from "../status/KingCrown";
 import { useStatusStore } from "@/lib/status";
@@ -274,6 +275,7 @@ export const Opponent = ({
       <group position={[0, -1.5, 0]}>
         <RuneAura playerId={userId} health={health} hidden={dead} />
         <PotionAura playerId={userId} hidden={dead} />
+        <SpawnBubble playerId={userId} hidden={dead} />
         {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
         {!dead && <KingCrown playerId={userId} />}
       </group>

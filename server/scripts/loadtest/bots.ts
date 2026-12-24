@@ -62,7 +62,7 @@ interface Room {
 }
 
 const bots = new Map<string, Bot>();
-const count = { sent: 0, moves: 0, received: 0, fireballs: 0, stomps: 0, deaths: 0, disconnects: 0, aliveMs: 0 };
+const count = { sent: 0, moves: 0, received: 0, fireballs: 0, stomps: 0, deaths: 0, disconnects: 0, corrections: 0, aliveMs: 0 };
 let pings: number[] = [];
 
 function send(bot: Bot, event: string, payload?: unknown) {
@@ -115,6 +115,9 @@ const movement = {
   },
 };
 const combat = {
+  // The server ends spawn shields, from the moves it sees.
+  notePlayerMoved: () => {},
+  shieldSpawn: () => {},
   setShield: (_r: string, id: string, up: boolean) => {
     const bot = bots.get(id)!;
     bot.player.shieldUp = up;
@@ -247,6 +250,13 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
   };
   socket.on('roomAssigned', (e) => void (id = bot.id = e.playerId));
   socket.on('spawnPoint', stand);
+  // The server refused a move: a sign that its movement check is too strict, as these bots don't cheat.
+  socket.on('positionCorrection', (e) => {
+    count.corrections++;
+    player.position = vector(e.position);
+    bot.from = player.position.clone();
+    bot.velocity.set(0, 0, 0);
+  });
   socket.on('playerHealthChanged', (e) => void (e.id === id && (player.health = e.health)));
   socket.on('playerDead', (e) => {
     if (e.victimId !== id) return;

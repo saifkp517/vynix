@@ -108,7 +108,7 @@ export class ReplayEngine {
     const s = this.state;
     useReplayStore.setState({ players: { ...s.players }, kills: [...s.kills], teamScores: s.teamScores });
     useLevelsStore.setState({ levels: { ...s.levels } });
-    useStatusStore.setState({ healing: { ...s.healing }, kingId: s.kingId });
+    useStatusStore.setState({ healing: { ...s.healing }, shielded: { ...s.shielded }, kingId: s.kingId });
     resetOrbLevels();
     for (const [id, level] of Object.entries(s.orbs)) setOrbLevel(id, level as OrbLevel);
     // The auras count down on the real clock.

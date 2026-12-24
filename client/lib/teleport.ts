@@ -1,11 +1,11 @@
-// Puts the local player somewhere else: the tutorial asks, TPP does it on its
-// next frame. Nothing asks in a match.
+// Puts the local player somewhere else: the tutorial asks, or the server, when we
+// come back or it refused a move. TPP does it on its next frame.
 export interface Teleport {
   x: number;
   y: number;
   z: number;
-  /** Camera heading afterwards (forward is (-sin yaw, -cos yaw)). */
-  yaw: number;
+  /** Camera heading afterwards (forward is (-sin yaw, -cos yaw)). Left alone if missing. */
+  yaw?: number;
 }
 
 let pending: Teleport | null = null;

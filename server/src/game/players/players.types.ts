@@ -37,6 +37,9 @@ export interface Player {
     // (cameraDirection), and the player can't fire while it's up.
     // Set by CombatService.setShield; dropped on death.
     shieldUp: boolean;
+    // Just spawned: can't be hurt or pushed until `until`, or without limit while it
+    // is missing, because they haven't moved from `at` yet. See CombatService.shieldSpawn.
+    spawnShield?: { at: Vector3; until?: number };
     // Counts this player's lives, from 1. A timer set in one life must not act in the next.
     life: number;
     // When this life ended, and who ended it.
@@ -55,6 +58,10 @@ export interface Player {
     // getAllPlayersFromRoom; their seat and this record wait for them.
     bodyGone?: boolean;
 }
+
+/** Just spawned: nothing hurts or pushes them. */
+export const isSpawnShielded = ({ spawnShield }: Player, now = Date.now()): boolean =>
+    !!spawnShield && (spawnShield.until === undefined || now < spawnShield.until);
 
 export interface ShooterIdentity {
     id: string;

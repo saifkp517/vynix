@@ -176,6 +176,7 @@ export function arena() {
   const kill = (killer: { id: string; username: string; life?: number }, victim: string) => {
     const target = playerOf(victim)!;
     target.health = 1;
+    target.spawnShield = undefined;
     // Straight at the victim: nobody else is in the way.
     combat.resolveExplosion({
       roomId: target.room, caster: killer, center: target.position.clone().add(new Vector3(0, -1.5, 0)), directTargetId: victim,

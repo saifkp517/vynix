@@ -5,14 +5,72 @@ import { Vector3 } from 'three';
 import { ReplaysService } from '../../stats/replays.service';
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
+import { PLAYER_HEIGHT, type Player } from '../players/players.types';
+import { terrainHeight } from '../../../../shared/terrain';
+import { MovementGuard, type Verdict } from './movement.guard';
+
+const CANOPY_TOLERANCE = 2.5;
+/** A player who keeps sending impossible moves is told where they are this often. */
+const CORRECT_EVERY_MS = 250;
 
 @Injectable()
 export class MovementService {
+  private readonly guard = new MovementGuard({
+    groundAt: terrainHeight,
+    onCanopy: (x, y, z) => this.physicsService.isOnCanopy(x, y, z, CANOPY_TOLERANCE),
+  });
+  private readonly correctedAt = new Map<string, number>();
+
   constructor(
     private readonly playersService: PlayersService,
     private readonly physicsService: PhysicsService,
     private readonly replays: ReplaysService,
   ) {}
+
+  /**
+   * A move a client reports. An impossible one (see MovementGuard) is not made:
+   * the player stays where they last were and their client is put back there.
+   */
+  moveClient(
+    server: Server,
+    roomId: string,
+    player: Player,
+    position: Vector3,
+    velocity: Vector3,
+    cameraDirection: Vector3,
+    speed: number,
+    now = Date.now(),
+  ): Verdict {
+    const id = player.playerId;
+    const verdict = this.guard.check(id, player.position, position, speed, now);
+    if (verdict === 'ok') {
+      this.move(server, roomId, { id, username: player.username }, position, velocity, cameraDirection);
+    } else if (verdict === 'reject' && now - (this.correctedAt.get(id) ?? 0) >= CORRECT_EVERY_MS) {
+      this.correctedAt.set(id, now);
+      this.putBack(server, roomId, player, now);
+    }
+    return verdict;
+  }
+
+  // Where they last were, or the ground below: whoever is flying must come down.
+  private putBack(server: Server, roomId: string, player: Player, now: number): void {
+    const { x, y, z } = player.position;
+    const position = player.position.clone();
+    if (!this.physicsService.isOnCanopy(x, y, z, CANOPY_TOLERANCE)) position.y = terrainHeight(x, z) + PLAYER_HEIGHT;
+    this.guard.putBack(player.playerId, position, now);
+    this.move(server, roomId, { id: player.playerId, username: player.username }, position, new Vector3(), player.cameraDirection);
+    server.to(player.playerId).emit('positionCorrection', { position });
+  }
+
+  /** The server pushes a player (knockback), whose client then moves by itself. */
+  expectPush(playerId: string, impulse: Vector3, now = Date.now()): void {
+    this.guard.push(playerId, impulse, now);
+  }
+
+  forgetPlayer(playerId: string): void {
+    this.guard.forget(playerId);
+    this.correctedAt.delete(playerId);
+  }
 
   /**
    * Applies a move (player or bot): tells everyone nearby, then saves it.

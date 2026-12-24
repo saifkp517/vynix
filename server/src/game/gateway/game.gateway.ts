@@ -28,13 +28,13 @@ import { FireballService } from '../combat/fireball.service';
 import { StompService } from '../combat/stomp.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
-import { type Player, type PlayerSocket } from '../players/players.types';
+import { isSpawnShielded, type Player, type PlayerSocket } from '../players/players.types';
 import { LEAVE_COMBAT_WINDOW_MS, VISIT_KEPT_MS } from '../visits/visits.constants';
 import { type Visit, VisitsService } from '../visits/visits.service';
 import { type LifeEnd, type LifeRow, LivesService, type VisitRow } from '../../accounts/lives.service';
 import { PresenceService } from '../social/presence.service';
 import { StatsService, type StatSocket } from '../../stats/stats.service';
-import { ReplaysService } from '../../stats/replays.service';
+import { ReplaysService, type ReplayStart } from '../../stats/replays.service';
 import { IDLE_KICK_MS, MAX_PLAYERS, MAX_SERVER_PLAYERS, SERVER_FULL } from '../rooms/rooms.constants';
 
 const RADAR_MS = 1000;
@@ -80,6 +80,8 @@ const publicPlayer = (player: Player) => ({
     away: undefined,
     bodyGone: undefined,
     lastFoughtAt: undefined,
+    lastActiveAt: undefined,
+    spawnShield: undefined, // see 'spawnShield'
 });
 
 const statSocket = (socket: PlayerSocket): StatSocket => ({
@@ -92,6 +94,8 @@ interface MovementPayload {
     position: { x: number; y: number; z: number };
     velocity: { x: number; y: number; z: number };
     cameraDirection: { x: number; y: number; z: number };
+    /** The player is steering, not just falling or being pushed. */
+    moving?: boolean;
     roomId: string;
 }
 
@@ -142,6 +146,7 @@ export class GameGateway
         setInterval(() => this.removeIdle(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
+        this.combatService.onPush((id, impulse) => this.movementService.expectPush(id, impulse));
         this.combatService.onLifeEnded((roomId, player, by) => this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]));
         setInterval(() => this.checkpoint(), CHECKPOINT_MS).unref();
     }
@@ -258,6 +263,7 @@ export class GameGateway
         this.combatService.forgetPlayer(playerId, this.server);
         this.potionsService.forgetPlayer(playerId, this.server);
         this.manaService.forgetPlayer(playerId);
+        this.movementService.forgetPlayer(playerId);
     }
 
     // A room left with only bots in it burns CPU (bot tick loop) and network
@@ -399,22 +405,20 @@ export class GameGateway
             return;
         }
 
+        const player = this.playersService.getPlayerFromRoom(roomId, playerId);
+        if (!player || player.isDead) return; // the respawn chooses where they stand next
         const pos = new Vector3(position.x, position.y, position.z);
         const vel = new Vector3(velocity.x, velocity.y, velocity.z);
         const cam = new Vector3(cameraDirection.x, cameraDirection.y, cameraDirection.z);
-        const player = this.playersService.getPlayerFromRoom(roomId, playerId);
-        if (player && (!player.cameraDirection.equals(cam) || player.position.distanceToSquared(pos) > 1e-4)) {
+        if (![...pos, ...vel, ...cam].every(Number.isFinite)) return;
+        if (!player.cameraDirection.equals(cam) || player.position.distanceToSquared(pos) > 1e-4) {
             player.lastActiveAt = Date.now();
         }
 
-        this.movementService.move(
-            this.server,
-            roomId,
-            { id: playerId, username: socket.username },
-            pos,
-            vel,
-            cam,
+        const verdict = this.movementService.moveClient(
+            this.server, roomId, player, pos, vel, cam, this.potionsService.speedMultiplier(playerId),
         );
+        if (verdict === 'ok') this.combatService.notePlayerMoved(player, payload.moving === true);
     }
 
     // ─────────────────────── COMBAT ───────────────────────
@@ -443,6 +447,7 @@ export class GameGateway
         const match = this.matchOf(socket, payload?.roomId);
         if (!match) return;
         this.noteActivity(match);
+        this.combatService.noteAttack(match.roomId, match.playerId, this.server);
         this.stompService.startSlam(match.playerId);
     }
 
@@ -522,23 +527,52 @@ export class GameGateway
         const inTeams = this.roomsService.getMeta(roomId)?.mode === 'teams';
         if (inTeams) this.placeTeams(roomId);
         // Before anything below sends its first event.
-        this.replays.matchStarted(roomId, startTime, () => {
-            const meta = this.roomsService.getMeta(roomId);
-            const players = this.playersService.getEveryoneInRoom(roomId);
-            return meta && {
-                matchId: meta.matchId,
-                kind: meta.kind,
-                players: Object.entries(players).map(([id, p]) => ({ ...p, id })),
-            };
-        });
+        this.replays.matchStarted(roomId, startTime, () => this.replayStart(roomId));
         this.started.add(roomId);
         this.combatService.startRegen(roomId, this.server);
         this.potionsService.startRoom(roomId, this.server);
         this.manaService.startRoom(roomId, this.server);
         if (inTeams) this.combatService.startTeams(roomId, this.server);
         this.server.to(roomId).emit('gameStarted', { startTime });
+        for (const player of Object.values(this.playersService.getAllPlayersFromRoom(roomId))) {
+            this.combatService.shieldSpawn(roomId, player, this.server);
+        }
         this.stats.matchStarted(roomId, this.socketsIn(roomId).map(statSocket), () => this.roomsService.getMeta(roomId));
         this.notifyFriendsOf(roomId);
+    }
+
+    /** Everything true in an arena right now, for a recording that starts in the middle of it. */
+    private replayStart(roomId: string): ReplayStart | null {
+        const meta = this.roomsService.getMeta(roomId);
+        if (!meta) return null;
+        // Without those whose body is gone: nobody sees them.
+        const players = Object.entries(this.playersService.getAllPlayersFromRoom(roomId)).map(([id, p]) => ({ ...p, id }));
+        const { spots, effects } = this.potionsService.snapshotFor(roomId, players.map((p) => p.id));
+        const teamScores = this.combatService.teamScoresOf(roomId);
+        const events: ReplayStart['events'] = players.map(({ id, username, team, health, isDead, kills, deaths, assists, score }) =>
+            ['playerJoined', { id, username, team, health, isDead, kills, deaths, assists, score }]);
+        events.push(['potionsState', { spots }]);
+        for (const effect of effects) events.push(['playerEffect', effect]);
+        for (const p of players) if (p.shieldUp) events.push(['shieldChanged', { id: p.id, up: true }]);
+        if (teamScores) events.push(['teamScores', teamScores]);
+        events.push(...this.standingEvents(roomId));
+        return { matchId: meta.matchId, kind: meta.kind, players, events };
+    }
+
+    /** What was broadcast before a newcomer, or a recording, was there to hear it, and still holds. */
+    private standingEvents(roomId: string): ReplayStart['events'] {
+        const players = this.playersService.getAllPlayersFromRoom(roomId);
+        const events: ReplayStart['events'] = this.manaService.orbsIn(roomId).map((orb) => ['orbLevel', orb]);
+        // Streak levels (rune rings, fireball colours).
+        for (const l of this.combatService.levelsFor(Object.keys(players))) {
+            events.push(['playerLevel', { ...l, username: players[l.id]?.username ?? '' }]);
+        }
+        events.push(['kingChanged', this.combatService.kingOf(roomId) ?? { id: null }]);
+        for (const id of this.combatService.healingIn(roomId)) events.push(['playerRegen', { id, on: true }]);
+        for (const [id, player] of Object.entries(players)) {
+            if (isSpawnShielded(player)) events.push(['spawnShield', { id, up: true }]);
+        }
+        return events;
     }
 
     /**
@@ -744,6 +778,7 @@ export class GameGateway
         others.emit('orbLevel', { id, level: this.manaService.orbOf(id) });
         for (const effect of this.potionsService.snapshotFor(roomId, [id]).effects) others.emit('playerEffect', effect);
         this.combatService.updateKing(roomId, this.server);
+        if (!player.isDead) this.combatService.shieldSpawn(roomId, player, this.server);
     }
 
     /** A newer tab plays on in this one's place. It is told why, and must not reconnect by itself. */
@@ -916,8 +951,10 @@ export class GameGateway
             deaths: 0,
             isDead: false,
         });
+        const player = this.playersService.getPlayerFromRoom(roomId, playerId);
+        if (player && meta?.startTime) this.combatService.shieldSpawn(roomId, player, this.server);
         void this.botsService.balance(roomId, this.server);
-        // Shown on screen. Separate from playerJoined, which bots send too.
+        // Shown on screen.
         socket.to(roomId).emit('roomNotice', { name: socket.username, joined: true });
         this.presence.statusChanged(socket.accountId);
     }
@@ -945,13 +982,6 @@ export class GameGateway
         });
         // Potion boxes and active potion effects in the room.
         socket.emit('potionsSnapshot', this.potionsService.snapshotFor(roomId, Object.keys(roomPlayers)));
-        for (const orb of this.manaService.orbsIn(roomId)) socket.emit('orbLevel', orb);
-        // Streak levels of players already in the room (rune rings, fireball colours).
-        for (const l of this.combatService.levelsFor(Object.keys(roomPlayers))) {
-            socket.emit('playerLevel', { ...l, username: roomPlayers[l.id]?.username ?? '' });
-        }
-        // Who is king and who is healing right now (the broadcasts happened before this socket joined).
-        socket.emit('kingChanged', this.combatService.kingOf(roomId) ?? { id: null });
-        for (const id of this.combatService.healingIn(roomId)) socket.emit('playerRegen', { id, on: true });
+        for (const [event, payload] of this.standingEvents(roomId)) socket.emit(event, payload);
     }
 }

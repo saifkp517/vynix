@@ -39,7 +39,7 @@ function player(id: string, x: number, z: number, look: Vector3, extra: Partial<
 }
 
 function harness(mana: number) {
-  const combat = { setShield: jest.fn(async () => {}) };
+  const combat = { setShield: jest.fn(async () => {}), notePlayerMoved: () => {} };
   const manaService = { canSpend: jest.fn((_id: string, amount: number) => mana >= amount), manaOf: jest.fn(() => mana) };
   const potions = { nearestSpot: jest.fn(() => ({ x: 0, z: 0 })) };
   const physics = { isPathOccluded: jest.fn(() => false) };
@@ -118,6 +118,7 @@ function world(entities: Player[]) {
   const all = new Map(entities.map((p) => [p.playerId, p]));
   const combat = {
     takeKnockback: () => null,
+    notePlayerMoved: () => {},
     setShield: jest.fn((_room: string, id: string, up: boolean) => {
       all.get(id)!.shieldUp = up;
     }),

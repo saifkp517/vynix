@@ -11,6 +11,7 @@ import { flashBall, PlayerBall, rollBall } from "@/components/game-components/pl
 import { WizardOrb } from "@/components/game-components/player/WizardOrb";
 import { StomperBand } from "@/components/game-components/stomper/StomperBand";
 import { PotionAura } from "@/components/game-components/potions/PotionAura";
+import { SpawnBubble } from "@/components/game-components/status/SpawnBubble";
 import { aimShield, ShieldArc } from "@/components/game-components/shield/ShieldArc";
 import { HealGlow } from "@/components/game-components/status/HealGlow";
 import { KingCrown } from "@/components/game-components/status/KingCrown";
@@ -65,6 +66,7 @@ export function ReplayWizard({ player, engine, followed }: { player: ReplayPlaye
           <PlayerBall ref={body} />
           <RuneAura playerId={id} health={state.health} />
           <PotionAura playerId={id} />
+          <SpawnBubble playerId={id} />
           {healing && <HealGlow radius={PLAYER_RADIUS} />}
           <KingCrown playerId={id} />
           {state.role === "stomper" ? (

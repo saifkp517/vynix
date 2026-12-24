@@ -109,13 +109,13 @@ systemctl restart vynix
 
 A server set up before this existed needs `deploy/setup-vps.sh` run once more so the service reads the file.
 Locally, put `STATS_KEY=...` in `server/.env`, run the server and client, and open `http://localhost:3000/stats`.
-### Match replays
+### Replays
 
-"Watch" beside a match under "Latest matches" plays it back in the browser: follow a player, look over their
-shoulder or fly around, at 0.25x to 8x. Replays are in `replays/` next to the accounts database
-(`/var/lib/vynix/replays` on the VPS), about 0.3 MB for a 10-minute match with a few players, more with 20. They hold
-player names. They are deleted after 30 days, or oldest first past 300 MB. At most 3 matches are recorded
-at once, to save memory; others show no replay. A server restart loses the replays of running matches.
+Arenas are recorded in pieces of 5 minutes, listed under "Replays" while the arena still runs. One plays back in the
+browser: follow a player, look over their shoulder or fly around, at 0.25x to 8x. They are in `replays/` next to the
+accounts database (`/var/lib/vynix/replays` on the VPS) and hold player names. They are deleted after an hour, or
+oldest first past 300 MB. At most 3 arenas are recorded at once, to save memory. A server restart loses the pieces
+being recorded.
 
 Wrong keys are rate limited (10 per address per 15 minutes). The browser remembers the key until you use
 "Forget key"; to change it, edit the file and restart.

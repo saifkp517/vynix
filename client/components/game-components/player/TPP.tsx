@@ -7,6 +7,7 @@ import { getLoopingSound, playSound } from '@/lib/sound';
 import { aimShield, ShieldArc } from '../shield/ShieldArc';
 import { RuneAura } from '../levels/RuneAura';
 import { KingCrown } from '../status/KingCrown';
+import { SpawnBubble } from '../status/SpawnBubble';
 import { PotionAura } from '../potions/PotionAura';
 import { potionSpeedMultiplier } from '@/lib/potions';
 import { Vector3, Mesh, Group, Raycaster, AudioListener, SphereGeometry } from 'three';
@@ -232,7 +233,8 @@ const Player: React.FC<PlayerProps> = ({
     useAudioListener(camera, listenerRef);
 
     const handlePositionAndCameraChange = React.useCallback((pos: Vector3, velocity: Vector3, cameraDirection: Vector3) => {
-        emitPositionAndCamera(pos, velocity, cameraDirection);
+        // Steering, that is, not falling or being pushed: it starts the end of the spawn shield.
+        emitPositionAndCamera(pos, velocity, cameraDirection, direction.current.lengthSq() > 0);
     }, []);
 
     const direction = useRef<Vector3>(new Vector3());
@@ -279,7 +281,7 @@ const Player: React.FC<PlayerProps> = ({
         const teleport = takeTeleport();
         if (teleport) {
             playerPosition.current.set(teleport.x, teleport.y, teleport.z);
-            cameraAngles.current = { horizontal: teleport.yaw, vertical: 0 };
+            if (teleport.yaw !== undefined) cameraAngles.current = { horizontal: teleport.yaw, vertical: 0 };
             for (const velocity of [playerVelocity, horizontalVelocity, knockVelocity, reboundVelocity]) velocity.current.set(0, 0, 0);
             smoothedHeadPosition.current = null;
             lastCameraPivot.current = null;
@@ -922,6 +924,7 @@ const Player: React.FC<PlayerProps> = ({
                 <group position={[0, -1.5, 0]}>
                     <MyRuneAura playerId={userId ?? ''} />
                     <PotionAura playerId={userId ?? ''} />
+                    <SpawnBubble playerId={userId ?? ''} />
                     <KingCrown playerId={userId ?? ''} />
                 </group>
             </group>

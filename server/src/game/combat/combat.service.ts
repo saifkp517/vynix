@@ -14,7 +14,7 @@ import { Server } from 'socket.io';
 
 import { PlayersService } from '../players/players.service';
 import { PhysicsService } from '../physics/physics.service';
-import { type Player, type ShooterIdentity, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
+import { isSpawnShielded, type Player, type ShooterIdentity, PLAYER_HITBOX_Y_OFFSET } from '../players/players.types';
 import { EXPLOSION_RADIUS } from '../../../../shared/fireball';
 import {
   DIRECT_HIT_DAMAGE,
@@ -22,6 +22,7 @@ import {
   knockbackImpulse,
 } from './explosion';
 import { shieldBlocks } from '../../../../shared/combat';
+import { SPAWN_SHIELD_ENDS_ON_ATTACK, SPAWN_SHIELD_MS, SPAWN_SHIELD_SLACK } from '../../../../shared/spawnShield';
 
 const RESPAWN_DELAY_MS = 5000;
 
@@ -242,6 +243,7 @@ export class CombatService {
     const healingNow = new Set<string>();
 
     for (const [playerId, player] of Object.entries(players)) {
+      if (player.spawnShield && !isSpawnShielded(player, now)) this.endSpawnShield(roomId, player, server);
       // Bots heal like players: same delay, rate and level scaling.
       if (player.isDead || player.away) continue;
       if (player.health >= MAX_HEALTH) continue;
@@ -279,7 +281,7 @@ export class CombatService {
   private tickPoison(roomId: string, players: Record<string, Player>, server: Server): void {
     for (const { victimId, poison } of this.potionsService.takeDuePoison(roomId)) {
       const player = players[victimId];
-      if (!player || player.isDead || !this.playersService.getPlayerFromRoom(roomId, poison.by.id) || this.potionsService.isInvincible(victimId)) continue;
+      if (!player || player.isDead || !this.playersService.getPlayerFromRoom(roomId, poison.by.id) || this.potionsService.isInvincible(victimId) || isSpawnShielded(player)) continue;
       const health = this.hurt(player, POISON_DAMAGE);
       this.manaService.noteHit(roomId, victimId);
       this.noteHit(victimId, poison.by);
@@ -295,6 +297,42 @@ export class CombatService {
     player.health = Math.max(0, player.health - damage);
     player.lastHitAt = player.lastFoughtAt = Date.now();
     return player.health;
+  }
+
+  /** Someone spawned or came back in a new body: everyone sees they can't be hurt for now. */
+  shieldSpawn(roomId: string, player: Player, server: Server): void {
+    player.spawnShield = { at: player.position };
+    server.to(roomId).emit('spawnShield', { id: player.playerId, up: true });
+  }
+
+  /**
+   * They move by themselves, which starts the end of their spawn shield. Looking
+   * around, falling and being pushed is not moving.
+   */
+  notePlayerMoved(player: Player, moving: boolean, now = Date.now()): void {
+    const shield = player.spawnShield;
+    if (!shield || shield.until !== undefined) return;
+    const { x, z } = player.position;
+    // Clients say so themselves, but one that doesn't can't walk about unharmed.
+    if (moving || Math.hypot(x - shield.at.x, z - shield.at.z) > SPAWN_SHIELD_SLACK) shield.until = now + SPAWN_SHIELD_MS;
+  }
+
+  /** They attack: nobody can do that and be safe. */
+  noteAttack(roomId: string, playerId: string, server: Server): void {
+    const player = this.playersService.getPlayerFromRoom(roomId, playerId);
+    if (SPAWN_SHIELD_ENDS_ON_ATTACK && player) this.endSpawnShield(roomId, player, server);
+  }
+
+  private endSpawnShield(roomId: string, player: Player, server: Server): void {
+    if (!player.spawnShield) return;
+    player.spawnShield = undefined;
+    server.to(roomId).emit('spawnShield', { id: player.playerId, up: false });
+  }
+
+  // Told of every push given to a real player, whose client carries it out.
+  private pushed: (playerId: string, impulse: Vector3) => void = () => {};
+  onPush(handler: (playerId: string, impulse: Vector3) => void): void {
+    this.pushed = handler;
   }
 
   /** Players regenerating right now, for someone joining mid-match. */
@@ -333,7 +371,8 @@ export class CombatService {
    *   reached them).
    * - A raised shield facing the blast absorbs both damage and knockback and
    *   tells its owner with `hitBlocked`.
-   * - The caster's teammates are neither hurt nor pushed.
+   * - The caster's teammates are neither hurt nor pushed, nor is anyone who has just
+   *   spawned (their attack ended the caster's own spawn shield).
    * - An invincible player is pushed but takes no damage and isn't poisoned.
    * - A damaging hit from someone with the poison potion poisons the target.
    * - `directTargetId` is the player the fireball itself struck; they take the
@@ -370,7 +409,7 @@ export class CombatService {
     const damageScale = params.damageScale ?? LEVEL_DAMAGE[casterLevel];
 
     for (const [playerId, player] of Object.entries(players)) {
-      if (player.isDead) continue;
+      if (player.isDead || isSpawnShielded(player)) continue;
       if (params.sparesCaster && playerId === caster.id) continue;
       if (playerId !== caster.id && sameTeam(caster.team, player.team)) continue;
 
@@ -417,7 +456,10 @@ export class CombatService {
     for (const { id, impulse } of result.knockbacks) {
       const target = players[id];
       if (target?.isBot) this.queueKnockback(id, impulse);
-      else server.to(id).emit('knockback', { impulse: { x: impulse.x, y: impulse.y, z: impulse.z } });
+      else {
+        server.to(id).emit('knockback', { impulse: { x: impulse.x, y: impulse.y, z: impulse.z } });
+        this.pushed(id, impulse);
+      }
     }
 
     const attacker = result.hits.length ? this.playersService.getPlayerFromRoom(roomId, caster.id) : null;
@@ -612,6 +654,7 @@ export class CombatService {
           position: newPos,
           health: MAX_HEALTH,
         });
+        this.shieldSpawn(roomId, player, server);
       } catch (err) {
         console.error(`[Combat] Respawn failed for ${playerId}:`, err);
       }

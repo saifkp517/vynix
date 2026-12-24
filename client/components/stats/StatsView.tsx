@@ -151,7 +151,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
           <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="text-xs text-neutral-300">
               <tr>
-                {["Closed", "Type", "Length", "Visits", "Sent", "Received", "Replay", "Note"].map((h) => (
+                {["Closed", "Type", "Length", "Visits", "Sent", "Received", "Note"].map((h) => (
                   <th key={h} scope="col" className="py-1.5 pr-4 font-normal">{h}</th>
                 ))}
               </tr>
@@ -172,18 +172,6 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
                     <td className="py-2 pr-4 tabular-nums">{m.stays}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatBytes(m.sent)}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatBytes(m.received)}</td>
-                    <td className="py-2 pr-4 whitespace-nowrap">
-                      {m.hasReplay ? (
-                        <Link
-                          href={`/stats/replay/${m.matchId}`}
-                          className="rounded text-emerald-300 underline underline-offset-2 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
-                        >
-                          Watch
-                        </Link>
-                      ) : (
-                        <span className="text-neutral-400">None</span>
-                      )}
-                    </td>
                     <td className="py-2 text-neutral-200">
                       {heavy && "More data than usual"}
                     </td>
@@ -193,6 +181,30 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
             </tbody>
           </table>
         </Scroll>
+      </section>
+
+      <section aria-labelledby="recordings" className={CARD}>
+        <h2 id="recordings" className="mb-1 font-display text-base font-medium text-white">Replays</h2>
+        <p className="mb-3 text-sm text-neutral-300">Arenas are recorded in five-minute pieces, kept for an hour.</p>
+        {data.recordings.length ? (
+          <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {data.recordings.map((r) => (
+              <li key={r.id} className="whitespace-nowrap">
+                <Link
+                  href={`/stats/replay/${r.id}`}
+                  className="rounded text-emerald-300 underline underline-offset-2 hover:text-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+                >
+                  {new Date(r.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </Link>
+                <span className="ml-1.5 text-xs text-neutral-400">
+                  {r.kind === "quick" ? "Public arena" : "Player-made room"}, {formatDuration(r.endedAt - r.startedAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-neutral-400">None right now.</p>
+        )}
       </section>
     </div>
   );

@@ -8,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
-  return <ReplayPage matchId={(await params).id} />;
+  return <ReplayPage id={(await params).id} />;
 }

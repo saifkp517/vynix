@@ -52,7 +52,6 @@ export interface StatsSummary {
   }[];
   recent: {
     matchId: string;
-    hasReplay: boolean;
     endedAt: number;
     kind: "quick" | "custom";
     durationMs: number;
@@ -60,6 +59,8 @@ export interface StatsSummary {
     sent: number | null;
     received: number | null;
   }[];
+  /** Five-minute pieces of arenas that can be watched, newest first. */
+  recordings: { id: string; matchId: string; kind: "quick" | "custom"; startedAt: number; endedAt: number }[];
 }
 
 export type StatsErrorKind = "bad_key" | "rate_limited" | "not_configured" | "no_database" | "unreachable" | "server";

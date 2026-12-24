@@ -493,6 +493,13 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
 
+    const handleSpawnShield = ({ id, up }: { id: string; up: boolean }) => useStatusStore.getState().setShielded(id, up);
+
+    // positionCorrection — the server refused our last moves: back to where it has us.
+    const handlePositionCorrection = ({ position }: { position: { x: number; y: number; z: number } }) => {
+      if (!isPlayerDeadRef.current) requestTeleport({ x: position.x, y: position.y, z: position.z });
+    };
+
     // poisonTick — poison hurt someone: a number rises from them, wherever they are.
     // Our own shows in the health bar.
     const handlePoisonTick = ({ id, damage }: { id: string; damage: number }) => {
@@ -560,6 +567,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       removeRemotePlayer(id);
       removeFromRadar(id);
       useStatusStore.getState().setHealing(id, false);
+      useStatusStore.getState().setShielded(id, false);
       useRoomStore.getState().removePlayer(id);
     };
 
@@ -617,6 +625,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('potionsAdded', handlePotionsAdded);
     socket.on('potionsRemoved', handlePotionsRemoved);
     socket.on('playerEffect', handlePlayerEffect);
+    socket.on('spawnShield', handleSpawnShield);
+    socket.on('positionCorrection', handlePositionCorrection);
     socket.on('poisonTick', handlePoisonTick);
     socket.on('manaChanged', handleManaChanged);
     socket.on('orbLevel', handleOrbLevel);
@@ -664,6 +674,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('potionsAdded', handlePotionsAdded);
       socket.off('potionsRemoved', handlePotionsRemoved);
       socket.off('playerEffect', handlePlayerEffect);
+      socket.off('spawnShield', handleSpawnShield);
+      socket.off('positionCorrection', handlePositionCorrection);
       socket.off('poisonTick', handlePoisonTick);
       socket.off('manaChanged', handleManaChanged);
       socket.off('orbLevel', handleOrbLevel);
@@ -720,7 +732,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * healthRegen         | { health }                                      | useArenaSocket → gameInfoStore.health
  * shieldChanged       | { id, up }                                      | useArenaSocket → remoteAbilityEvent (remote players only)
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players
- * roomNotice          | { name, joined }                                | useArenaSocket → useRoomStore.notices (real players only)
+ * roomNotice          | { name, joined }                                | useArenaSocket → useRoomStore.notices (bots too)
  * playerMoved         | { id, position, velocity, cameraDirection }     | useArenaSocket → playerDataRef / remoteSnapshotRef
  * playerOutOfRange    | { id }                                          | useArenaSocket → clears their transform (Opponent hides)
  * radar               | [id, x, z][]  (everyone alive, once a second)   | lib/radar → RadarUI, TPP respawn
@@ -744,6 +756,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * potionsRemoved      | { spotIds }                                     | useArenaSocket → lib/potions
  * potionTaken         | { spotId, playerId, type }                      | useArenaSocket → lib/potions, pickup sound
  * playerEffect        | { id, effect, durationMs }                      | useArenaSocket → lib/potions.effects
+ * spawnShield         | { id, up }                                      | useArenaSocket → lib/status.shielded (the bubble)
+ * positionCorrection  | { position }  (our move was refused)            | useArenaSocket → lib/teleport → TPP
  * poisonTick          | { id, damage }                                  | useArenaSocket → lib/poisonNumbers
  * teamScores          | { blue, orange }  (matches in teams)            | useArenaSocket → useRoomStore.teamScores
  * manaChanged         | { mana }  (own mana only)                       | useArenaSocket → lib/mana (HUD bar, cast gating)

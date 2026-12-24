@@ -776,6 +776,22 @@ export class PhysicsService {
     return last.position.clone().sub(first.position).divideScalar(span);
   }
 
+  /** Is a canopy's top right under the feet of someone at eye level (x, y, z)? The client stands players on them. */
+  isOnCanopy(x: number, y: number, z: number, tolerance: number): boolean {
+    const feet = y - PLAYER_HEIGHT;
+    for (const list of [this.canopies, this.topCanopies]) {
+      for (const { center, halfExtents } of list) {
+        if (feet > center.y + halfExtents.y + tolerance || feet < center.y - tolerance) continue;
+        // As deep as they are wide, so their rotation doesn't matter.
+        const out = Math.hypot(x - center.x, z - center.z) / halfExtents.x;
+        if (out > 1 + tolerance / halfExtents.x) continue; // a body has a width of its own
+        const top = center.y + halfExtents.y * Math.sqrt(Math.max(0, 1 - out * out));
+        if (Math.abs(feet - top) <= tolerance) return true;
+      }
+    }
+    return false;
+  }
+
   // ── Spawn ─────────────────────────────────────────────────────────────────────
 
   // Spawns are drawn from this square around the origin.

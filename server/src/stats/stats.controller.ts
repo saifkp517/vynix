@@ -54,25 +54,22 @@ export class StatsController {
         message: 'The stats database is unavailable.',
       });
     }
-    return {
-      ...summary,
-      recent: summary.recent.map((m) => ({ ...m, hasReplay: this.replays.has(m.matchId) })),
-    };
+    return { ...summary, recordings: this.replays.list() };
   }
 
-  /** One recorded match (format: shared/replay.ts). Stored gzipped, and sent as it is. */
-  @Get('replays/:matchId')
+  /** Five minutes of an arena (format: shared/replay.ts). Stored gzipped, and sent as it is. */
+  @Get('replays/:id')
   @Header('Cache-Control', 'no-store')
   replay(
     @Headers('authorization') header: string | undefined,
     @Ip() ip: string,
-    @Param('matchId') matchId: string,
+    @Param('id') id: string,
     @Res({ passthrough: true }) res: Response,
   ) {
     this.authorize(header, ip);
-    const file = this.replays.open(matchId);
+    const file = this.replays.open(id);
     if (!file) {
-      throw new NotFoundException({ code: 'no_replay', message: 'There is no replay of that match.' });
+      throw new NotFoundException({ code: 'no_replay', message: 'There is no such replay.' });
     }
     res.setHeader('Content-Encoding', 'gzip');
     return new StreamableFile(file, { type: 'application/x-ndjson' });

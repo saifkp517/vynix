@@ -112,7 +112,7 @@ Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceServ
 | `rooms:start` / `rooms:leave` | — | start: host only, 2+ players, and in teams at least one on each side |
 
 **Pushed by the server:** `friends:changed` (reload the list), `roomUpdated { room }` (new host),
-`roomClosed { message }`, `teamChanged { id, team }`, `roomNotice { name, joined }` (a real player joined or left; never bots). `roomAssigned` carries `room` for player-made rooms only; the client then shows
+`roomClosed { message }`, `teamChanged { id, team }`, `roomNotice { name, joined }` (someone joined or left, bots too: they pass for players). `roomAssigned` carries `room` for player-made rooms only; the client then shows
 a waiting room and goes to the match on `gameStarted`.
 
 - Logged-in players stay connected in the lobby (`useLobbyConnection`); guests connect when needed.
@@ -173,7 +173,7 @@ shape) is the single most common way client and server silently stop talking to 
 | --------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------- | --------------------------------------------------------------------------- |
 | `requestMatchmaking`      | `{ username, mode }`; older pages send just the name                                                                             | `app/page.tsx`                              | `GameGateway.handleRequestMatchmaking`                                    |
 | `cancelMatchmaking`       | —                                                                                               | `app/page.tsx`                              | `GameGateway.handleCancelMatchmaking`                                     |
-| `updatePositionAndCamera` | `{ position, velocity, cameraDirection, roomId }` — **one object**, not positional args | `components/game-components/player/TPP.tsx` | `GameGateway.handleUpdatePositionAndCamera`                               |
+| `updatePositionAndCamera` | `{ position, velocity, cameraDirection, moving, roomId }` (`moving`: the player is steering) — **one object**, not positional args | `components/game-components/player/TPP.tsx` | `GameGateway.handleUpdatePositionAndCamera`                               |
 | `playerWalking`           | `{ userId }`                                                                                   | `player/TPP.tsx`                            | `GameGateway.handlePlayerWalking` (pure relay)                            |
 | `playerStopped`           | `{ userId }`                                                                                   | `player/TPP.tsx`                            | `GameGateway.handlePlayerStopped` (pure relay)                            |
 | `shoot`                   | `{ userId, shootObject: { rayOrigin, rayDirection, muzzleOrigin }, roomId }`                   | `player/Gun.tsx`                            | `GameGateway.handleShoot` → `CombatService.handleShoot`                |
@@ -209,6 +209,8 @@ shape) is the single most common way client and server silently stop talking to 
 | `potionsAdded` / `potionsRemoved` | `{ spots: [{ id, type, x, y, z, amount? }] }` / `{ spotIds }` (expired drops) | room | `lib/potions` |
 | `potionTaken` | `{ spotId, playerId, type }` | room | `lib/potions`, pickup sound |
 | `playerEffect` | `{ id, effect: speed\|poison\|invincible\|poisoned, durationMs }` (0 ends it) | room | `lib/potions` → `potions/PotionAura.tsx`, `potions/PotionStatus.tsx` |
+| `spawnShield` | `{ id, up }`: just spawned, can't be hurt (§5c-3) | room | `lib/status` → `status/SpawnBubble.tsx`, `potions/PotionStatus.tsx` |
+| `positionCorrection` | `{ position }`: the move they sent was refused (§5c-4) | that player only | `lib/teleport` → `player/TPP.tsx` |
 | `poisonTick` | `{ id, damage }`: poison just hurt them | room | `lib/poisonNumbers` → `potions/PoisonNumbers.tsx` |
 | `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a player's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
@@ -442,20 +444,46 @@ period of the same length, medians, a guest/account split, a public/player-made 
 `live` is the number of arenas open now, their players and the longest time so far, read from memory and never
 part of the averages.
 
+### 5c-3. The spawn shield
+
+Whoever spawns (joining, the start of a player-made room, every respawn, coming back in a new body; bots too) can't be
+hurt, pushed or poisoned until `SPAWN_SHIELD_MS` after their first own step, and without limit before it. Looking
+around, falling and being pushed is no step: the client says when the player steers (`moving`), and the server takes a
+move of more than `SPAWN_SHIELD_SLACK` for one regardless. Casting or slamming ends it at once, and bots don't aim at
+anyone under it. It lives in `Player.spawnShield`; `CombatService` grants it (`shieldSpawn`), starts its end
+(`notePlayerMoved`) and sends `spawnShield`. Numbers: `shared/spawnShield.ts`. Not to be confused with the shield
+players raise themselves (`shieldUp`), which it doesn't affect.
+
+### 5c-4. Movement checks
+
+Clients move themselves and report where they are. `MovementGuard` (`server/src/game/movement/movement.guard.ts`)
+refuses what the client's own movement can't do: more than the joystick's running speed (times the speed potion),
+rising higher above the last footing than a canopy jump, staying in the air too long, leaving the map. Knockback adds
+to what is allowed (`CombatService.onPush`), and a pause in the messages lets the moves saved up arrive at once. After a
+refusal the player stays where they last were and gets `positionCorrection`. When the server itself moves someone, it
+ignores what they sent before hearing of it. Everything set on `Player.position` from outside
+`MovementService.moveClient` counts as such a placement: always assign a new vector, never change the old one.
+**Changing how fast or high the client can move (`TPP.tsx`) means changing the numbers at the top of that file**; the
+load test's bots move like players and report every refused move.
+
 ---
 
-### 5f. Match replays
+### 5f. Replays
 
 `ReplaysService` (`server/src/stats/replays.service.ts`) wraps the socket.io adapter's `broadcast`, so it sees every
 event a room is sent and keeps those in `REPLAY_EVENTS`. `MovementService.move` reports positions, sampled every
-100 ms. Lines (format: `shared/replay.ts`) go through gzip to `replays/<matchId>.gz.part` every 2 s, renamed when the room
-is removed. Recording trouble drops the replay, never the match. **A new roomwide event that changes what players see
-must be added to `REPLAY_EVENTS` and handled in `client/lib/replay.ts`.** Raise `REPLAY_VERSION` if old files would
-play wrongly (e.g. a new terrain or tree layout: the viewer draws today's map).
+100 ms. Lines (format: `shared/replay.ts`) go through gzip to a `.gz.part` file every 2 s. An arena has no end, so
+every 5 minutes the recording is finished (renamed to `replays/<matchId>.<kind>.<startedAt>.gz`) and a new one begins with
+everything that is true at that moment (`GameGateway.replayStart`), so each can be played by itself. They are deleted
+after an hour, checked every minute, and the name and date of the file are all that is known about one. Nothing else may
+depend on recordings; lives have their own table (§5d-2). Recording trouble drops the piece, never the match. **A new
+roomwide event that changes what players see must be added to `REPLAY_EVENTS`, handled in `client/lib/replay.ts`, and, if
+it lasts, added to `replayStart` or `standingEvents`.** Raise `REPLAY_VERSION` if old files would play wrongly (e.g. a
+new terrain or tree layout: the viewer draws today's map).
 
-`GET /stats/replays/:matchId` (same key as `/stats`) sends the file as is. `client/components/replay/` plays it at
-`/stats/replay/<matchId>`: `ReplayEngine` owns the clock and feeds the stores and fireball code the live game uses;
-seeking rebuilds the state from the start.
+`GET /stats` lists them (`recordings`) and `GET /stats/replays/:id` (same key) sends the file as is.
+`client/components/replay/` plays it at `/stats/replay/<id>`: `ReplayEngine` owns the clock and feeds the stores and
+fireball code the live game uses; seeking rebuilds the state from the start.
 
 ---
 
@@ -531,9 +559,8 @@ bot-specific code anywhere in `client/`.
   store first.
 - **Arenas don't survive a restart.** Lives and visits are saved (§5d-2), but the arena, its bots and boxes are memory only:
   after a restart the client finds another one.
-- **Real player Y is client-authoritative.** `TerrainService`/terrain occlusion is only used for
-  bots and shot-occlusion math — a modified client could in principle report an off-terrain
-  position; there's no server-side rejection of impossible positions today.
+- **Real players' movement is checked, not simulated** (§5c-4). A modified client can still run at the joystick's
+  speed on a keyboard, walk through trees and rocks, and hang in the air for some seconds.
 - **No matchmaking skill/region logic.** `RoomsService.findAvailableRoom` returns the busiest arena with a free seat.
 - **Shot-diagnostics tooling exists but is disabled by default** (`CombatService`,
   `PhysicsService.describeOcclusion`) — a per-shot JSONL tracer, commented out because it costs a

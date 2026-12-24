@@ -45,7 +45,7 @@ import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { STOMP_COOLDOWN_MS, STOMP_MANA_COST } from '../../../../shared/stomp';
 import { climbStep, isInsideMap, MAP_HALF_EXTENT, SPAWN_WALL_MARGIN } from '../../../../shared/terrain';
 import { FIREBALL_COOLDOWN_MS, FIREBALL_SPEED, fireballLaunchDirection } from '../../../../shared/fireball';
-import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from '../players/players.types';
+import { type Player, PLAYER_HEIGHT, PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS, isSpawnShielded } from '../players/players.types';
 import {
   BOT_ID_PREFIX,
   BOT_TICK_MS,
@@ -332,6 +332,7 @@ export class BotsService implements OnModuleDestroy {
     this.combatService.updateTeamScores(roomId, server);
     server.to(roomId).emit('playerLeft', { id: botId });
     server.to(roomId).emit('playerDisconnected', botId, username);
+    server.to(roomId).emit('roomNotice', { name: username, joined: false });
   }
 
   stopRoom(roomId: string): void {
@@ -455,6 +456,9 @@ export class BotsService implements OnModuleDestroy {
       deaths: 0,
       isDead: false,
     });
+    // Bots come and go like players, to those who play with them.
+    server.to(roomId).emit('roomNotice', { name: bot.username, joined: true });
+    this.combatService.shieldSpawn(roomId, bot, server);
   }
 
   private rollSlamTraits(): Pick<BotState, 'heightKeenness' | 'slamAimError' | 'slamHangTicks' | 'slamMiss'> {
@@ -514,7 +518,8 @@ export class BotsService implements OnModuleDestroy {
 
     for (const [botId, bot] of bots) {
       if (bot.isDead) continue; // killed by another bot's turn just now
-      const enemies = entities.filter(([, p]) => !sameTeam(bot.team, p.team));
+      // Shooting at someone who can't be hurt yet is a waste.
+      const enemies = entities.filter(([, p]) => !sameTeam(bot.team, p.team) && !isSpawnShielded(p));
       this.tickBot(roomId, botId, bot, enemies, cluster, server);
     }
   }
@@ -775,7 +780,7 @@ export class BotsService implements OnModuleDestroy {
     );
     if (shieldFacing) cameraDirection = shieldFacing;
 
-    this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+    this.walk(server, roomId, bot, newPosition, velocity, cameraDirection);
 
     // Human-like reaction time before the first shot of an engagement, then
     // a tight per-bot cooldown between subsequent shots — every tick once
@@ -1149,7 +1154,14 @@ export class BotsService implements OnModuleDestroy {
       }
     }
 
-    this.movementService.move(server, roomId, { id: botId, username: bot.username }, newPosition, velocity, cameraDirection);
+    this.walk(server, roomId, bot, newPosition, velocity, cameraDirection);
+  }
+
+  /** A move the bot makes itself, as opposed to falling or being pushed. */
+  private walk(server: Server, roomId: string, bot: Player, position: Vector3, velocity: Vector3, look: Vector3): void {
+    const moving = position.x !== bot.position.x || position.z !== bot.position.z;
+    this.movementService.move(server, roomId, { id: bot.playerId, username: bot.username }, position, velocity, look);
+    this.combatService.notePlayerMoved(bot, moving);
   }
 
   /** The nearest living enemy (player or bot) to `from`, whatever it is looking at, or null. */

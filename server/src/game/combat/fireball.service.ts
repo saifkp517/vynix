@@ -158,6 +158,7 @@ export class FireballService implements OnModuleDestroy {
       return null;
     }
     this.lastCastAt.set(caster.id, now);
+    this.combatService.noteAttack(request.roomId, caster.id, server);
     this.server = server;
 
     const rtt = caster.rttMs ?? FIREBALL_DEFAULT_RTT_MS;

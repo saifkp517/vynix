@@ -42,15 +42,15 @@ export interface Replay {
 
 export class ReplayError extends Error {}
 
-export async function fetchReplay(key: string, matchId: string, signal: AbortSignal): Promise<Replay> {
+export async function fetchReplay(key: string, id: string, signal: AbortSignal): Promise<Replay> {
   let res: Response;
   let text: string;
   try {
-    res = await fetchOperator(`/stats/replays/${encodeURIComponent(matchId)}`, key, signal);
+    res = await fetchOperator(`/stats/replays/${encodeURIComponent(id)}`, key, signal);
     text = await res.text();
   } catch (err) {
     if (err instanceof StatsError && err.status === 404) {
-      throw new ReplayError("There is no replay of this match. Replays are deleted after 30 days, or sooner if they need the space.");
+      throw new ReplayError("There is no such replay. Replays are deleted after an hour, or sooner if they need the space.");
     }
     if (err instanceof StatsError && err.kind === "bad_key") {
       throw new ReplayError("The saved stats key was not accepted. Open the stats page and enter it again.");
@@ -179,6 +179,7 @@ export interface MatchState {
   kills: Kill[];
   levels: Record<string, StreakLevel>;
   healing: Record<string, true>;
+  shielded: Record<string, true>;
   kingId: string | null;
   /** Null unless the match was played in teams. */
   teamScores: TeamScores | null;
@@ -190,7 +191,7 @@ export interface MatchState {
 }
 
 export const emptyState = (): MatchState => ({
-  players: {}, kills: [], levels: {}, healing: {}, kingId: null, teamScores: null, orbs: {}, spots: [], effects: {},
+  players: {}, kills: [], levels: {}, healing: {}, shielded: {}, kingId: null, teamScores: null, orbs: {}, spots: [], effects: {},
 });
 
 const newPlayer = (): PlayerState => ({
@@ -207,13 +208,15 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
     case "playerJoined":
       s.players[p.id] = {
         ...newPlayer(), health: p.health ?? 100, role: p.role, team: p.team,
-        // Someone coming back after dropping out has these already.
+        // Someone here when the recording began, or back after dropping out, has these already.
+        dead: !!p.isDead,
         kills: p.kills ?? 0, deaths: p.deaths ?? 0, assists: p.assists ?? 0, score: p.score ?? 0,
       };
       break;
     case "playerLeft":
       edit(p.id, () => ({ present: false }));
       delete s.healing[p.id];
+      delete s.shielded[p.id];
       if (s.kingId === p.id) s.kingId = null;
       break;
     case "playerDead":
@@ -241,6 +244,10 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
     case "playerRegen":
       if (p.on) s.healing[p.id] = true;
       else delete s.healing[p.id];
+      break;
+    case "spawnShield":
+      if (p.up) s.shielded[p.id] = true;
+      else delete s.shielded[p.id];
       break;
     case "playerLevel":
       s.levels[p.id] = p.level;

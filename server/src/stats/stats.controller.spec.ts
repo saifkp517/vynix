@@ -32,9 +32,9 @@ describe('StatsController access', () => {
 
   beforeEach(() => {
     process.env.STATS_KEY = KEY;
-    summary = jest.fn().mockReturnValue({ ok: true, recent: [{ matchId: 'a' }, { matchId: 'b' }] });
+    summary = jest.fn().mockReturnValue({ ok: true, recent: [] });
     controller = new StatsController({ summary } as unknown as StatsService, {
-      has: (id: string) => id === 'a',
+      list: () => [{ id: 'a' }],
       open: () => null,
     } as unknown as ReplaysService);
   });
@@ -46,7 +46,8 @@ describe('StatsController access', () => {
   it('answers the right key', () => {
     expect(call(`Bearer ${KEY}`, '1.1.1.1', '7d')).toEqual({
       ok: true,
-      recent: [{ matchId: 'a', hasReplay: true }, { matchId: 'b', hasReplay: false }],
+      recent: [],
+      recordings: [{ id: 'a' }],
     });
     expect(summary).toHaveBeenCalledWith('7d');
   });

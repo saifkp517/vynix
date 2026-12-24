@@ -31,7 +31,7 @@ function harness() {
     setPlayerInRoom: (p: Player) => void (store[p.playerId] = p),
     deletePlayer: (_r: string, id: string) => void delete store[id],
   };
-  const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn(), updateTeamScores: jest.fn() };
+  const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn(), updateTeamScores: jest.fn(), shieldSpawn: jest.fn() };
   const physics = {
     getRespawnPosition: () => new Vector3(),
     getSpawnPosition: () => new Vector3(),
