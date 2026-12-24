@@ -387,14 +387,33 @@ replays from then still carry `role`, and draw the stomper's band.)
 RoomsService.scheduleEnd's setTimeout fires (match length after the start; quick matches: 10 min)
   onExpiry callback (set up in GameGateway.startMatch):
     BotsService.stopRoom, CombatService.stopRegen
-    save each logged-in player's result to SQLite (AccountsService.saveMatchResult)
+    save everyone's visit and current life to SQLite
     emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
   RoomsService.removeRoom(roomId) — forgets the room and its players
 ```
 
-Results are also saved, marked unfinished, when a logged-in player leaves early or when the startup sweep
-finds players left over from a restart. Guests' and bots' scores are not saved. `RoomsService.scheduleEnd` is an in-process `setTimeout`, not a persisted
+`RoomsService.scheduleEnd` is an in-process `setTimeout`, not a persisted
 job; a restart forgets it entirely (see §9, known gaps).
+
+### 5d-2. Lives and visits
+
+A **life** runs from a spawn to a death, or to the end of the visit. `Player.score` and `lifeKills` are its own, like the
+level, health stack and crown, and are gone with it; `kills`, `deaths`, `assists` and `bestLife` last the visit.
+
+- `CombatService.kill` ends the victim's life. An attack carries the life it was made in (`ShooterIdentity.life`): if that is
+  over when it kills, the kill only adds to the visit's totals.
+- The crown goes to the best current life with a kill in it. A team's score is the sum of its members' current
+  lives, bots and players in their return window included.
+- `LivesService` (`server/src/accounts/lives.service.ts`) keeps two tables, for real players only:
+
+| Table | One row per | Holds |
+| --- | --- | --- |
+| `visits` | stay in an arena | account (NULL for guests), arena (`matchId`), start, end, kills, deaths, assists, best life |
+| `lives` | life | visit, mode, player-made room or not, start, end, score, kills, how it ended: killed by a `player` or `bot`, `left`, `timed out`, `server stopped` |
+
+- Saved when it ends. Running ones are also saved every 15 s in one transaction (`GameGateway.checkpoint`) and on
+  shutdown; what a crash leaves running is closed as `server stopped` on the next start, as of its last checkpoint.
+- Guests' rows have no name and are deleted after 90 days. `match_results` holds matches from before this.
 
 ### 5e. Match stats (operator dashboard)
 

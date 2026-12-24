@@ -40,23 +40,6 @@ describe('AccountsService', () => {
     expect(accounts.isRegistered(' merlin ')).toBe(true);
   });
 
-  it('saves a match result once, and keeps the finished one', async () => {
-    const { account } = await accounts.signup('Merlin', 'test-password');
-    const result = {
-      matchId: 'r1', playerId: 's1', accountId: account.id,
-      kills: 3, deaths: 1, assists: 2, score: 400, finished: true,
-    };
-    accounts.saveMatchResults([{ ...result, kills: 2, finished: false }]); // a checkpoint
-    accounts.saveMatchResults([result]);
-    accounts.saveMatchResults([{ ...result, score: 1, finished: false }]);
-    accounts.saveMatchResults([{ ...result, matchId: 'r2', finished: false }]);
-    const saved = accounts.matchResultsFor(account.id);
-    expect(saved).toHaveLength(2);
-    expect(saved.find((r) => r.matchId === 'r1')).toMatchObject({
-      kills: 3, deaths: 1, assists: 2, score: 400, finished: 1,
-    });
-  });
-
   it('expires sessions after 30 days', async () => {
     const { token } = await accounts.signup('Merlin', 'test-password');
     jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 24 * 60 * 60_000);

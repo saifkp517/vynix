@@ -2,6 +2,11 @@
 // Written by useArenaSocket and TPP; read by GameInfo.
 import { create } from 'zustand';
 
+export interface LifeResult {
+    score: number;
+    best: number;
+}
+
 interface GameInfoStateType {
     roomId: string | null;
     userid: string | null;
@@ -24,6 +29,10 @@ interface GameInfoStateType {
     setHealth: (health: number) => void;
     killerName: string | null;
     setKillerName: (killerName: string | null) => void;
+
+    // The life that just ended, and the best of this visit with it.
+    lastLife: LifeResult | null;
+    setLastLife: (lastLife: LifeResult | null) => void;
 
     // Bumped on every 'hit' the local player takes, alongside health. GameInfo
     // watches this to spawn its screen-flash effect — a plain trigger ref
@@ -48,6 +57,8 @@ export const useGameInfoStore = create<GameInfoStateType>((set) => ({
   setHealth: (health) => set({ health }),
   killerName: null,
   setKillerName: (killerName) => set({ killerName }),
+  lastLife: null,
+  setLastLife: (lastLife) => set({ lastLife }),
 
   hitSeq: 0,
   lastHitRayOrigin: null,

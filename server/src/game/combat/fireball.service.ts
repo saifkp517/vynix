@@ -171,7 +171,7 @@ export class FireballService implements OnModuleDestroy {
       id,
       clientId: typeof request.clientId === 'string' ? request.clientId.slice(0, 40) : null,
       roomId: request.roomId,
-      caster: { id: caster.id, username: caster.username, isBot: caster.isBot, rttMs: caster.rttMs, team: player.team },
+      caster: { id: caster.id, username: caster.username, isBot: caster.isBot, rttMs: caster.rttMs, team: player.team, life: player.life },
       origin,
       v0: direction.clone().multiplyScalar(FIREBALL_SPEED),
       startedAt: now,

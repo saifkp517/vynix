@@ -56,6 +56,10 @@ export class VisitsService {
     return { visit, resumeToken };
   }
 
+  get(id: string): Visit | null {
+    return this.visits.get(id) ?? null;
+  }
+
   /** The visit this connection is playing. */
   playedBy(socket: PlayerSocket): Visit | null {
     const visit = socket.data.playerId ? this.visits.get(socket.data.playerId) : undefined;

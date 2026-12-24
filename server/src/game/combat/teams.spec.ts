@@ -133,7 +133,7 @@ describe('team points', () => {
     expect(h.store.enemy.isDead).toBe(true);
   };
 
-  it('adds kills and assists, and keeps them when the player leaves', async () => {
+  it('are what its members have in their current lives', async () => {
     const h = harness();
     h.join('me', 0, 'blue');
     h.join('helper', 3, 'blue');
@@ -146,9 +146,19 @@ describe('team points', () => {
     expect(scores.orange).toBe(0);
     expect(h.events('teamScores', room).at(-1)).toEqual(scores);
 
-    h.combat.forgetPlayer('me');
-    delete h.store.me;
+    // Someone who dropped but may return still counts; a death takes the points away.
+    h.store.helper.bodyGone = true;
     expect(h.combat.teamScoresOf(room)).toEqual(scores);
+    h.store.enemy.isDead = false;
+    h.store.enemy.health = 100;
+    h.store.me.health = 1;
+    h.stomps.stomp(room, { id: 'enemy', username: 'enemy' }, h.server);
+    expect(h.store.me.isDead).toBe(true);
+    expect(h.events('teamScores', room).at(-1)).toEqual({ blue: POINTS.assist, orange: h.store.enemy.score });
+
+    delete h.store.helper;
+    h.combat.updateTeamScores(room, h.server);
+    expect(h.events('teamScores', room).at(-1).blue).toBe(0);
 
     h.combat.stopRoom(room);
     expect(h.combat.teamScoresOf(room)).toBeUndefined();

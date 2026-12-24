@@ -74,23 +74,22 @@ export const login = (username: string, password: string) =>
 export const logout = () => request<null>("POST", "logout");
 export const fetchMe = () => request<{ account: Account }>("GET", "me");
 
-/** One saved match. Kills and so on are added up if it was left and rejoined. */
-export interface MatchRecord {
-  matchId: string;
+/** One visit to an arena, or a match from when those had an end. */
+export interface VisitRecord {
+  id: string;
   kills: number;
   deaths: number;
   assists: number;
+  /** Of the best life; an old match's is for all of it. */
   score: number;
-  /** 0 if the player left before time ran out. */
-  finished: number;
   endedAt: number;
 }
 
 export interface MyStats {
-  /** Over every match, not only the `recent` ones. */
-  totals: { matches: number; kills: number; deaths: number; assists: number; bestScore: number };
+  /** Over every visit, not only the `recent` ones. */
+  totals: { visits: number; kills: number; deaths: number; assists: number; bestLife: number };
   /** Newest first, at most 50. */
-  recent: MatchRecord[];
+  recent: VisitRecord[];
 }
 
 export const fetchMyStats = () => request<MyStats>("GET", "me/stats");

@@ -6,6 +6,7 @@ import { Vector3 } from 'three';
 jest.mock('uuid', () => ({ v4: () => jest.requireActual<typeof import('node:crypto')>('node:crypto').randomUUID() }));
 
 import { AccountsService } from '../../accounts/accounts.service';
+import { LivesService } from '../../accounts/lives.service';
 import { FriendsService } from '../../accounts/friends.service';
 import { ReplaysService } from '../../stats/replays.service';
 import { StatsService } from '../../stats/stats.service';
@@ -131,9 +132,10 @@ export function arena() {
   const presence = new PresenceService(friends);
   const stats = new StatsService(accounts);
   const visits = new VisitsService();
+  const lives = new LivesService(accounts);
   const gateway = new GameGateway(
     new SocketStateService(), new MatchmakingService(players, physics), rooms, players, movement, combat, fireballs, stomps,
-    potions, mana, physics, bots, accounts, presence, stats, replays, visits,
+    potions, mana, physics, bots, accounts, presence, stats, replays, visits, lives,
   );
   const lobby = new RoomsGateway(rooms, players, friends, gateway);
   const server = new FakeServer();
@@ -186,7 +188,7 @@ export function arena() {
     accounts.onApplicationShutdown();
   };
   return {
-    accounts, players, rooms, physics, mana, potions, combat, movement, fireballs, stomps, bots, stats, visits, gateway, lobby,
+    accounts, players, rooms, physics, mana, potions, combat, movement, fireballs, stomps, bots, stats, visits, lives, gateway, lobby,
     server, connect, real, drop, findMatch, resume, enter, playerOf, kill, close,
   };
 }

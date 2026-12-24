@@ -329,6 +329,7 @@ export class BotsService implements OnModuleDestroy {
     this.potionsService.forgetPlayer(botId, server);
     this.manaService.forgetPlayer(botId);
     this.playersService.deletePlayer(roomId, botId);
+    this.combatService.updateTeamScores(roomId, server);
     server.to(roomId).emit('playerLeft', { id: botId });
     server.to(roomId).emit('playerDisconnected', botId, username);
   }

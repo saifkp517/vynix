@@ -16,19 +16,6 @@ export interface Account {
   username: string;
 }
 
-export interface MatchResult {
-  /** RoomMeta.matchId, not the room number: numbers are reused. */
-  matchId: string;
-  playerId: string;
-  accountId: number;
-  kills: number;
-  deaths: number;
-  assists: number;
-  score: number;
-  /** False if the player left, or the server restarted, before time ran out. */
-  finished: boolean;
-}
-
 const SESSION_MS = 30 * 24 * 60 * 60_000;
 
 // 16 MB per hash. Hashes run one at a time (see `hash`), because the VPS caps
@@ -41,7 +28,7 @@ const hashToken = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 
 /**
- * Permanent accounts, login sessions and match results, in one SQLite file. Match state stays
+ * Permanent accounts, login sessions and past match results, in one SQLite file. Match state stays
  * in memory; the only link is `accountId` on a player's record.
  */
 @Injectable()
@@ -82,6 +69,7 @@ export class AccountsService implements OnApplicationShutdown {
           account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
           expires_at INTEGER NOT NULL
         );
+        -- Timed matches from before arenas; nothing is added any more (see LivesService).
         -- One row per stay in a match: someone who leaves and rejoins the same
         -- room gets two, so count matches with COUNT(DISTINCT match_id).
         CREATE TABLE IF NOT EXISTS match_results (
@@ -114,7 +102,7 @@ export class AccountsService implements OnApplicationShutdown {
     }
   }
 
-  // Not onModuleDestroy: the gateway still saves the running matches after that.
+  // Not onModuleDestroy: the gateway still saves the current lives after that.
   onApplicationShutdown() {
     this.db?.close();
   }
@@ -192,69 +180,34 @@ export class AccountsService implements OnApplicationShutdown {
   }
 
   /**
-   * Saves players' results, all or none. Running matches are saved this way every
-   * few seconds, each time over the last, until a finished one: everyone
-   * disconnects right after game over, which must not change it again.
-   * Never throws, so a database problem can't stop a match from ending.
+   * An account's visits to arenas and, from before there were any, its matches:
+   * newest first. A visit's `score` is that of its best life.
    */
-  saveMatchResults(results: MatchResult[]): void {
-    if (!this.db || !results.length) return;
-    try {
-      const save = this.db.prepare(
-        `INSERT INTO match_results
-           (match_id, socket_id, account_id, kills, deaths, assists, score, finished, ended_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (match_id, socket_id) DO UPDATE SET
-           kills = excluded.kills, deaths = excluded.deaths, assists = excluded.assists,
-           score = excluded.score, finished = excluded.finished, ended_at = excluded.ended_at
-         WHERE finished = 0`,
-      );
-      this.db.exec('BEGIN');
-      try {
-        for (const r of results) {
-          save.run(
-            r.matchId, r.playerId, r.accountId, r.kills, r.deaths, r.assists, r.score,
-            r.finished ? 1 : 0, Date.now(),
-          );
-        }
-        this.db.exec('COMMIT');
-      } catch (err) {
-        this.db.exec('ROLLBACK');
-        throw err;
-      }
-    } catch (err) {
-      this.logger.error(`Could not save match results: ${String(err)}`);
-    }
-  }
-
-  /**
-   * An account's matches, newest first. One that was left and rejoined has
-   * several rows (see the table), added up here into one.
-   */
-  matchResultsFor(accountId: number, limit = 50) {
+  visitsOf(accountId: number, limit = 50) {
     return this.store
       .prepare(
-        `SELECT match_id AS matchId, SUM(kills) AS kills, SUM(deaths) AS deaths,
-                SUM(assists) AS assists, SUM(score) AS score,
-                MAX(finished) AS finished, MAX(ended_at) AS endedAt
-         FROM match_results WHERE account_id = ?
-         GROUP BY match_id ORDER BY endedAt DESC LIMIT ?`,
+        `SELECT id, kills, deaths, assists, best_life AS score, ended_at AS endedAt FROM visits WHERE account_id = :me
+         UNION ALL
+         -- One that was left and rejoined has several rows (see the table).
+         SELECT match_id, SUM(kills), SUM(deaths), SUM(assists), SUM(score), MAX(ended_at)
+         FROM match_results WHERE account_id = :me GROUP BY match_id
+         ORDER BY endedAt DESC LIMIT :limit`,
       )
-      .all(accountId, limit);
+      .all({ me: accountId, limit });
   }
 
-  /** Totals over every match an account has played, however many are listed. */
-  matchTotalsFor(accountId: number) {
+  /** Totals over everything an account has played, however many visits are listed. */
+  totalsOf(accountId: number) {
     return this.store
       .prepare(
-        `SELECT COUNT(*) AS matches,
-                COALESCE(SUM(kills), 0) AS kills, COALESCE(SUM(deaths), 0) AS deaths,
-                COALESCE(SUM(assists), 0) AS assists, COALESCE(MAX(score), 0) AS bestScore
-         FROM (SELECT SUM(kills) AS kills, SUM(deaths) AS deaths,
-                      SUM(assists) AS assists, SUM(score) AS score
-               FROM match_results WHERE account_id = ? GROUP BY match_id)`,
+        `SELECT COUNT(*) AS visits, COALESCE(SUM(kills), 0) AS kills, COALESCE(SUM(deaths), 0) AS deaths,
+                COALESCE(SUM(assists), 0) AS assists,
+                (SELECT COALESCE(MAX(best_life), 0) FROM visits WHERE account_id = :me) AS bestLife
+         FROM (SELECT kills, deaths, assists FROM visits WHERE account_id = :me
+               UNION ALL
+               SELECT SUM(kills), SUM(deaths), SUM(assists) FROM match_results WHERE account_id = :me GROUP BY match_id)`,
       )
-      .get(accountId);
+      .get({ me: accountId });
   }
 
   private startSession(account: Account) {

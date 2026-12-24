@@ -224,8 +224,8 @@ describe('going away and coming back', () => {
 
   it('the crown passes on with the body, and comes back with the player', async () => {
     const { guest, other, roomId, id, player, token } = await playing();
-    player.kills = 1;
-    Object.assign(w.playerOf(other.playerId)!, { kills: 1, score: 100 });
+    player.lifeKills = 1;
+    Object.assign(w.playerOf(other.playerId)!, { lifeKills: 1, score: 100 });
     w.combat.updateKing(roomId, w.server as never);
     expect(w.combat.kingOf(roomId)).toEqual({ id });
     w.drop(guest);

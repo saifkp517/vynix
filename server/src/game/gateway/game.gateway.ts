@@ -16,7 +16,7 @@ import { Server } from 'socket.io';
 import { Vector3 } from 'three';
 import { randomUUID } from 'node:crypto';
 
-import { AccountsService, type MatchResult } from '../../accounts/accounts.service';
+import { AccountsService } from '../../accounts/accounts.service';
 import { gatewayOptions } from './gateway-options';
 import { SocketStateService } from '../socket-state/socket-state.service';
 import { MatchmakingService } from '../matchmaking/matchmaking.service';
@@ -31,6 +31,7 @@ import { BotsService } from '../bots/bots.service';
 import { type Player, type PlayerSocket } from '../players/players.types';
 import { LEAVE_COMBAT_WINDOW_MS, VISIT_KEPT_MS } from '../visits/visits.constants';
 import { type Visit, VisitsService } from '../visits/visits.service';
+import { type LifeEnd, type LifeRow, LivesService, type VisitRow } from '../../accounts/lives.service';
 import { PresenceService } from '../social/presence.service';
 import { StatsService, type StatSocket } from '../../stats/stats.service';
 import { ReplaysService } from '../../stats/replays.service';
@@ -71,6 +72,7 @@ export interface VisitResumed {
     respawnMs: number;
     killerId?: string;
     killerName?: string;
+    lastLife?: { score: number; best: number };
 }
 
 /** A player as the others may see them. */
@@ -130,6 +132,7 @@ export class GameGateway
         private readonly stats: StatsService,
         private readonly replays: ReplaysService,
         private readonly visits: VisitsService,
+        private readonly lives: LivesService,
     ) {}
 
     // Rooms whose match is running. Until then moves, casts and shields are ignored.
@@ -141,19 +144,47 @@ export class GameGateway
         setInterval(() => this.sendRadars(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
+        this.combatService.onLifeEnded((roomId, player, by) => this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]));
         setInterval(() => this.checkpoint(), CHECKPOINT_MS).unref();
     }
 
-    /** Saves every logged-in player's result so far, so a crash loses at most CHECKPOINT_MS of it. */
-    private checkpoint(): void {
-        const results = [...this.started].flatMap((roomId) => {
+    /** Saves every current life and visit so far, so a crash loses at most CHECKPOINT_MS of them. */
+    private checkpoint(ending: LifeEnd | null = null): void {
+        this.saveLives(
+            [...this.started].flatMap((roomId) =>
+                Object.values(this.playersService.getEveryoneInRoom(roomId)).map(
+                    (player): [string, Player, LifeEnd | null] => [roomId, player, ending],
+                ),
+            ),
+            !!ending,
+        );
+    }
+
+    /**
+     * Saves real players' visits and the life each is in, over what was saved
+     * before. `ending`: how that life is ending now, null if it goes on.
+     */
+    private saveLives(of: [roomId: string, player: Player, ending: LifeEnd | null][], visitEnds = false): void {
+        const visits: VisitRow[] = [];
+        const lives: LifeRow[] = [];
+        for (const [roomId, player, ending] of of) {
             const meta = this.roomsService.getMeta(roomId);
-            if (!meta) return [];
-            return Object.values(this.playersService.getEveryoneInRoom(roomId)).flatMap((player) =>
-                this.resultOf(meta.matchId, player, false),
-            );
-        });
-        this.accountsService.saveMatchResults(results);
+            const visit = this.visits.get(player.playerId);
+            if (!meta?.startTime || !visit) continue; // a bot, or still in a waiting room
+            visits.push({
+                id: visit.id, accountId: visit.accountId, arena: meta.matchId, startedAt: Math.max(visit.joinedAt, meta.startTime),
+                kills: player.kills, deaths: player.deaths, assists: player.assists ?? 0,
+                bestLife: Math.max(player.bestLife ?? 0, player.score ?? 0), ended: visitEnds,
+            });
+            // Between a death and the respawn there is no life; the last one was saved as it ended.
+            if (player.isDead && ending !== 'player' && ending !== 'bot') continue;
+            lives.push({
+                visitId: visit.id, life: player.life, mode: meta.mode, custom: meta.kind === 'custom',
+                startedAt: Math.max(player.lifeStartedAt ?? 0, meta.startTime), endedAt: Date.now(),
+                score: player.score ?? 0, kills: player.lifeKills ?? 0, howEnded: ending,
+            });
+        }
+        this.lives.save(visits, lives);
     }
 
     /**
@@ -161,7 +192,7 @@ export class GameGateway
      * running and tells the players. Quick, because systemd won't wait for ever.
      */
     beforeApplicationShutdown(): void {
-        this.checkpoint();
+        this.checkpoint('server stopped');
         for (const roomId of this.started) this.stats.matchEnded(roomId);
         this.server.emit('serverRestarting');
     }
@@ -471,25 +502,11 @@ export class GameGateway
         return null;
     }
 
-    /** A player's match stats, to save to their account. Guests and bots have none. */
-    private resultOf(matchId: string, player: Player | null, finished: boolean): MatchResult[] {
-        if (!player?.accountId) return [];
-        return [{
-            matchId,
-            playerId: player.playerId,
-            accountId: player.accountId,
-            kills: player.kills,
-            deaths: player.deaths,
-            assists: player.assists ?? 0,
-            score: player.score ?? 0,
-            finished,
-        }];
-    }
-
     /** Starts the match clock and everything that ticks during a match. Call inside `exclusive`. */
     startMatch(roomId: string, durationMs: number): void {
         const startTime = Date.now();
         this.roomsService.setRoomStart(roomId, startTime, durationMs);
+        for (const player of Object.values(this.playersService.getEveryoneInRoom(roomId))) player.lifeStartedAt = startTime;
         const inTeams = this.roomsService.getMeta(roomId)?.mode === 'teams';
         if (inTeams) this.placeTeams(roomId);
         // Before anything below sends its first event.
@@ -513,9 +530,8 @@ export class GameGateway
 
         this.roomsService.scheduleEnd(roomId, () => {
             this.stats.timeIsUp(roomId);
-            const meta = this.roomsService.getMeta(roomId);
             const players = Object.values(this.playersService.getEveryoneInRoom(roomId));
-            if (meta) this.accountsService.saveMatchResults(players.flatMap((p) => this.resultOf(meta.matchId, p, true)));
+            this.saveLives(players.map((p) => [roomId, p, 'left']), true);
             // With the final totals: the client disconnects right after this.
             this.server.to(roomId).emit('gameOver', { teamScores: this.combatService.teamScoresOf(roomId) });
         }, durationMs);
@@ -629,7 +645,7 @@ export class GameGateway
         this.visits.goAway(
             visit,
             () => this.removeBody(visit, player),
-            () => this.endVisit(visit),
+            () => this.endVisit(visit, 'timed out'),
         );
         this.presence.statusChanged(visit.accountId);
     }
@@ -701,6 +717,7 @@ export class GameGateway
             respawnMs: player.isDead ? this.combatService.respawnsInMs(player) : 0,
             killerId: player.killedBy?.id,
             killerName: player.killedBy?.name,
+            lastLife: player.isDead ? player.lastLife : undefined,
         };
         socket.emit('visitResumed', resumed);
         this.sendRoomState(socket, visit, player.position);
@@ -764,23 +781,22 @@ export class GameGateway
     }
 
     /**
-     * Ends a visit: saves a running match's result, tells the others, hands over
+     * Ends a visit: saves it and the life it was in, tells the others, hands over
      * the host role, and removes the room when no real players are left.
      */
-    private endVisit(visit: Visit): void {
+    private endVisit(visit: Visit, why: LifeEnd = 'left'): void {
         const { roomId, id } = visit;
         const { socket } = visit;
-        if (!this.visits.end(visit)) return;
+        if (this.visits.get(id) !== visit) return;
+        const meta = this.roomsService.getMeta(roomId);
+        const player = this.playersService.getPlayerFromRoom(roomId, id);
+        if (player) this.saveLives([[roomId, player, why]], true);
+        this.visits.end(visit);
         this.stats.playerLeft(roomId, id);
         if (socket) this.detach(socket);
         this.forgetInMatch(id);
-
-        const meta = this.roomsService.getMeta(roomId);
-        const player = this.playersService.getPlayerFromRoom(roomId, id);
-        if (meta?.startTime) {
-            this.accountsService.saveMatchResults(this.resultOf(meta.matchId, player, false));
-        }
         this.playersService.deletePlayer(roomId, id);
+        this.combatService.updateTeamScores(roomId, this.server);
         if (!player?.bodyGone) {
             this.server.to(roomId).emit('playerLeft', { id });
             // Match pages listen for this one.

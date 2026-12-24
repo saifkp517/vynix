@@ -82,6 +82,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
     // calls socket.on any more.
     const healthInfo = useGameInfoStore((s) => s.health);
     const killerName = useGameInfoStore((s) => s.killerName);
+    const lastLife = useGameInfoStore((s) => s.lastLife);
     const shieldUp = useGameInfoStore((s) => s.shieldUp);
     const mana = useManaStore((s) => s.mana);
     const canSlam = useCanAfford(STOMP_MANA_COST);
@@ -409,6 +410,15 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
               <h1 className="text-white text-sm font-light tracking-wide">
                 Eliminated{killerName ? <span className="text-white/60"> by {killerName}</span> : null}
               </h1>
+              {lastLife && (
+                <p className="text-sm tabular-nums text-white/60">
+                  This life <span className="font-semibold text-white">{lastLife.score}</span>
+                  {' · '}
+                  {lastLife.score > 0 && lastLife.score >= lastLife.best
+                    ? <span className="font-semibold text-amber-300">your best</span>
+                    : <>best <span className="font-semibold text-white">{lastLife.best}</span></>}
+                </p>
+              )}
             </div>
           </div>
         )}

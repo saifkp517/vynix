@@ -79,8 +79,8 @@ export class AccountsController {
   myStats(@Headers('authorization') header?: string) {
     const { id } = this.me(header).account;
     return {
-      totals: this.accounts.matchTotalsFor(id),
-      recent: this.accounts.matchResultsFor(id),
+      totals: this.accounts.totalsOf(id),
+      recent: this.accounts.visitsOf(id),
     };
   }
 

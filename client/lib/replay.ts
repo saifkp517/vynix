@@ -205,7 +205,11 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
   };
   switch (name) {
     case "playerJoined":
-      s.players[p.id] = { ...newPlayer(), health: p.health ?? 100, role: p.role, team: p.team };
+      s.players[p.id] = {
+        ...newPlayer(), health: p.health ?? 100, role: p.role, team: p.team,
+        // Someone coming back after dropping out has these already.
+        kills: p.kills ?? 0, deaths: p.deaths ?? 0, assists: p.assists ?? 0, score: p.score ?? 0,
+      };
       break;
     case "playerLeft":
       edit(p.id, () => ({ present: false }));
@@ -213,7 +217,7 @@ export function applyEvent(s: MatchState, { t, name, payload: p }: TimedEvent, w
       if (s.kingId === p.id) s.kingId = null;
       break;
     case "playerDead":
-      edit(p.victimId, (v) => ({ dead: true, burst: watched, shield: false, health: 0, deaths: v.deaths + 1 }));
+      edit(p.victimId, (v) => ({ dead: true, burst: watched, shield: false, health: 0, deaths: v.deaths + 1, score: 0 }));
       edit(p.killerId, (k) => ({ kills: k.kills + 1, score: p.killerScore ?? k.score }));
       for (const a of p.assisters ?? []) edit(a.id, () => ({ assists: a.assists, score: a.score }));
       delete s.healing[p.victimId];

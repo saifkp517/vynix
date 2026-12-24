@@ -36,7 +36,7 @@ import { rememberRun } from '@/lib/run';
 import { requestTeleport } from '@/lib/teleport';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
-import { useGameInfoStore } from '@/hooks/useGameInfoStore';
+import { useGameInfoStore, type LifeResult } from '@/hooks/useGameInfoStore';
 import { stopAllSounds } from '@/lib/sound';
 import { queueStomp, type StompedPayload } from '@/lib/stomps';
 import {
@@ -131,6 +131,8 @@ interface VisitResumed {
   respawnMs: number;
   killerId?: string;
   killerName?: string;
+  /** While dead: how the life went. */
+  lastLife?: LifeResult;
 }
 
 /** Mana and status belong to one match: clear them when it ends or the page unmounts. */
@@ -241,7 +243,9 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       isPlayerDeadRef.current = false;
       killerIdRef.current = null;
     };
-    const handleYouDied = () => {
+    const handleYouDied = (life?: LifeResult) => {
+      useGameInfoStore.getState().setLastLife(life?.score === undefined ? null : life); // the tutorial sends none
+      if (life?.best !== undefined) useRoomStore.getState().updatePlayer(me(), { bestLife: life.best });
       isPlayerDeadRef.current = true;
       onLocalDeathRef.current?.();
       clearTimeout(respawnFallback);
@@ -265,6 +269,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       clearTimeout(respawnFallback);
       isPlayerDeadRef.current = own.isDead;
       killerIdRef.current = own.isDead ? (own.killerId ?? null) : null;
+      useGameInfoStore.getState().setLastLife(own.lastLife ?? null);
       if (own.isDead) {
         respawnFallback = setTimeout(comeBack, own.respawnMs + RESPAWN_TIMEOUT);
       } else {
@@ -317,7 +322,8 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
         ...(killerScore !== undefined && { score: killerScore }),
       });
       for (const a of assisters) room.updatePlayer(a.id, { score: a.score, assists: a.assists });
-      room.updatePlayer(victimId, { deaths: (room.getPlayer(victimId)?.deaths || 0) + 1 });
+      // The score was that life's.
+      room.updatePlayer(victimId, { deaths: (room.getPlayer(victimId)?.deaths || 0) + 1, score: 0 });
       room.addKillFeedItem({
         id: `${killerName}-${victimName}-${Date.now()}`,
         killerId,
@@ -720,7 +726,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * visitResumed        | { position, cameraDirection, health, mana,       | useArenaSocket — on entering and on every return:
  *                     |   isDead, respawnMs, killerId, killerName }     |   clears all, then roomAssigned, roomSnapshot,
  *                     |                                                 |   gameStarted etc. follow as in the lobby
- * youDied             | —                                               | useArenaSocket → isPlayerDeadRef (+ respawn timer)
+ * youDied             |{ score, best }                                   | useArenaSocket → isPlayerDeadRef (+ respawn timer)
  * playerDead          | { killerId, victimId, killerName,               | useArenaSocket — killcam, Scoreboard
  *                     |   victimName }                                  |   tally/feed, GameInfo killer name,
  *                     |                                                 |   RemoteOpponents death anim + removal

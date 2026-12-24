@@ -13,11 +13,16 @@ export interface Player {
     velocity: Vector3;
     health: number;
     isDead: boolean;
+    // Totals of the whole visit; missing = 0.
     kills: number;
     deaths: number;
-    // Points (shared/scoring.ts) and assists; missing = 0.
-    score?: number;
     assists?: number;
+    // Points (shared/scoring.ts) and kills of the current life. Gone with it.
+    score?: number;
+    lifeKills?: number;
+    // When it began, and the most points of any earlier life of this visit.
+    lifeStartedAt?: number;
+    bestLife?: number;
     cameraDirection: Vector3;
     isBot?: boolean;
     // Only in a room played in teams. Fixed once the match starts.
@@ -37,6 +42,8 @@ export interface Player {
     // When this life ended, and who ended it.
     diedAt?: number;
     killedBy?: { id: string; name: string };
+    // How that life went, for the death screen.
+    lastLife?: { score: number; best: number };
     // Last time they hit someone or were hit. Leaving soon after leaves the body behind.
     lastFoughtAt?: number;
     // Their connection dropped (VisitsService): the body still stands there and
@@ -53,6 +60,8 @@ export interface ShooterIdentity {
     // Bots cast from their own same-tick position, so their fireballs get no
     // latency fast-forward or lag-compensation rewind.
     isBot?: boolean;
+    // The life they attacked in (Player.life): a kill that lands after it is not the next one's.
+    life?: number;
     // Their side when they attacked: they may have left before it lands.
     team?: Team;
     // Caster's round-trip time, used to size the fireball's latency fast-forward

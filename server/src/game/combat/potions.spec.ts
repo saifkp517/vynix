@@ -306,7 +306,7 @@ describe('poison', () => {
     expect(h.store.victim.health).toBe(afterHit - 20);
   });
 
-  it('credits a kill to the poisoner, even a dead one, with no style bonus', async () => {
+  it('credits a kill to the poisoner, even a dead one (in their totals only), with no style bonus', async () => {
     const { h } = await poisoned();
     h.join('helper');
     h.store.victim.health = 100;
@@ -319,7 +319,10 @@ describe('poison', () => {
     const [death] = h.events('playerDead', room);
     expect(death).toMatchObject({ killerId: 'poisoner', victimId: 'victim', bonuses: [] });
     expect(death.assisters.map((a: any) => a.id)).toEqual(['helper']);
-    expect((h.combat as any).streaks.get('poisoner')).toBe(1);
+    // Their life ended before the kill, so it earned that one nothing, nor the next.
+    expect(h.store.poisoner.score ?? 0).toBe(0);
+    expect((h.combat as any).streaks.get('poisoner') ?? 0).toBe(0);
+    expect(h.events('scored', 'poisoner')).toEqual([]);
     expect(h.boxes('heal')).toHaveLength(2);
   });
 

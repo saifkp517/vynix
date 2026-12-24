@@ -82,14 +82,14 @@ export class CombatService {
     return id ? { id } : null;
   }
 
-  /** Re-reads the scoreboard and announces a new king. `leftId` is a player on their way out. */
+  /** Re-ranks the current lives and announces a new king. `leftId` is a player on their way out. */
   updateKing(roomId: string, server: Server, leftId?: string): void {
     const room = this.playersService.getAllPlayersFromRoom(roomId);
     const current = this.kings.get(roomId) ?? null;
     const best = pickKing(
       Object.entries(room)
         .filter(([id]) => id !== leftId)
-        .map(([id, p]) => ({ id, score: p.score ?? 0, kills: p.kills })),
+        .map(([id, p]) => ({ id, score: p.score ?? 0, kills: p.lifeKills ?? 0 })),
       current,
     );
     if (best === current) return;
@@ -98,27 +98,42 @@ export class CombatService {
     server.to(roomId).emit('kingChanged', { id: best });
   }
 
-  // Points per team in rooms played in teams. Kept here rather than added up
-  // from the players: someone who leaves takes their own score with them.
+  // Rooms played in teams, and the points everyone there was last told.
   private readonly teamScores = new Map<string, TeamScores>();
 
-  /** The match in this room is played in teams: both start at 0. */
+  /** The match in this room is played in teams. */
   startTeams(roomId: string, server: Server): void {
     this.teamScores.set(roomId, { blue: 0, orange: 0 });
     server.to(roomId).emit('teamScores', this.teamScoresOf(roomId));
   }
 
-  /** Undefined unless a match in teams is running. */
+  /**
+   * What each team's members have in their current lives, bots and those who
+   * dropped but may return included: it falls as well as rises. Undefined
+   * unless a match in teams is running.
+   */
   teamScoresOf(roomId: string): TeamScores | undefined {
-    const scores = this.teamScores.get(roomId);
-    return scores && { ...scores };
+    if (!this.teamScores.has(roomId)) return undefined;
+    const scores: TeamScores = { blue: 0, orange: 0 };
+    for (const { team, score } of Object.values(this.playersService.getEveryoneInRoom(roomId))) {
+      if (team) scores[team] += score ?? 0;
+    }
+    return scores;
   }
 
-  private addTeamPoints(roomId: string, earned: { team?: Team; points: number }[], server: Server): void {
-    const scores = this.teamScores.get(roomId);
-    if (!scores) return;
-    for (const { team, points } of earned) if (team) scores[team] += points;
-    server.to(roomId).emit('teamScores', { ...scores });
+  /** Tells the room its team scores if they changed. After a kill, and after someone left. */
+  updateTeamScores(roomId: string, server: Server): void {
+    const before = this.teamScores.get(roomId);
+    const scores = this.teamScoresOf(roomId);
+    if (!before || !scores || (before.blue === scores.blue && before.orange === scores.orange)) return;
+    this.teamScores.set(roomId, scores);
+    server.to(roomId).emit('teamScores', scores);
+  }
+
+  // Told when a life ends in death, while the player still has its score.
+  private lifeEnded: (roomId: string, player: Player, by: ShooterIdentity) => void = () => {};
+  onLifeEnded(handler: (roomId: string, player: Player, by: ShooterIdentity) => void): void {
+    this.lifeEnded = handler;
   }
 
   levelOf(playerId: string): StreakLevel {
@@ -130,9 +145,9 @@ export class CombatService {
     return playerIds.map((id) => ({ id, level: this.levelOf(id) })).filter((l) => l.level > 1);
   }
 
-  // Who hit each player and when (victim id -> attacker id -> ms), for assists.
+  // Who hit each player, when and in which of their lives (victim id -> attacker id), for assists.
   // Cleared when the victim dies.
-  private readonly recentHits = new Map<string, Map<string, number>>();
+  private readonly recentHits = new Map<string, Map<string, { at: number; life?: number }>>();
 
   forgetPlayer(playerId: string, server?: Server): void {
     this.streaks.delete(playerId);
@@ -153,10 +168,10 @@ export class CombatService {
     this.updateKing(roomId, server);
   }
 
-  private noteHit(victimId: string, attackerId: string): void {
+  private noteHit(victimId: string, attacker: ShooterIdentity): void {
     let hits = this.recentHits.get(victimId);
     if (!hits) this.recentHits.set(victimId, (hits = new Map()));
-    hits.set(attackerId, Date.now());
+    hits.set(attacker.id, { at: Date.now(), life: attacker.life });
   }
 
   private setStreak(roomId: string, playerId: string, streak: number, username: string, server: Server): void {
@@ -167,10 +182,10 @@ export class CombatService {
   }
 
   /** Kill bookkeeping: the killer's streak grows (bounty on a level 3), the victim's resets. */
-  private recordKill(roomId: string, killer: ShooterIdentity, killerIsHere: boolean, victimId: string, victimName: string, server: Server): void {
+  private recordKill(roomId: string, killer: ShooterIdentity, counts: boolean, victimId: string, victimName: string, server: Server): void {
     const victimLevel = this.levelOf(victimId);
     this.setStreak(roomId, victimId, 0, victimName, server);
-    if (killer.id === victimId || !killerIsHere) return;
+    if (killer.id === victimId || !counts) return;
     let streak = (this.streaks.get(killer.id) ?? 0) + 1;
     if (victimLevel === 3) streak = Math.max(streak, LEVEL_2_STREAK);
     this.setStreak(roomId, killer.id, streak, killer.username, server);
@@ -267,7 +282,7 @@ export class CombatService {
       if (!player || player.isDead || !this.playersService.getPlayerFromRoom(roomId, poison.by.id) || this.potionsService.isInvincible(victimId)) continue;
       const health = this.hurt(player, POISON_DAMAGE);
       this.manaService.noteHit(roomId, victimId);
-      this.noteHit(victimId, poison.by.id);
+      this.noteHit(victimId, poison.by);
       if (!player.isBot) server.to(victimId).emit('healthRegen', { id: victimId, health });
       server.to(roomId).emit('poisonTick', { id: victimId, damage: POISON_DAMAGE });
       server.to(roomId).emit('playerHealthChanged', { id: victimId, health });
@@ -411,7 +426,7 @@ export class CombatService {
       const player = players[playerId];
       const newHealth = this.hurt(player, damage);
       this.manaService.noteHit(roomId, playerId);
-      if (caster.id !== playerId) this.noteHit(playerId, caster.id);
+      if (caster.id !== playerId) this.noteHit(playerId, caster);
 
       // Health is authoritative from here on: the client takes this number as is.
       server.to(playerId).emit('hit', { rayOrigin: center, health: newHealth });
@@ -489,8 +504,15 @@ export class CombatService {
       style,
     });
     const killPoints = pointsFor(bonuses);
-    const assisters = assistersFor(this.recentHits.get(playerId) ?? new Map(), shooter.id, playerId, Date.now())
+    const hits = this.recentHits.get(playerId) ?? new Map<string, { at: number; life?: number }>();
+    const assisters = assistersFor(new Map([...hits].map(([id, h]) => [id, h.at])), shooter.id, playerId, Date.now())
       .filter((id) => room[id]);
+    // Points and the streak belong to the life the attack was made in. Once that
+    // is over, a kill or assist only adds to the totals: a new life starts at zero.
+    const stillLiving = (id: string, life?: number) =>
+      !!room[id] && !room[id].isDead && (life === undefined || life === room[id].life);
+    const killCounts = stillLiving(shooter.id, shooter.life);
+    const scoringAssisters = assisters.filter((id) => stillLiving(id, hits.get(id)?.life));
 
     player.isDead = true;
     player.shieldUp = false;
@@ -498,14 +520,21 @@ export class CombatService {
     player.killedBy = { id: shooter.id, name: shooter.username };
     player.deaths++;
     const killer = room[shooter.id]; // missing if they left before it landed
-    if (killer) {
-      killer.kills++;
+    if (killer) killer.kills++;
+    if (killer && killCounts) {
+      killer.lifeKills = (killer.lifeKills ?? 0) + 1;
       killer.score = (killer.score ?? 0) + killPoints;
     }
-    for (const id of assisters) {
-      room[id].assists = (room[id].assists ?? 0) + 1;
-      room[id].score = (room[id].score ?? 0) + POINTS.assist;
-    }
+    for (const id of assisters) room[id].assists = (room[id].assists ?? 0) + 1;
+    for (const id of scoringAssisters) room[id].score = (room[id].score ?? 0) + POINTS.assist;
+
+    // The victim's life is over: saved, then forgotten.
+    const score = player.score ?? 0;
+    player.bestLife = Math.max(player.bestLife ?? 0, score);
+    if (!player.isBot) this.lifeEnded(roomId, player, shooter);
+    player.lastLife = { score, best: player.bestLife };
+    player.score = 0;
+    player.lifeKills = 0;
 
     // Deliberately NOT removing the victim from the spatial grid here: grid
     // membership only drives playerMoved broadcast fan-out (see
@@ -515,14 +544,14 @@ export class CombatService {
     // receiving nearby updates until they move again post-respawn, at which
     // point updatePlayerCell relocates/refreshes it naturally.
 
-    server.to(playerId).emit('youDied', { message: 'You are dead!' });
+    server.to(playerId).emit('youDied', player.lastLife);
     this.recentHits.delete(playerId);
     server.to(roomId).emit('playerDead', {
       killerId: shooter.id,
       victimId: playerId,
       killerName: shooter.username,
       victimName: player.username,
-      killerScore: killer?.score ?? killPoints,
+      killerScore: killer?.score ?? 0,
       bonuses,
       assisters: assisters.map((id) => ({
         id,
@@ -531,23 +560,16 @@ export class CombatService {
         assists: room[id].assists,
       })),
     });
-    if (!shooter.isBot) {
+    if (killCounts && !shooter.isBot) {
       const reasons: ScoreReason[] = ['kill', ...bonuses];
       server.to(shooter.id).emit('scored', { reasons, points: killPoints });
     }
-    for (const id of assisters) {
+    for (const id of scoringAssisters) {
       if (!room[id].isBot) server.to(id).emit('scored', { reasons: ['assist'], points: POINTS.assist });
     }
 
-    this.addTeamPoints(
-      roomId,
-      [
-        { team: shooter.team, points: killPoints },
-        ...assisters.map((id) => ({ team: room[id].team, points: POINTS.assist })),
-      ],
-      server,
-    );
-    this.recordKill(roomId, shooter, !!killer, playerId, player.username, server);
+    this.updateTeamScores(roomId, server);
+    this.recordKill(roomId, shooter, killCounts, playerId, player.username, server);
     this.potionsService.onDeath(roomId, playerId, victimLevel, player.position, server);
     this.updateKing(roomId, server);
     this.scheduleRespawn(roomId, playerId, player, server);
@@ -577,6 +599,7 @@ export class CombatService {
           : this.physicsService.getRespawnPosition(roomId, playerId, player.team);
 
         player.life++;
+        player.lifeStartedAt = Date.now();
         player.isDead = false;
         player.health = MAX_HEALTH;
         player.position = newPos;

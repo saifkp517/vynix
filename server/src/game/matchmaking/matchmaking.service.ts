@@ -66,6 +66,7 @@ export class MatchmakingService {
       lastHitAt: Date.now(),
       shieldUp: false,
       life: 1,
+      lifeStartedAt: Date.now(),
     };
 
     this.playersService.setPlayerInRoom(player);

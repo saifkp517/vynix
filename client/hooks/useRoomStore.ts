@@ -17,11 +17,15 @@ export interface Player {
     /** Only in a room played in teams. */
     team?: Team;
     isDead: boolean;
+    /** Of the whole visit, like deaths and assists. */
     kills: number;
     deaths: number;
-    health: number;
-    score?: number;
     assists?: number;
+    health: number;
+    /** Of the current life. */
+    score?: number;
+    /** Highest score of an earlier life of this visit. */
+    bestLife?: number;
 }
 
 export interface MatchTiming {

@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Screen } from "@/components/menu/Frame";
 import { PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
 import { useAccountStore } from "@/hooks/useAccountStore";
-import { AccountError, fetchMyStats, type MatchRecord, type MyStats } from "@/lib/accounts";
+import { AccountError, fetchMyStats, type VisitRecord, type MyStats } from "@/lib/accounts";
 
-const CHART_MATCHES = 10;
+const CHART_VISITS = 10;
 
 const UNITS = [
   ["year", 31_536_000_000],
@@ -92,13 +92,13 @@ function Message({ children }: { children: React.ReactNode }) {
 }
 
 function Record({ stats: { totals, recent } }: { stats: MyStats }) {
-  const played = totals.matches > 0;
+  const played = totals.visits > 0;
   const tiles = [
-    ["Matches", totals.matches],
+    ["Visits", totals.visits],
     ["Kills", totals.kills],
     // Without a death yet the ratio is just the kills.
     ["K/D", played ? (totals.kills / Math.max(1, totals.deaths)).toFixed(2) : "–"],
-    ["Best score", played ? totals.bestScore : "–"],
+    ["Best life", played ? totals.bestLife : "–"],
   ] as const;
 
   return (
@@ -113,12 +113,12 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
       </dl>
       {!played ? (
         <p className={`${PANEL} px-4 py-8 text-center text-sm text-neutral-300 short:py-4`}>
-          No matches yet. Play one and it shows up here.
+          Nothing here yet. Play, and it shows up here.
         </p>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 short:gap-2">
-          <ScoreChart matches={recent.slice(0, CHART_MATCHES).reverse()} />
-          <Recent matches={recent} />
+          <ScoreChart visits={recent.slice(0, CHART_VISITS).reverse()} />
+          <Recent visits={recent} />
         </div>
       )}
     </div>
@@ -126,25 +126,25 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
 }
 
 /** Oldest on the left. */
-function ScoreChart({ matches }: { matches: MatchRecord[] }) {
-  const top = Math.max(1, ...matches.map((m) => m.score));
-  const title = matches.length === 1 ? "Score, last match" : `Score, last ${matches.length} matches`;
+function ScoreChart({ visits }: { visits: VisitRecord[] }) {
+  const top = Math.max(1, ...visits.map((m) => m.score));
+  const title = visits.length === 1 ? "Best life, last visit" : `Best life, last ${visits.length} visits`;
   return (
     <section className={`${PANEL} flex min-w-0 flex-col p-4 short:p-2.5`}>
       <h2 className="text-xs text-neutral-400">{title}</h2>
       <ol aria-label={`${title}, oldest first`} className="mt-3 flex h-40 flex-1 items-stretch gap-1.5 short:mt-1 short:h-24">
-        {/* Always ten columns, so one match isn't one huge bar. */}
-        {Array.from({ length: CHART_MATCHES }, (_, i) => {
-          const match = matches[i];
-          if (!match) return <li key={i} aria-hidden className="flex-1 border-b border-white/15" />;
+        {/* Always ten columns, so one visit isn't one huge bar. */}
+        {Array.from({ length: CHART_VISITS }, (_, i) => {
+          const visit = visits[i];
+          if (!visit) return <li key={i} aria-hidden className="flex-1 border-b border-white/15" />;
           return (
-            <li key={match.matchId} title={`${match.score} points, ${ago(match.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b border-white/15">
-              <span className="pb-1 text-center text-[10px] tabular-nums text-neutral-300">{match.score}</span>
+            <li key={visit.id} title={`${visit.score} points, ${ago(visit.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b border-white/15">
+              <span className="pb-1 text-center text-[10px] tabular-nums text-neutral-300">{visit.score}</span>
               <span className="flex min-h-0 flex-1 items-end justify-center">
                 <span
                   aria-hidden
                   className="w-full max-w-6 rounded-t bg-white/60 transition-colors group-hover:bg-white"
-                  style={{ height: `${Math.max(1, (match.score / top) * 100)}%` }}
+                  style={{ height: `${Math.max(1, (visit.score / top) * 100)}%` }}
                 />
               </span>
             </li>
@@ -155,15 +155,15 @@ function ScoreChart({ matches }: { matches: MatchRecord[] }) {
   );
 }
 
-function Recent({ matches }: { matches: MatchRecord[] }) {
+function Recent({ visits }: { visits: VisitRecord[] }) {
   return (
     <section className={`${PANEL} flex min-w-0 flex-col p-4 short:p-2.5`}>
-      <h2 className="text-xs text-neutral-400">Recent matches</h2>
-      <div tabIndex={0} aria-label="Recent matches" role="region" className="mt-2 max-h-44 overflow-y-auto rounded short:mt-1 short:max-h-24">
+      <h2 className="text-xs text-neutral-400">Recent visits</h2>
+      <div tabIndex={0} aria-label="Recent visits" role="region" className="mt-2 max-h-44 overflow-y-auto rounded short:mt-1 short:max-h-24">
         <table className="w-full text-right text-sm tabular-nums">
           <thead className="sticky top-0 bg-neutral-950 text-[11px] text-neutral-400">
             <tr>
-              <th scope="col" className="py-1 text-left font-normal">Score</th>
+              <th scope="col" className="py-1 text-left font-normal">Best life</th>
               <th scope="col" className="font-normal">Kills</th>
               <th scope="col" className="font-normal">Deaths</th>
               <th scope="col" className="font-normal">Assists</th>
@@ -171,8 +171,8 @@ function Recent({ matches }: { matches: MatchRecord[] }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.06]">
-            {matches.map((m) => (
-              <tr key={m.matchId}>
+            {visits.map((m) => (
+              <tr key={m.id}>
                 <td className="py-1.5 text-left font-semibold">{m.score}</td>
                 <td>{m.kills}</td>
                 <td>{m.deaths}</td>
