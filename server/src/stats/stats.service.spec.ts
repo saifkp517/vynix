@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { AccountsService } from '../accounts/accounts.service';
+import { LivesService } from '../accounts/lives.service';
 import { StatsService, type StatSocket } from './stats.service';
 
 const MIN = 60_000;
@@ -8,6 +9,7 @@ const T0 = Date.UTC(2026, 0, 10, 12, 0, 0);
 
 describe('StatsService', () => {
   let accounts: AccountsService;
+  let lives: LivesService;
   let stats: StatsService;
   let metas: Record<string, { kind: 'quick' | 'custom'; matchId: string } | null>;
   let engine: EventEmitter;
@@ -17,7 +19,8 @@ describe('StatsService', () => {
     process.env.ACCOUNTS_DB = ':memory:';
     accounts = new AccountsService();
     metas = {};
-    stats = new StatsService(accounts);
+    lives = new LivesService(accounts);
+    stats = new StatsService(accounts, lives);
     engine = new EventEmitter();
     stats.watch({ engine } as never);
   });
@@ -39,7 +42,7 @@ describe('StatsService', () => {
 
   const startRoom = async (roomId: string, matchId: string, sockets: StatSocket[], at = T0, kind: 'quick' | 'custom' = 'quick') => {
     metas[roomId] = { kind, matchId };
-    await stats.matchStarted(roomId, 10 * MIN, sockets, () => metas[roomId], at);
+    await stats.matchStarted(roomId, sockets, () => metas[roomId], at);
   };
 
   const stays = (matchId: string) =>
@@ -57,7 +60,6 @@ describe('StatsService', () => {
     stats.playerJoined('1234', c, T0 + 1 * MIN); // late join
     stats.playerLeft('1234', b.id, T0 + 90_000); // early leave
     stats.playerJoined('1234', b, T0 + 2 * MIN); // rejoin: a second stay
-    stats.timeIsUp('1234');
     stats.matchEnded('1234', T0 + 5 * MIN);
 
     expect(stays('m1')).toEqual([
@@ -66,7 +68,7 @@ describe('StatsService', () => {
       { isAccount: 0, ms: 4 * MIN, sent: 0, received: 0 }, // c, joined late
       { isAccount: 1, ms: 5 * MIN, sent: 0, received: 0 }, // a, the whole match
     ]);
-    expect(match('m1')).toMatchObject({ kind: 'quick', duration_ms: 5 * MIN, full_time: 1, stays: 4 });
+    expect(match('m1')).toMatchObject({ kind: 'quick', duration_ms: 5 * MIN, stays: 4 });
   });
 
   it('reports running matches separately from finished ones', async () => {
@@ -86,6 +88,33 @@ describe('StatsService', () => {
     expect(after.current.matches).toBe(1);
   });
 
+  it('counts stays as they end, and an arena once it closes', async () => {
+    const [a, b] = [connect('a'), connect('b')];
+    await startRoom('1234', 'long', [a, b]);
+    a.send(500);
+    stats.playerLeft('1234', a.id, T0 + 3 * MIN);
+    const open = stats.summary('24h', T0 + 60 * MIN)!;
+    expect(open.current).toMatchObject({ matches: 0, stays: 1, avgStayMs: 3 * MIN });
+    expect(open.recent).toEqual([]);
+    // What a crash now would leave behind.
+    expect(match('long')).toMatchObject({ duration_ms: 3 * MIN, stays: 1, bytes_sent: 500 });
+
+    b.send(70);
+    stats.matchEnded('1234', T0 + 90 * MIN);
+    expect(match('long')).toMatchObject({ duration_ms: 90 * MIN, stays: 2, bytes_sent: 570 });
+    expect(stats.summary('24h', T0 + 90 * MIN)!.current).toMatchObject({ matches: 1, stays: 2 });
+  });
+
+  it('gives the length of lives that ended in the period', () => {
+    const life = (n: number, ms: number, howEnded: 'bot' | null) =>
+      ({ visitId: 'v', life: n, mode: 'ffa' as const, custom: false, startedAt: T0, endedAt: T0 + ms, score: 0, kills: 0, howEnded });
+    lives.save(
+      [{ id: 'v', arena: 'm', startedAt: T0, kills: 0, deaths: 0, assists: 0, bestLife: 0, ended: false }],
+      [life(1, MIN, 'bot'), life(2, 2 * MIN, 'bot'), life(3, 6 * MIN, 'bot'), life(4, 50 * MIN, null)],
+    );
+    expect(stats.summary('24h', T0 + 60 * MIN)!.current).toMatchObject({ lives: 3, avgLifeMs: 3 * MIN, medianLifeMs: 2 * MIN });
+  });
+
   it('does not count waiting-room time, and a waiting room that never starts is not a match', async () => {
     const a = connect('a', 1);
     stats.playerJoined('4321', a, T0); // before the start: no match running
@@ -96,15 +125,15 @@ describe('StatsService', () => {
     const b = connect('b');
     await startRoom('4321', 'm2', [a, b], T0 + 10 * MIN);
     stats.matchEnded('4321', T0 + 12 * MIN);
-    expect(match('m2')).toMatchObject({ duration_ms: 2 * MIN, full_time: 0, stays: 2 });
+    expect(match('m2')).toMatchObject({ duration_ms: 2 * MIN, stays: 2 });
   });
 
-  it('keeps a match that ended early because everyone left, flagged as not full time', async () => {
+  it('keeps a match that ended early because everyone left', async () => {
     const a = connect('a');
     await startRoom('1111', 'early', [a]);
     stats.playerLeft('1111', a.id, T0 + 30_000);
     stats.matchEnded('1111', T0 + 30_000);
-    expect(match('early')).toMatchObject({ duration_ms: 30_000, full_time: 0, stays: 1 });
+    expect(match('early')).toMatchObject({ duration_ms: 30_000, stays: 1 });
   });
 
   it('ignores ids it does not know, such as bots', async () => {
@@ -171,7 +200,6 @@ describe('StatsService', () => {
       await startRoom(roomId, matchId, sockets, end - lengthMs, kind);
       sockets[0].send(bytes);
       sockets[0].receive(bytes / 10);
-      if (lengthMs >= 10 * MIN) stats.timeIsUp(roomId);
       stats.matchEnded(roomId, end);
     }
 
@@ -186,7 +214,7 @@ describe('StatsService', () => {
 
       const day = stats.summary('24h', NOW)!;
       expect(day.current).toMatchObject({
-        matches: 2, fullTimeMatches: 1, stays: 4,
+        matches: 2, stays: 4,
         avgMatchMs: 7 * MIN, medianMatchMs: 7 * MIN,
         avgStayMs: 7 * MIN, // (10 + 10 + 4 + 4) / 4
         avgSentBytes: 2000, avgReceivedBytes: 200, avgTotalBytes: 2200,
@@ -203,7 +231,7 @@ describe('StatsService', () => {
       expect(day.trend[22]).toMatchObject({ matches: 1, avgMatchMs: 10 * MIN }); // ended 2 h ago
       expect(day.trend[0]).toMatchObject({ matches: 0, avgMatchMs: null });
       expect(day.recent.map((r) => r.durationMs)).toEqual([4 * MIN, 10 * MIN]); // newest first
-      expect(day.recent[0]).toMatchObject({ fullTime: false, kind: 'custom' });
+      expect(day.recent[0]).toMatchObject({ kind: 'custom' });
 
       const week = stats.summary('7d', NOW)!;
       expect(week.current.matches).toBe(4);
@@ -222,17 +250,17 @@ describe('StatsService', () => {
   describe('when things go wrong', () => {
     it('never throws and does nothing without a database', async () => {
       const failing = { get store(): never { throw new Error('no database'); } } as unknown as AccountsService;
-      const off = new StatsService(failing);
+      const off = new StatsService(failing, lives);
       const a = connect('a');
-      expect(() => off.matchStarted('1', MIN, [a], () => ({ kind: 'quick', matchId: 'x' }))).not.toThrow();
-      expect(() => { off.playerJoined('1', a); off.playerLeft('1', a.id); off.timeIsUp('1'); off.matchEnded('1'); }).not.toThrow();
+      expect(() => off.matchStarted('1', [a], () => ({ kind: 'quick', matchId: 'x' }))).not.toThrow();
+      expect(() => { off.playerJoined('1', a); off.playerLeft('1', a.id); off.matchEnded('1'); }).not.toThrow();
       expect(off.available).toBe(false);
       expect(off.summary('24h')).toBeNull();
     });
 
     it('survives a failing lookup while a match starts', () => {
       const failing = (): never => { throw new Error('no such room'); };
-      expect(() => stats.matchStarted('1', MIN, [connect('a')], failing)).not.toThrow();
+      expect(() => stats.matchStarted('1', [connect('a')], failing)).not.toThrow();
       expect(() => stats.matchEnded('1')).not.toThrow();
     });
 

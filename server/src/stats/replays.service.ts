@@ -137,7 +137,7 @@ export class ReplaysService {
   }
 
   /** The match clock has started. `load` looks up its id and players, inside the try. */
-  matchStarted(roomId: string, startedAt: number, plannedMs: number, load: () => ReplayStart | null): void {
+  matchStarted(roomId: string, startedAt: number, load: () => ReplayStart | null): void {
     try {
       if (!this.dir) return;
       if (this.live.size >= MAX_RECORDINGS) {
@@ -161,7 +161,7 @@ export class ReplaysService {
         });
       this.live.set(roomId, recording);
 
-      const header: ReplayHeader = { v: REPLAY_VERSION, matchId: match.matchId, kind: match.kind, startedAt, plannedMs };
+      const header: ReplayHeader = { v: REPLAY_VERSION, matchId: match.matchId, kind: match.kind, startedAt };
       recording.lines.push(JSON.stringify(header));
       for (const p of match.players) {
         this.line(recording, ['e', 0, 'playerJoined', { id: p.id, username: p.username, health: p.health, team: p.team }]);

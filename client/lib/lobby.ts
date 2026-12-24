@@ -7,14 +7,13 @@ export interface RoomInfo {
   /** 4 digits; reused once the room is gone. */
   roomId: string;
   hostId: string;
-  /** Empty if a running match has no host left. */
+  /** Empty if a running room has no host left. */
   hostName: string;
   visibility: "public" | "private";
-  durationMs: number;
   status: "waiting" | "playing";
   startTime?: number;
   playerCount: number;
-  /** Bots among `playerCount`; set only for quick matches. */
+  /** Bots among `playerCount`; set only for the arenas Find Match fills. */
   botCount?: number;
   maxPlayers: number;
   mode: RoomMode;

@@ -130,9 +130,9 @@ export function arena() {
   (bots as any).tickBot = () => {};
   const friends = new FriendsService(accounts);
   const presence = new PresenceService(friends);
-  const stats = new StatsService(accounts);
   const visits = new VisitsService();
   const lives = new LivesService(accounts);
+  const stats = new StatsService(accounts, lives);
   const gateway = new GameGateway(
     new SocketStateService(), new MatchmakingService(players, physics), rooms, players, movement, combat, fireballs, stomps,
     potions, mana, physics, bots, accounts, presence, stats, replays, visits, lives,

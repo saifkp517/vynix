@@ -1,4 +1,4 @@
-// One team's points, on either side of the match clock. Ours is ringed and says so.
+// One team's points, on either side of our own (LifeScore). Ours is ringed and says so.
 import React from 'react';
 
 import { useRoomStore } from '@/hooks/useRoomStore';

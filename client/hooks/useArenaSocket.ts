@@ -37,7 +37,6 @@ import { requestTeleport } from '@/lib/teleport';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore, type Player } from '@/hooks/useRoomStore';
 import { useGameInfoStore, type LifeResult } from '@/hooks/useGameInfoStore';
-import { stopAllSounds } from '@/lib/sound';
 import { queueStomp, type StompedPayload } from '@/lib/stomps';
 import {
   onFireballExploded,
@@ -99,8 +98,6 @@ export interface UseArenaSocket {
   /** Killer's socket id, captured from `playerDead` when we're the victim;
    *  feeds KillCam. Cleared on respawn. */
   killerIdRef: RefObject<string | null>;
-  /** Latched by `gameOver`; the page's navigation guards key off it. */
-  gameOver: boolean;
 
   // --- RemoteOpponents' render list + delivery channels (B5). RemoteOpponents
   // is a pure consumer of these now — no socket import, no local bookkeeping.
@@ -164,7 +161,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
   const isPlayerDeadRef = useRef(false);
   const killerIdRef = useRef<string | null>(null);
 
-  const [gameOver, setGameOver] = useState(false);
 
   // Keep the callback current without re-running the socket effect.
   const onLocalDeathRef = useRef(onLocalDeath);
@@ -285,7 +281,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     };
     const handleRoomSnapshot = ({ roomPlayers }: { roomPlayers: Record<string, Player> }) =>
       useRoomStore.getState().setPlayers(Object.values(roomPlayers));
-    const handleGameStarted = (timing: { startTime: number; duration: number }) => useRoomStore.getState().setMatchTiming(timing);
 
     // --- playerDead: broadcast to the whole room. One listener, all four
     // effects from landmine 1 now live here: killcam capture (B2),
@@ -323,7 +318,10 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       });
       for (const a of assisters) room.updatePlayer(a.id, { score: a.score, assists: a.assists });
       // The score was that life's.
-      room.updatePlayer(victimId, { deaths: (room.getPlayer(victimId)?.deaths || 0) + 1, score: 0 });
+      const victim = room.getPlayer(victimId);
+      room.updatePlayer(victimId, {
+        deaths: (victim?.deaths || 0) + 1, score: 0, bestLife: Math.max(victim?.bestLife ?? 0, victim?.score ?? 0),
+      });
       room.addKillFeedItem({
         id: `${killerName}-${victimName}-${Date.now()}`,
         killerId,
@@ -367,19 +365,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     // teamScores — both teams' points, in a match played in teams.
     const handleTeamScores = (scores: TeamScores) => useRoomStore.getState().setTeamScores(scores);
-
-    // --- gameOver: stop sounds and leave the room, which the server is wiping.
-    // The page shows the final scores until the player exits, and its nav guards
-    // stand down once `gameOver` is set.
-    const handleGameOver = ({ teamScores }: { teamScores?: TeamScores } = {}) => {
-      if (teamScores) handleTeamScores(teamScores);
-      setGameOver(true);
-      resetMatchState();
-      stopAllSounds();
-      resetFireballs();
-      socket.disconnect();
-      document.exitPointerLock(); // the exit button needs the mouse
-    };
 
     // hit — one event, two effects: HitImpact's particle burst (via the trigger
     // ref, B1) and GameInfo's health + screen-flash (via the store, B4). Trust
@@ -603,14 +588,12 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     socket.on('visitResumed', handleVisitResumed);
     socket.on('roomAssigned', handleRoomAssigned);
     socket.on('roomSnapshot', handleRoomSnapshot);
-    socket.on('gameStarted', handleGameStarted);
     socket.on('youDied', handleYouDied);
     socket.on('playerDead', handlePlayerDead);
     socket.on('scored', handleScored);
     socket.on('playerJoined', handlePlayerJoined);
     socket.on('roomNotice', handleRoomNotice);
     socket.on('teamScores', handleTeamScores);
-    socket.on('gameOver', handleGameOver);
     socket.on('hit', handleShotAnimation);
     socket.on('updateForest', handleUpdateForest);
     socket.on('healthRegen', handleHealthRegen);
@@ -653,14 +636,12 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       socket.off('visitResumed', handleVisitResumed);
       socket.off('roomAssigned', handleRoomAssigned);
       socket.off('roomSnapshot', handleRoomSnapshot);
-      socket.off('gameStarted', handleGameStarted);
       socket.off('youDied', handleYouDied);
       socket.off('playerDead', handlePlayerDead);
       socket.off('scored', handleScored);
       socket.off('playerJoined', handlePlayerJoined);
       socket.off('roomNotice', handleRoomNotice);
       socket.off('teamScores', handleTeamScores);
-      socket.off('gameOver', handleGameOver);
       socket.off('hit', handleShotAnimation);
       socket.off('updateForest', handleUpdateForest);
       socket.off('healthRegen', handleHealthRegen);
@@ -704,7 +685,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     smoothnessRef,
     isPlayerDeadRef,
     killerIdRef,
-    gameOver,
     remotePlayerIds,
     remoteSnapshotRef,
     remoteDeathEvent,
@@ -730,7 +710,6 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  * playerDead          | { killerId, victimId, killerName,               | useArenaSocket — killcam, Scoreboard
  *                     |   victimName }                                  |   tally/feed, GameInfo killer name,
  *                     |                                                 |   RemoteOpponents death anim + removal
- * gameOver            | —                                               | useArenaSocket → gameOver (+ disconnect)
  * hit                 | { health, rayOrigin, ... }                      | useArenaSocket → gameInfoStore.health
  *                     |                                                 |   + hitTriggerRef (particles)
  * playerRespawned     | { id, position, health }                        | useArenaSocket → gameInfoStore (local half)

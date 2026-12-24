@@ -1,5 +1,5 @@
 // Starts a built game server for the load test: the real one, with the limits on
-// player-made rooms lifted, reporting on itself once a second.
+// rooms and players lifted, reporting on itself once a second.
 // Run by run.sh: node serve.cjs <build dir> <metrics file>
 const { appendFileSync } = require('node:fs');
 const { join } = require('node:path');
@@ -11,6 +11,7 @@ const [build, metrics] = process.argv.slice(2);
 const limits = require(join(build, 'server/src/game/rooms/rooms.constants.js'));
 limits.MAX_CUSTOM_PLAYERS = Infinity;
 limits.MAX_OPEN_ROOMS = Infinity;
+limits.MAX_SERVER_PLAYERS = Infinity;
 
 const lag = monitorEventLoopDelay({ resolution: 10 });
 lag.enable();

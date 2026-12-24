@@ -28,7 +28,7 @@ export interface TutorialSession {
 function emptyArena(): void {
   const room = useRoomStore.getState();
   room.setPlayers([]);
-  useRoomStore.setState({ roomId: '', killFeed: [], notices: [], matchTiming: null, teamScores: null });
+  useRoomStore.setState({ roomId: '', killFeed: [], notices: [], teamScores: null });
   useGameInfoStore.setState({ health: 100, shieldUp: false, killerName: null, hitSeq: 0, blockSeq: 0, lastHitRayOrigin: null });
   usePotionsStore.setState({ boxes: [], effects: {} });
   useLevelsStore.getState().reset();

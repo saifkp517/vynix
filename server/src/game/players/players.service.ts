@@ -64,7 +64,12 @@ export class PlayersService {
     return { ...this.rooms.get(roomId) };
   }
 
-  /** Seats taken. */
+  /** Seats taken: bots have none. Those who dropped and may return keep theirs. */
+  countRealPlayers(roomId: string): number {
+    return Object.values(this.rooms.get(roomId) ?? {}).filter((p) => !p.isBot).length;
+  }
+
+  /** Everyone, bots included. */
   countPlayers(roomId: string): number {
     return Object.keys(this.rooms.get(roomId) ?? {}).length;
   }

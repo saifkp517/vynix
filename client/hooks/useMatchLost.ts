@@ -22,9 +22,12 @@ export interface Connection {
   findAnother: boolean;
 }
 
-const ENDED: MatchLost = { title: "This run is over", detail: "You were away for more than a minute, or the match has ended." };
+const ENDED: MatchLost = { title: "This run is over", detail: "You were away for more than a minute." };
 const REPLACED: MatchLost = { title: "Playing in another tab", detail: "You entered an arena in a newer tab or window, which took over from this one.", stay: true };
 const RESTARTED: MatchLost = { title: "The server restarted", detail: "Your score was saved." };
+
+/** The server took us out, and says why. */
+const removedFor = (detail: string): MatchLost => ({ title: "Taken out of the room", detail, stay: true });
 
 const ANSWER_MS = 6000;
 const RETRY_MS = 1000;
@@ -93,9 +96,15 @@ export function useMatchLost(roomId: string): Connection {
       socket.disconnect();
     };
 
+    const onRemoved = ({ message }: { message: string }) => {
+      forgetRun();
+      lose(removedFor(message));
+    };
+
     socket.on("connect", enter);
     socket.on("disconnect", onDisconnect);
     socket.on("replaced", onReplaced);
+    socket.on("removed", onRemoved);
     if (socket.connected) void enter();
     else socket.connect();
     return () => {
@@ -105,6 +114,7 @@ export function useMatchLost(roomId: string): Connection {
       socket.off("connect", enter);
       socket.off("disconnect", onDisconnect);
       socket.off("replaced", onReplaced);
+      socket.off("removed", onRemoved);
     };
   }, [roomId]);
 

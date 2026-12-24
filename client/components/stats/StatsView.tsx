@@ -12,21 +12,22 @@ import {
 
 const CARD = "rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5";
 const FEW_MATCHES = 5;
+const FEW_STAYS = 5;
 
-/** Matches in progress. The averages below leave them out until they end. */
+/** Arenas open now. The averages below leave them out until they close. */
 export function LiveNow({ live }: { live: StatsSummary["live"] }) {
   const { matches, players, longestMs } = live;
   return (
     <p className="mb-4 flex items-baseline gap-2 text-sm text-neutral-300">
       <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${matches ? "bg-emerald-400" : "bg-neutral-600"}`} />
       {matches === 0 ? (
-        "No matches running right now"
+        "No arenas open right now"
       ) : (
         <span>
           <span className="font-semibold text-white">
-            {matches} {matches === 1 ? "match" : "matches"} running now
+            {matches} {matches === 1 ? "arena" : "arenas"} open now
           </span>
-          {` · ${players} ${players === 1 ? "player" : "players"} · ${matches === 1 ? "" : "longest "}${formatDuration(longestMs)} so far. Counted below once ${matches === 1 ? "it ends" : "they end"}.`}
+          {` · ${players} ${players === 1 ? "player" : "players"} · ${matches === 1 ? "" : "longest "}${formatDuration(longestMs)} so far.`}
         </span>
       )}
     </p>
@@ -48,39 +49,38 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
     />
   );
 
-  if (current.matches === 0) {
+  if (current.matches === 0 && current.stays === 0) {
     return (
       <section className={`${CARD} max-w-xl space-y-2`}>
-        <h2 className="font-display text-lg font-medium text-white">No finished matches in the last {label}</h2>
+        <h2 className="font-display text-lg font-medium text-white">No visits ended in the last {label}</h2>
         <p className="text-sm text-neutral-300">
-          A match shows up here when it ends, so one still running isn’t counted yet. Try a longer period, or check back
-          after the next match. If matches have been played and nothing appears, check the server log for “Stats”.
+          A visit shows up here when the player leaves. Try a longer period, or check back later. If people have played
+          and nothing appears, check the server log for “Stats”.
         </p>
       </section>
     );
   }
 
-  const fullPercent = Math.round((current.fullTimeMatches / current.matches) * 100);
   const unmeasured = current.matches - current.measuredMatches;
 
   return (
     <div className="space-y-6">
-      {current.matches < FEW_MATCHES && (
+      {current.stays < FEW_STAYS && (
         <p role="note" className="text-sm text-amber-200">
-          Only {current.matches} {current.matches === 1 ? "match" : "matches"} in this period, so the averages can swing a lot.
+          Only {current.stays} {current.stays === 1 ? "visit" : "visits"} in this period, so the averages can swing a lot.
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2">
         <Card
-          title="Time a player spends in a match"
+          title="Visit length"
           value={formatDuration(current.avgStayMs)}
           detail={`Typical (median): ${formatDuration(current.medianStayMs)}`}
-          basis={`Average of ${current.stays} ${current.stays === 1 ? "stay" : "stays"} in ${current.matches} ${current.matches === 1 ? "match" : "matches"}`}
+          basis={`Average of ${current.stays} ${current.stays === 1 ? "visit" : "visits"}`}
           change={describeChange(current.avgStayMs, previous.avgStayMs, label)}
-          definition="From the match start, or from joining late, until the player left or the match ended. Guests count; bots and waiting-room time don’t. Leaving and rejoining makes two stays."
+          definition="From entering an arena until leaving it, or until a minute after dropping out for good. Guests count; bots and waiting-room time don’t. Coming back within the minute is the same visit."
         >
-          {bars((t) => t.avgStayMs, formatDuration, "Average stay")}
+          {bars((t) => t.avgStayMs, formatDuration, "Average visit")}
           <dl className="mt-4 space-y-2 text-sm">
             <Split name="Guests" ms={data.guests.avgStayMs} count={data.guests.stays} other={data.accounts.avgStayMs} />
             <Split name="Accounts" ms={data.accounts.avgStayMs} count={data.accounts.stays} other={data.guests.avgStayMs} />
@@ -88,42 +88,51 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
         </Card>
 
         <Card
-          title="Match length"
+          title="Life length"
+          value={formatDuration(current.avgLifeMs)}
+          detail={`Typical (median): ${formatDuration(current.medianLifeMs)}`}
+          basis={`Average of ${current.lives} ${current.lives === 1 ? "life" : "lives"}`}
+          change={describeChange(current.avgLifeMs, previous.avgLifeMs, label)}
+          definition="From spawning until dying or leaving. Guests count; bots don’t."
+        />
+
+        <Card
+          title="Arena length"
           value={formatDuration(current.avgMatchMs)}
           detail={`Typical (median): ${formatDuration(current.medianMatchMs)}`}
-          basis={`Average of ${current.matches} ${current.matches === 1 ? "match" : "matches"} · ${fullPercent}% ran to full time`}
+          basis={`Average of ${current.matches} ${current.matches === 1 ? "arena" : "arenas"}`}
           change={describeChange(current.avgMatchMs, previous.avgMatchMs, label)}
-          definition="Real time from start until the match ended, including ones that ended early because everyone left. Waiting rooms that never started aren’t matches."
+          definition="From opening until the last real player left. Arenas still open aren’t counted yet, nor are waiting rooms that never started."
         >
-          {bars((t) => t.avgMatchMs, formatDuration, "Average match length")}
+          {bars((t) => t.avgMatchMs, formatDuration, "Average arena length")}
         </Card>
 
         <Card
-          title="Data per match"
+          title="Data per arena"
           value={formatBytes(current.avgTotalBytes)}
           detail={`Sent ${formatBytes(current.avgSentBytes)} · received ${formatBytes(current.avgReceivedBytes)} · typical (median) ${formatBytes(current.medianTotalBytes)}`}
-          basis={`Average of ${current.measuredMatches} ${current.measuredMatches === 1 ? "match" : "matches"}${unmeasured ? ` (${unmeasured} couldn’t be measured)` : ""}`}
+          basis={`Average of ${current.measuredMatches} ${current.measuredMatches === 1 ? "arena" : "arenas"}${unmeasured ? ` (${unmeasured} couldn’t be measured)` : ""}`}
           change={describeChange(current.avgTotalBytes, previous.avgTotalBytes, label)}
-          definition="Everything the server sent to and received from the match’s real players while it ran, all players added together. Network overhead (TLS, TCP/IP) isn’t included, so the real figure is a little higher."
+          definition="Everything the server sent to and received from the arena’s real players while it was open, all players added together. Network overhead (TLS, TCP/IP) isn’t included, so the real figure is a little higher."
         >
-          {bars((t) => t.avgTotalBytes, formatBytes, "Average data per match")}
+          {bars((t) => t.avgTotalBytes, formatBytes, "Average data per arena")}
         </Card>
       </div>
 
       <section aria-labelledby="kinds" className={CARD}>
-        <h2 id="kinds" className="mb-3 font-display text-base font-medium text-white">Quick matches and player-made rooms</h2>
-        <Scroll label="Quick matches versus player-made rooms">
+        <h2 id="kinds" className="mb-3 font-display text-base font-medium text-white">Public arenas and player-made rooms</h2>
+        <Scroll label="Public arenas versus player-made rooms">
           <table className="w-full min-w-[28rem] text-left text-sm">
             <thead className="text-xs text-neutral-300">
               <tr>
                 <th scope="col" className="py-1.5 pr-4 font-normal">Type</th>
-                <th scope="col" className="py-1.5 pr-4 font-normal">Matches</th>
+                <th scope="col" className="py-1.5 pr-4 font-normal">Arenas</th>
                 <th scope="col" className="py-1.5 pr-4 font-normal">Average length</th>
                 <th scope="col" className="py-1.5 font-normal">Average data</th>
               </tr>
             </thead>
             <tbody>
-              {([["Quick match", data.quick], ["Player-made room", data.custom]] as const).map(([name, k]) => (
+              {([["Public arena", data.quick], ["Player-made room", data.custom]] as const).map(([name, k]) => (
                 <tr key={name} className="border-t border-white/[0.06]">
                   <th scope="row" className="py-2 pr-4 font-normal text-neutral-100">{name}</th>
                   <td className="py-2 pr-4 tabular-nums">{k.matches}</td>
@@ -137,12 +146,12 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
       </section>
 
       <section aria-labelledby="recent" className={CARD}>
-        <h2 id="recent" className="mb-3 font-display text-base font-medium text-white">Latest matches</h2>
-        <Scroll label="Latest matches">
+        <h2 id="recent" className="mb-3 font-display text-base font-medium text-white">Latest arenas</h2>
+        <Scroll label="Latest arenas">
           <table className="w-full min-w-[40rem] text-left text-sm">
             <thead className="text-xs text-neutral-300">
               <tr>
-                {["Ended", "Type", "Length", "Stays", "Sent", "Received", "Replay", "Note"].map((h) => (
+                {["Closed", "Type", "Length", "Visits", "Sent", "Received", "Replay", "Note"].map((h) => (
                   <th key={h} scope="col" className="py-1.5 pr-4 font-normal">{h}</th>
                 ))}
               </tr>
@@ -158,7 +167,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
                       {new Date(m.endedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                       <span className="ml-1.5 text-xs text-neutral-400">{formatAgo(now - m.endedAt)}</span>
                     </td>
-                    <td className="py-2 pr-4 whitespace-nowrap">{m.kind === "quick" ? "Quick match" : "Player-made room"}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap">{m.kind === "quick" ? "Public arena" : "Player-made room"}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatDuration(m.durationMs)}</td>
                     <td className="py-2 pr-4 tabular-nums">{m.stays}</td>
                     <td className="py-2 pr-4 whitespace-nowrap tabular-nums">{formatBytes(m.sent)}</td>
@@ -176,7 +185,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
                       )}
                     </td>
                     <td className="py-2 text-neutral-200">
-                      {[!m.fullTime && "Ended early", heavy && "More data than usual"].filter(Boolean).join(" · ")}
+                      {heavy && "More data than usual"}
                     </td>
                   </tr>
                 );
@@ -192,7 +201,7 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
 function Card({
   title, value, detail, basis, change, definition, children,
 }: {
-  title: string; value: string; detail: string; basis: string; change: string; definition: string; children: ReactNode;
+  title: string; value: string; detail: string; basis: string; change: string; definition: string; children?: ReactNode;
 }) {
   return (
     <section className={`${CARD} flex flex-col`}>
@@ -201,7 +210,7 @@ function Card({
       <p className="mt-1 text-sm text-neutral-200">{detail}</p>
       <p className="mt-0.5 text-xs text-neutral-300">{basis}</p>
       {change && <p className="mt-2 text-sm text-neutral-100">{change}</p>}
-      <div className="mt-4">{children}</div>
+      {children && <div className="mt-4">{children}</div>}
       <p className="mt-auto pt-4 text-xs text-neutral-400">{definition}</p>
     </section>
   );
@@ -215,7 +224,7 @@ function Split({ name, ms, count, other }: { name: string; ms: number | null; co
       <div className="flex flex-wrap justify-between gap-x-3">
         <dt className="text-neutral-200">{name}</dt>
         <dd className="tabular-nums text-neutral-100">
-          {formatDuration(ms)} <span className="text-xs text-neutral-400">· {count} {count === 1 ? "stay" : "stays"}</span>
+          {formatDuration(ms)} <span className="text-xs text-neutral-400">· {count} {count === 1 ? "visit" : "visits"}</span>
         </dd>
       </div>
       <div className="mt-1 h-1.5 rounded-full bg-white/[0.06]" aria-hidden>

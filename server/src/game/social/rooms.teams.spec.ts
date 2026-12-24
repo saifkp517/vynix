@@ -10,7 +10,7 @@ function harness(teams: Record<string, Team>, meta: object = {}) {
   let queue: Promise<unknown> = Promise.resolve();
   const rooms = {
     exclusive: (change: () => Promise<unknown>) => (queue = queue.then(change)),
-    getMeta: () => ({ kind: 'custom', mode: 'teams', hostId: 'host', durationMs: 60_000, ...meta }),
+    getMeta: () => ({ kind: 'custom', mode: 'teams', hostId: 'host', ...meta }),
   };
   const players = {
     getAllPlayersFromRoom: () => ({ ...inRoom }),
@@ -35,10 +35,17 @@ describe('rooms:setTeam', () => {
   });
 
   it('gives the last seat to only one of two people', async () => {
-    const h = harness({ ...side('blue', TEAM_SIZE - 1), a: 'orange', b: 'orange' });
+    const h = harness({ ...side('blue', TEAM_SIZE - 1), ...side('orange', TEAM_SIZE - 2), a: 'orange', b: 'orange' });
     const replies = await Promise.all(['a', 'b'].map((id) => h.gateway.setTeam(h.socket(id), { team: 'blue' })));
     expect(replies).toEqual([{ ok: true }, { error: 'Blue is full.' }]);
     expect(h.inRoom.b.team).toBe('orange');
+  });
+
+  it('refuses a side that is two or more ahead, not counting whoever asks', async () => {
+    const h = harness({ ...side('blue', 3), ...side('orange', 1), a: 'orange' });
+    expect(await h.gateway.setTeam(h.socket('a'), { team: 'blue' })).toEqual({ error: expect.stringContaining('too far ahead') });
+    expect(await h.gateway.setTeam(h.socket('blue0'), { team: 'orange' })).toEqual({ ok: true });
+    expect(await h.gateway.setTeam(h.socket('a'), { team: 'blue' })).toEqual({ ok: true }); // 2 against 2 without them
   });
 
   it('is refused once the match runs, without teams, or for nonsense', async () => {

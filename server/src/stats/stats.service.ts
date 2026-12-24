@@ -3,6 +3,7 @@ import type { Server } from 'socket.io';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { AccountsService } from '../accounts/accounts.service';
+import { LivesService } from '../accounts/lives.service';
 import { WireMeter, type EngineConn } from './wire-meter';
 import { summarize, type Period } from './stats.queries';
 
@@ -35,21 +36,21 @@ interface LiveMatch {
   matchId: string;
   kind: 'quick' | 'custom';
   startedAt: number;
-  plannedMs: number;
-  timeIsUp: boolean;
   open: Map<string, Stay>;
-  done: FinishedStay[];
+  /** Of the stays that are over. */
+  stays: number;
+  /** Null once a stay could not be measured. */
+  sent: number | null;
+  received: number | null;
 }
 
-// A room can't make this many stays (players joining and leaving over and over)
-// grow without bound in memory; later stays are ignored.
-const MAX_STAYS_PER_MATCH = 500;
 const KEEP_MS = 180 * 24 * 60 * 60_000;
 
 /**
- * Records how long real players stay in running matches, how long matches last
- * and how many bytes they cost, in the accounts SQLite file. Nothing is written until
- * a match ends, so a server crash loses the matches running at that moment.
+ * Records how long real players stay in arenas, how long arenas last and how many
+ * bytes they cost, in the accounts SQLite file. An arena can run for days, so each
+ * stay is written as it ends; a server crash loses only the stays going on then.
+ * ("Match" in the names here, and in the tables: one arena, from opening to closing.)
  * Stores no names, addresses or player ids, only whether a player had an account.
  *
  * Every method that GameGateway calls swallows its own errors: stats must never
@@ -64,7 +65,7 @@ export class StatsService {
   // Per room number, so dropped when the room is removed (numbers are reused).
   private readonly live = new Map<string, LiveMatch>();
 
-  constructor(accounts: AccountsService) {
+  constructor(accounts: AccountsService, private readonly lives: LivesService) {
     this.db = this.open(accounts);
   }
 
@@ -72,15 +73,15 @@ export class StatsService {
     try {
       const db = accounts.store;
       db.exec(`
-        -- One row per match that started, written when it ends.
+        -- One row per arena, brought up to date whenever a stay in it ends.
         CREATE TABLE IF NOT EXISTS stat_matches (
           match_id       TEXT PRIMARY KEY,
           kind           TEXT NOT NULL,     -- 'quick' or 'custom' (player-made room)
           started_at     INTEGER NOT NULL,
           ended_at       INTEGER NOT NULL,
           duration_ms    INTEGER NOT NULL,  -- actual, start to end
-          planned_ms     INTEGER NOT NULL,
-          full_time      INTEGER NOT NULL,  -- 1 if the timer ran out
+          planned_ms     INTEGER NOT NULL,  -- unused (0) since arenas have no timer
+          full_time      INTEGER NOT NULL,  -- likewise
           stays          INTEGER NOT NULL,
           bytes_sent     INTEGER,           -- all real players' stays; NULL if not measurable
           bytes_received INTEGER
@@ -97,6 +98,7 @@ export class StatsService {
           bytes_received INTEGER
         );
         CREATE INDEX IF NOT EXISTS stat_stays_match ON stat_stays (match_id);
+        CREATE INDEX IF NOT EXISTS stat_stays_ended ON stat_stays (ended_at);
       `);
       db.prepare('DELETE FROM stat_matches WHERE ended_at < ?').run(Date.now() - KEEP_MS);
       return db;
@@ -126,12 +128,11 @@ export class StatsService {
   }
 
   /**
-   * A match's clock has started: everyone in the room now begins a stay.
+   * Play has begun: everyone in the room now begins a stay.
    * `getMeta` looks up the room's permanent match id, inside the try.
    */
   matchStarted(
     roomId: string,
-    plannedMs: number,
     sockets: StatSocket[],
     getMeta: () => { kind: 'quick' | 'custom'; matchId: string } | null,
     now = Date.now(),
@@ -141,8 +142,8 @@ export class StatsService {
       const meta = getMeta();
       if (!meta) return;
       const match: LiveMatch = {
-        matchId: meta.matchId, kind: meta.kind, startedAt: now, plannedMs,
-        timeIsUp: false, open: new Map(), done: [],
+        matchId: meta.matchId, kind: meta.kind, startedAt: now,
+        open: new Map(), stays: 0, sent: 0, received: 0,
       };
       this.live.set(roomId, match);
       for (const socket of sockets) this.begin(match, socket, now);
@@ -185,16 +186,10 @@ export class StatsService {
       const stay = match?.open.get(playerId);
       if (!match || !stay) return;
       match.open.delete(playerId);
-      this.finish(match, stay, now);
+      this.save(match, [stay], now);
     } catch (err) {
       this.logger.warn(`Stats: leave not recorded: ${String(err)}`);
     }
-  }
-
-  /** The match timer ran out (as opposed to everyone leaving). */
-  timeIsUp(roomId: string): void {
-    const match = this.live.get(roomId);
-    if (match) match.timeIsUp = true;
   }
 
   /** The room was removed, whatever the reason: closes all stays and saves the match. */
@@ -203,9 +198,7 @@ export class StatsService {
     if (!match) return;
     this.live.delete(roomId);
     try {
-      for (const stay of match.open.values()) this.finish(match, stay, now);
-      match.open.clear();
-      this.save(match, now);
+      this.save(match, [...match.open.values()], now);
     } catch (err) {
       this.logger.error(`Stats: could not save match: ${String(err)}`);
     }
@@ -213,10 +206,13 @@ export class StatsService {
 
   /** Everything the stats page shows for a period; null if the database is off. */
   summary(period: Period, now = Date.now()) {
-    return this.db ? { ...summarize(this.db, period, now), live: this.running(now) } : null;
+    if (!this.db) return null;
+    const running = [...this.live.values()].map((m) => m.matchId);
+    const lengths = (from: number, to: number) => this.lives.lengths(from, to);
+    return { ...summarize(this.db, period, now, running, lengths), live: this.running(now) };
   }
 
-  /** Matches in progress. Kept apart from the averages, which only cover finished matches. */
+  /** Arenas open now. Kept apart from the averages, which only cover closed ones. */
   private running(now: number) {
     const matches = [...this.live.values()];
     return {
@@ -229,7 +225,7 @@ export class StatsService {
   // Open stays are keyed by player id, which is never stored.
   private begin(match: LiveMatch, socket: StatSocket, now: number): void {
     const id = socket.id;
-    if (match.open.has(id) || match.open.size + match.done.length >= MAX_STAYS_PER_MATCH) return;
+    if (match.open.has(id)) return;
     const meter = this.meters.get(socket.conn as object);
     const at = meter?.ok ? meter.read() : null;
     match.open.set(id, {
@@ -238,36 +234,39 @@ export class StatsService {
     });
   }
 
-  private finish(match: LiveMatch, stay: Stay, now: number): void {
+  private finish(stay: Stay, now: number): FinishedStay {
     const at = stay.meter?.ok ? stay.meter.read() : null;
-    match.done.push({
+    return {
       isAccount: stay.isAccount,
       startedAt: stay.startedAt,
       endedAt: Math.max(now, stay.startedAt),
       sent: at && at.sent - stay.sent0,
       received: at && at.received - stay.received0,
-    });
+    };
   }
 
-  private save(match: LiveMatch, now: number): void {
+  /** Writes the stays that end now, and the arena's totals with them. */
+  private save(match: LiveMatch, ending: Stay[], now: number): void {
     const db = this.db;
     if (!db) return;
-    const stays = match.done;
-    const measured = stays.every((s) => s.sent !== null);
-    const sum = (pick: (s: FinishedStay) => number | null) =>
-      measured ? stays.reduce((total, s) => total + (pick(s) ?? 0), 0) : null;
+    const stays = ending.map((stay) => this.finish(stay, now));
+    for (const { sent, received } of stays) {
+      match.stays++;
+      match.sent = match.sent === null || sent === null ? null : match.sent + sent;
+      match.received = match.received === null || received === null ? null : match.received + received;
+    }
     const endedAt = Math.max(now, match.startedAt);
 
     db.exec('BEGIN');
     try {
       db.prepare(
-        `INSERT OR IGNORE INTO stat_matches
+        `INSERT INTO stat_matches
            (match_id, kind, started_at, ended_at, duration_ms, planned_ms, full_time, stays, bytes_sent, bytes_received)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        match.matchId, match.kind, match.startedAt, endedAt, endedAt - match.startedAt,
-        match.plannedMs, match.timeIsUp ? 1 : 0, stays.length, sum((s) => s.sent), sum((s) => s.received),
-      );
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+         ON CONFLICT (match_id) DO UPDATE SET
+           ended_at = excluded.ended_at, duration_ms = excluded.duration_ms, stays = excluded.stays,
+           bytes_sent = excluded.bytes_sent, bytes_received = excluded.bytes_received`,
+      ).run(match.matchId, match.kind, match.startedAt, endedAt, endedAt - match.startedAt, match.stays, match.sent, match.received);
       const insert = db.prepare(
         `INSERT INTO stat_stays (match_id, is_account, started_at, ended_at, duration_ms, bytes_sent, bytes_received)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,

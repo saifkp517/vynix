@@ -12,7 +12,6 @@ export interface ReplayHeader {
   matchId: string;
   kind: 'quick' | 'custom';
   startedAt: number;
-  plannedMs: number;
 }
 
 /** Players are numbered in the order they first appear, to keep position lines short. */

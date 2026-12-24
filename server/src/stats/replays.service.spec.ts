@@ -31,7 +31,7 @@ describe('ReplaysService', () => {
   });
 
   const start = (room = '1234', matchId = ID) =>
-    replays.matchStarted(room, Date.now(), 60_000, () => ({
+    replays.matchStarted(room, Date.now(), () => ({
       matchId, kind: 'quick', players: [{ id: 'a', username: 'Ann', position: { x: 1, y: 2, z: 3 }, health: 100 }],
     }));
   const saved = async (matchId = ID) => {
@@ -49,7 +49,7 @@ describe('ReplaysService', () => {
     replays.matchEnded('1234');
     const lines = await saved();
 
-    expect(lines[0]).toMatchObject({ v: 2, matchId: ID, kind: 'quick', plannedMs: 60_000 });
+    expect(lines[0]).toMatchObject({ v: 2, matchId: ID, kind: 'quick' });
     expect(lines).toContainEqual(['i', 0, 'a', 'Ann']);
     expect(lines).toContainEqual(['i', 1, 'b', 'Bob']);
     expect(lines).toContainEqual(['e', expect.any(Number), 'playerDead', { victimId: 'a', at: 1.235 }]);
@@ -70,7 +70,7 @@ describe('ReplaysService', () => {
   });
 
   it('never throws into the game when the match cannot be looked up', () => {
-    expect(() => replays.matchStarted('1', 0, 1, () => { throw new Error('no such room'); })).not.toThrow();
+    expect(() => replays.matchStarted('1', 0, () => { throw new Error('no such room'); })).not.toThrow();
     expect(() => { replays.moved('1', { id: 'a', username: '' }, { x: 0, y: 0, z: 0 }); replays.matchEnded('1'); }).not.toThrow();
   });
 });

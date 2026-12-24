@@ -1,4 +1,4 @@
-// Room-wide coarse state (player roster, kill feed, spawn/match timing,
+// Room-wide coarse state (player roster, kill feed, spawn,
 // forest drift target). Written by useArenaSocket; read by Scoreboard,
 // Ground, TPP. Never per-frame-hot data — see landmine 2 in TODO-inbound.md.
 import { create } from "zustand";
@@ -26,11 +26,6 @@ export interface Player {
     score?: number;
     /** Highest score of an earlier life of this visit. */
     bestLife?: number;
-}
-
-export interface MatchTiming {
-    startTime: number;
-    duration: number;
 }
 
 export interface KillFeedItem {
@@ -67,10 +62,6 @@ interface RoomStore {
     addPlayers: (player: Player[]) => void;
     updatePlayer: (id: string, updatedData: Partial<Player>) => void;
     removePlayer: (id: string) => void;
-    // 'gameStarted' fires on the lobby page, before GameInfo mounts in
-    // /forest/[id] — stash it here so it survives the route change.
-    matchTiming: MatchTiming | null;
-    setMatchTiming: (matchTiming: MatchTiming) => void;
     /** Points per team; null unless the match is played in teams. */
     teamScores: TeamScores | null;
     setTeamScores: (scores: TeamScores | null) => void;
@@ -93,8 +84,6 @@ export const useRoomStore = create<RoomStore>((set) => ({
     setRoomId: (roomId) => set({ roomId }),
     spawnPoint: new Vector3(0, 0, 0),
     setSpawnPoint: (spawnPoint) => set({ spawnPoint }),
-    matchTiming: null,
-    setMatchTiming: (matchTiming) => set({ matchTiming }),
     teamScores: null,
     setTeamScores: (teamScores) => set({ teamScores }),
     forestTarget: [0, 0, 0],

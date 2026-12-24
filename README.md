@@ -94,8 +94,7 @@ sqlite3 /var/lib/vynix/accounts.sqlite ".backup '/root/accounts-backup.sqlite'"
 
 ## Stats dashboard
 
-`/stats` on the client shows average time a player spends in a match, average match length and data per
-match. It is for the operator only: it needs a secret, `STATS_KEY`, and the game server refuses all stats requests
+`/stats` on the client shows how long visits, lives and arenas last on average, and data per arena. It is for the operator only: it needs a secret, `STATS_KEY`, and the game server refuses all stats requests
 while it is unset. The page isn't linked from the game.
 
 On the VPS, create the key in an environment file that `deploy/setup-vps.sh` already tells the service to read

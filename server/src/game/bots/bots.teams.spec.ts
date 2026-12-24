@@ -59,7 +59,7 @@ describe('bots in teams', () => {
   it('fill both sides evenly around a lone player', async () => {
     const h = harness();
     h.join('me', 'blue');
-    h.bots.fillTeams(room, h.server);
+    h.bots.open(room, 'teams', h.server);
     await h.wait();
     expect(h.count()).toEqual({ blue: 3, orange: 3 });
     h.bots.onModuleDestroy();
@@ -68,18 +68,18 @@ describe('bots in teams', () => {
   it('make room for a real player on their side, and fill in when one leaves', async () => {
     const h = harness();
     h.join('me', 'blue');
-    h.bots.fillTeams(room, h.server);
+    h.bots.open(room, 'teams', h.server);
     await h.wait();
 
     h.join('friend', 'orange');
-    void h.bots.balanceTeams(room, h.server);
+    void h.bots.balance(room, h.server);
     await jest.advanceTimersByTimeAsync(1_000); // at once, not after a joining delay
     expect(h.count()).toEqual({ blue: 3, orange: 3 });
     expect(h.store.friend).toBeDefined();
     expect(h.emit).toHaveBeenCalledWith('playerLeft', { id: expect.any(String) });
 
     delete h.store.friend;
-    void h.bots.balanceTeams(room, h.server);
+    void h.bots.balance(room, h.server);
     await h.wait();
     expect(h.count()).toEqual({ blue: 3, orange: 3 });
     h.bots.onModuleDestroy();
@@ -88,11 +88,11 @@ describe('bots in teams', () => {
   it('settle on even sides when people come and go while they are still joining', async () => {
     const h = harness();
     h.join('me', 'blue');
-    h.bots.fillTeams(room, h.server);
+    h.bots.open(room, 'teams', h.server);
     for (const [id, team] of [['a', 'orange'], ['b', 'blue'], ['c', 'orange'], ['d', 'blue'], ['e', 'orange'], ['f', 'blue']] as const) {
       await jest.advanceTimersByTimeAsync(700);
       h.join(id, team);
-      void h.bots.balanceTeams(room, h.server);
+      void h.bots.balance(room, h.server);
     }
     await h.wait();
     // Four real players on blue, three on orange: one bot evens it out.
@@ -101,10 +101,19 @@ describe('bots in teams', () => {
     h.bots.onModuleDestroy();
   });
 
-  it('stop coming when the match ends', async () => {
+  it('are never more than five, however uneven the sides', async () => {
+    const h = harness();
+    for (let i = 0; i < 9; i++) h.join(`p${i}`, 'blue');
+    h.bots.open(room, 'teams', h.server);
+    await h.wait();
+    expect(h.count()).toEqual({ blue: 9, orange: 5 });
+    h.bots.onModuleDestroy();
+  });
+
+  it('stop coming when the arena closes', async () => {
     const h = harness();
     h.join('me', 'blue');
-    h.bots.fillTeams(room, h.server);
+    h.bots.open(room, 'teams', h.server);
     h.bots.stopRoom(room);
     await h.wait();
     expect(Object.keys(h.store)).toEqual(['me']);
@@ -115,6 +124,9 @@ describe('bots in teams', () => {
     h.join('me', 'blue');
     h.join('mate', 'blue').isBot = true;
     h.join('foe', 'orange');
+    (h.bots as any).roomModes.set(room, 'teams');
+    // Nobody is too many here.
+    (h.bots as any).dismissSurplus = () => {};
     const seen = async () => {
       h.tickBot.mockClear();
       await (h.bots as any).tickRoom(room, h.server);

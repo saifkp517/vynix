@@ -18,10 +18,10 @@ flowchart TB
   (@SubscribeMessage handlers)"]
 
   Matchmaking["MatchmakingService
-  wait pool → enrollPlayer"]
+  enrollPlayer"]
   Rooms["RoomsService
-  create / find / game-end timer
-  10 min matches"]
+  create / find / close
+  waiting rooms"]
   SocketState["SocketStateService
   live socket map"]
   Movement["MovementService
@@ -99,10 +99,10 @@ Client connects (socket.io, login optional)
 Client (socket.io game events)
   → GameGateway
       → MatchmakingService            [requestMatchmaking / cancelMatchmaking]
-          → RoomsService              [room existence / creation / 10-min game timer]
+          → RoomsService              [find the busiest arena / create one]
           → PhysicsService            [spawn point, obstacle-safe]
           → PlayersService            [store the player]
-          → BotsService.fillRoom      [trickles bots in on a room create]
+          → BotsService.open          [bots join one at a time]
           → CombatService.startRegen  [per-room regen loop starts alongside bots]
       → MovementService                [updatePositionAndCamera]
           → PlayersService            [persist position]
@@ -112,19 +112,16 @@ Client (socket.io game events)
                                         terrain/canopy/top-canopy/trunk occlusion]
           → PlayersService            [read room players]
 
-RoomsService.scheduleEnd (match length after the start)
-  → BotsService.stopRoom + CombatService.stopRegen
-  → emits `gameOver` to the room
-  → RoomsService.removeRoom              [forgets the room's state]
+GameGateway.endVisit (left, timed out, idle)
+  → last real player gone: RoomsService.removeRoom → GameGateway.clearRoom [drops all per-room state]
 
 BotsService (no socket — driven by its own setInterval, not GameGateway)
-  → started by GameGateway.handleRequestMatchmaking via BotsService.fillRoom
+  → started by GameGateway.handleRequestMatchmaking via BotsService.open
   → per tick, per bot: runs a 4-state FSM (ROAMING/HUNTING/ENGAGED/RECOVERING),
     calling the exact same MovementService.process / CombatService.handleShoot a real
     client's socket events would call
   → TerrainService.getHeight — bot y-position snapped to terrain every tick
-  → stopped by RoomsService.scheduleEnd's onExpiry callback, or self-destructs
-    (BotsService.destroyRoom) once no real player remains
+  → stopped by GameGateway.clearRoom once no real player remains
 
 CombatService.handleShoot
   → PhysicsService.getPositionAt (lag compensation: rewinds a real shooter's target
@@ -154,26 +151,24 @@ always in the service it calls, not this file.
 
 | Function                                          | Socket event in                       | Events out                                                                                                                              | Calls                                                                                                                                                                |
 | ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `afterInit` | — | — | Starts the radar and checkpoint timers |
+| `afterInit` | — | — | Starts the radar, idle and checkpoint timers |
 | `handleConnection` | connect | — | Sets a fallback `Guest_xxxxxx` name, then `SocketStateService.add`. No auth: every connection is accepted |
 | `handleDisconnect` | disconnect | `playerStopped`; later `playerLeft`, `playerDisconnected` | `goAway`: starts the visit's clocks (`VisitsService`). See ARCHITECTURE.md, Visits |
 | `handleResume` / `handleCurrent` | `arena:resume` / `arena:current` | `visitResumed` and the whole room state | `resumeVisit`, `sendVisit` |
-| `handleRequestMatchmaking`                      | `requestMatchmaking`                | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `waitingForPlayers`, `playerPoolCount`, `gameStarted` | `RoomsService.findAvailableRoom/createRoom/scheduleEnd/setRoomStart`, `MatchmakingService.addToWaitPool/drainPool`, `BotsService.fillRoom`, `CombatService.startRegen` |
-| `handleCancelMatchmaking`                       | `cancelMatchmaking`                 | `cancelledMatchmaking`                                                                                                                | `MatchmakingService.removeFromWaitPool`                                                                                                                            |
+| `handleRequestMatchmaking` | `requestMatchmaking` | `searchingForMatch`, `spawnPoint`, `roomAssigned`, `roomSnapshot`, `playerJoined`, `gameStarted`, or `matchmakingRejected` | `RoomsService.findAvailableRoom/createRoom`, `startMatch`, `BotsService.open` |
+| `handleCancelMatchmaking`                       | `cancelMatchmaking`                 | `cancelledMatchmaking`                                                                                                                | `leaveCurrentRoom` |
 | `handleUpdatePositionAndCamera`                 | `updatePositionAndCamera`           | `playerMoved` (to nearby only)                                                                                                        | `MovementService.process`                                                                                                                                          |
 | `handleShoot`                                   | `shoot`                             | (delegated)                                                                                                                             | `CombatService.handleShoot`                                                                                                                                        |
 | `handleUseAbility`                              | `useAbility`                        | (delegated)                                                                                                                             | `CombatService.activateInvincibility`                                                                                                                              |
 | `handlePlayerWalking` / `handlePlayerStopped` | `playerWalking` / `playerStopped` | same event, broadcast                                                                                                                   | none — pure relay                                                                                                                                                   |
 | `handleDebugConnections` / `handlePing`       | `debug:connections` / `ping-check` | same, targeted                                                                                                                          | `SocketStateService.count`                                                                                                                                          |
-| `joinSocketToRoom` (private helper)             | —                                    | `spawnPoint`, `roomAssigned`, `gameStarted` (if room already running), `roomSnapshot`, `playerJoined`                             | `MatchmakingService.enrollPlayer`, `RoomsService.getRoomStart`, `PlayersService.getAllPlayersFromRoom`                                                              |
+| `joinSocketToRoom` (private helper)             | —                                    | `spawnPoint`, `roomAssigned`, `gameStarted` (if room already running), `roomSnapshot`, `playerJoined`                             | `MatchmakingService.enrollPlayer`, `BotsService.balance`, `PlayersService.getAllPlayersFromRoom`                                                              |
 
 **Login is optional.** A player is identified by their visit's `playerId`, not by the socket; `socket.username` is their account name if
 logged in, else the callsign sent with `requestMatchmaking`, or `Guest_` plus the first 6 characters of the socket id if none was sent.
 
-**Quick matches last 10 minutes** (`QUICK_MATCH_MS`; player-made rooms choose 5-20), not the 60s in earlier builds.
-`gameStarted { startTime, duration }` is broadcast on room creation and re-sent to anyone who
-joins an already-running room mid-match (via `RoomsService.getRoomStart`), so a late joiner's
-client can still render an accurate countdown.
+**Arenas have no end** (ARCHITECTURE.md, Arenas). `gameStarted { startTime }` is sent when play begins and to anyone who
+joins later; it is the lobby's signal to open the arena page.
 
 **Client payload gotcha:** `updatePositionAndCamera` expects ONE object
 `{ position, velocity, cameraDirection, roomId }`, not multiple args.
@@ -182,13 +177,11 @@ client can still render an accurate countdown.
 
 ### `MatchmakingService` — `src/game/matchmaking/matchmaking.service.ts`
 
-**What it is:** Owns the wait pools (one per mode) and turns a socket into a persisted
+**What it is:** Turns a socket into a persisted
 `Player`. Does **not** touch socket.io directly — the Gateway does emits.
 
 | Function                                                      | Purpose                                                                                                                                                                                                                                                                                                                                              |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `addToWaitPool` / `removeFromWaitPool` | Basic pool membership |
-| `drainPool` | Empties a pool and returns who was in it |
 | `enrollPlayer`                                              | Gets a spawn point from `PhysicsService`, builds a `Player`, persists via `PlayersService.setPlayerInRoom`, **and registers the socket in the spatial grid** via `PhysicsService.updatePlayerCell` |
 
 **Reaping (not in the diagram above):**
@@ -201,18 +194,19 @@ check as a third backstop for paths neither of the above can see.
 
 ### `RoomsService` — `src/game/rooms/rooms.service.ts`
 
-**What it is:** Room lifecycle — create, list, find-available, remove, and the game timer/meta.
+**What it is:** Room lifecycle — create, list, find-available, remove, and its meta.
 
 | Function                          | Purpose                                                                                                                                                                                                                                     |
 | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `createRoom`                     | New 4-digit number and its `RoomMeta`                                                                                                                                                                                                             |
 | `getAllRooms`                    | Lists all rooms with player counts                                                                                                                                                                                                          |
-| `findAvailableRoom`              | Returns a room with `playerCount < MAX_PLAYERS` (20). `MIN_PLAYERS_TO_START` is now **1** — a solo player can start a match on their own (bots fill the rest); this is a change from the old ≥2 requirement.                          |
+| `findAvailableRoom` | The arena in that mode with the most real players and a free seat (`MAX_PLAYERS`, 20) |
+| `countRealPlayers` | On the whole server, for `MAX_SERVER_PLAYERS` |
 | `removeRoom` | Forgets the room and its players, then calls the `onRemoved` hook |
-| `setRoomStart` / `getRoomStart` | Stores/reads `{ startTime, duration }` in the room's `RoomMeta` — lets a client that joins mid-match (or reconnects) render an accurate countdown instead of assuming the match just started                                        |
-| `scheduleEnd`                | `setTimeout` → calls the caller's `onExpiry` callback **first** (while the players can still be read), **then** forgets the room via `removeRoom`                       |
+| `setStarted` | Play begins: notes when, and cancels the waiting room's timer |
+| `scheduleClose` | Closes a waiting room that isn't started in time: `onExpiry` first, then `removeRoom` |
 
-Constants live in `rooms.constants.ts`: `MAX_PLAYERS = 20`, `MIN_PLAYERS_TO_START = 1`.
+Limits live in `rooms.constants.ts`.
 
 ---
 
@@ -319,7 +313,7 @@ health regen and the invincibility ability, all enforced server-side.
 | `handleShoot`                                         | Emits `playerShot` once to nearby players, rewinds real shooters' targets via `PhysicsService.getPositionAt` (bots skip this), hit-tests with `rayIntersectsVerticalCapsule`, vetoes via `isPathOccluded` (terrain + canopy + trunk), applies `-10` health, stamps `lastHitAt` (resets regen), respects `invincibleUntil` (emits `hitBlocked` instead of damaging), calls `kill` at 0 health. Also emits `hit` (targeted, victim's own HUD) and roomwide `playerHealthChanged` (`{id, health}` — everyone's health-bar overlay for the victim) on every hit |
 | `kill` (private) | Everything that happens when health runs out: scores, assists, drops, events, respawn. Synchronous from the `isDead` check to the last change, so two blasts can't both claim a kill. **Does not remove the victim from the spatial grid**, which only drives movement broadcast fan-out: removing it early would freeze the killer's KillCam mid-chase |
 | `scheduleRespawn` (private)                            | `setTimeout(5000)` → new spawn point, resets health/isDead/`lastHitAt`, emits `spawnPoint` + `playerRespawned` (now includes `health: 100` so health-bar overlays reset too) |
-| `startRegen(roomId, server)` / `stopRegen(roomId)` | Per-room `setInterval` (100ms tick) healing real (non-bot, non-dead) players 1hp/tick once 10s (`REGEN_IDLE_MS`) have passed since `lastHitAt`, capped at 100. Targeted emit (`healthRegen`) to the healing player, plus a roomwide `playerHealthChanged` so the health-bar overlay climbs too. Lifecycle mirrors `BotsService.roomIntervals` — started alongside `botsService.fillRoom`, stopped alongside `botsService.stopRoom`                                                                                                                                                                                                                                                                                    |
+| `startRegen(roomId, server)` / `stopRegen(roomId)` | Per-room `setInterval` (100ms tick) healing real (non-bot, non-dead) players 1hp/tick once 10s (`REGEN_IDLE_MS`) have passed since `lastHitAt`, capped at 100. Targeted emit (`healthRegen`) to the healing player, plus a roomwide `playerHealthChanged` so the health-bar overlay climbs too. Lifecycle mirrors `BotsService.roomIntervals` — started alongside `botsService.open`, stopped alongside `botsService.stopRoom`                                                                                                                                                                                                                                                                                    |
 | `activateInvincibility(roomId, playerId, server)` | Press-to-use: 5s damage immunity, 10s cooldown, both enforced server-side against `Player.invincibleUntil`/`abilityCooldownUntil` so a modified client can't spam it. Broadcasts `abilityActivated` roomwide (others render the shield); rejects with `abilityOnCooldown` (targeted) if still on cooldown                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Shooter is excluded from self-damage by comparing **socket IDs**. Shooter argument is a plain
@@ -368,8 +362,9 @@ tries): about 1 ms each, 3.5 ms at worst.
 
 | Function                                              | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `fillRoom(roomId, targetCount, server)`             | Computes how many bots are needed (`BOT_FILL_TARGET` = 5, minus current headcount), starts the room's tick interval, then **trickles bots in one at a time** on a random delay (`BOT_JOIN_DELAY_MIN/MAX_MS`) instead of spawning them all at once — reads as real players joining |
-| `trickleBots` (private)                             | The async trickle loop; bails early if the room's interval was torn down mid-trickle (game ended while waiting)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `open(roomId, mode, server)` | Starts the arena's tick loop and its first `balance` |
+| `balance(roomId, server)` | On every join and leave: missing bots (`botsWanted`, `teamBotsWanted`) join one at a time after a random delay. Stops if the arena closed meanwhile |
+| `dismissSurplus` (private, every tick) | Sends away bots there are too many of: dead, then not fighting, lowest score first; after `BOT_LEAVE_WAIT_MS` any |
 | `spawnBot` (private)                                | Builds a `Player{isBot:true}`, snaps spawn Y to terrain, resolves it out of any trunk/canopy it landed in, persists via `PlayersService`, registers it in the grid, seeds a per-bot `BotState` (traits below, randomized per bot), emits `playerJoined`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `stopRoom(roomId)`                                  | Clears that room's tick interval only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `destroyRoom(roomId)`                                | `stopRoom` + forgets every bot's in-memory state (`botStates`, `botTargets`) for that room — called when no real player remains                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -418,8 +413,8 @@ intended for future use. Most services use `console.log`/`console.error` directl
 
 ## Fast debugging checklist
 
-- **"Players can't find a match"** → `MatchmakingService` + `RoomsService.findAvailableRoom`. Note
-  `MIN_PLAYERS_TO_START` is now 1 — a solo player should get a room immediately (filled with bots).
+- **"Players can't find a match"** → `MatchmakingService` + `RoomsService.findAvailableRoom`.
+  A solo player gets an arena at once, unless the server is full (`MAX_SERVER_PLAYERS`).
 - **"I don't see other players move"** → `PhysicsService` grid. Check the player was actually
   inserted into a cell (`updatePlayerCell`) — enrollment does this now, but any new spawn entry
   point needs to call it too or they'll be invisible to nearby lookups.
@@ -442,14 +437,13 @@ intended for future use. Most services use `console.log`/`console.error` directl
   `zentra-io.vercel.app`) and must both include `credentials: true` with an explicit origin list,
   never `'*'` together with credentials.
 - **"Bots aren't moving/shooting"** → check `BotsService.roomIntervals` has an entry for that room
-  (only set if `fillRoom` spawned ≥1 bot); if the interval exists but bots are idle, check which
+  (set by `open`); if the interval exists but bots are idle, check which
   FSM state they're in — `ROAMING` bots without a nearby cluster barely move (centroid collapses to
   their own position in an empty/self-only room).
 - **"Bots never retreat / retreat too early"** → `BOT_FIGHT_HEALTH` (50, the same for every bot,
   not scaled by `BOT_VENGEANCE_RATE`), `BOT_FIGHT_BACK_HEALTH` and `BOT_RECOVERED_HEALTH`.
 - **"Player's health isn't regenerating"** → check `CombatService.regenIntervals` has an entry for
-  that room (set by `startRegen`, wired in `GameGateway.handleRequestMatchmaking` alongside
-  `botsService.fillRoom`); then check `lastHitAt` on the player — regen only kicks in
+  that room (set by `startRegen`, called in `GameGateway.startMatch`); then check `lastHitAt` on the player — regen only kicks in
   `REGEN_IDLE_MS` (10s) after the *last* hit. Bots heal through the same tick.
 - **"Someone's floating health bar isn't updating / is stale"** → that's client state driven by
   the roomwide `playerHealthChanged` event (see `CombatService.handleShoot`/`tickRegen` above);

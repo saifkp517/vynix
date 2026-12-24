@@ -46,6 +46,8 @@ export interface Player {
     lastLife?: { score: number; best: number };
     // Last time they hit someone or were hit. Leaving soon after leaves the body behind.
     lastFoughtAt?: number;
+    // Last time they moved, looked around or did something. Real players only.
+    lastActiveAt?: number;
     // Their connection dropped (VisitsService): the body still stands there and
     // can be killed, but nothing heals or refills.
     away?: boolean;

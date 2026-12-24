@@ -103,12 +103,12 @@ Code: `server/src/game/social/` (`FriendsGateway`, `RoomsGateway`, `PresenceServ
 | `friends:list` | — | friends with `online`, `playing` and the `room` they host; incoming and outgoing requests |
 | `friends:add` | `{ username }` | accepts instead if they already asked you |
 | `friends:accept` / `friends:remove` | `{ accountId }` | remove also declines and cancels |
-| `rooms:list` | — | public player-made rooms and running quick matches (these carry `botCount`); the client polls every 3 s while the list is open |
-| `rooms:create` | `{ minutes, visibility, mode }` | logged-in only, one hosted room per account; `mode` is `ffa` (default) or `teams` |
-| `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests. For a quick match the reply's `room` is null and the client goes straight in |
+| `rooms:list` | — | public player-made rooms and open public arenas (these carry `botCount`); the client polls every 3 s while the list is open |
+| `rooms:create` | `{ visibility, mode }` | logged-in only, one hosted room per account; `mode` is `ffa` (default) or `teams` |
+| `rooms:join` | `{ roomId, username }` | private: the host's friends only; `username` is for guests. For a public arena the reply's `room` is null and the client goes straight in |
 | `arena:resume` | `{ roomId, resumeToken? }` | the match page on opening and after every reconnect: `in` (after sending everything about the arena, `visitResumed` first) or `over`, with `boot`, this run of the server |
 | `arena:current` | `{ resumeToken? }` | for the lobby: the run this person could return to, or null |
-| `rooms:setTeam` | `{ team }` | switch sides in the waiting room of a teams room; refused when that side is full or the match has started |
+| `rooms:setTeam` | `{ team }` | switch sides in the waiting room of a teams room; refused when that side is full or 2+ players ahead, or play has started |
 | `rooms:start` / `rooms:leave` | — | start: host only, 2+ players, and in teams at least one on each side |
 
 **Pushed by the server:** `friends:changed` (reload the list), `roomUpdated { room }` (new host),
@@ -123,24 +123,38 @@ a waiting room and goes to the match on `gameStarted`.
   at a time. Don't nest it. Dropping out and returning don't: they never wait for anything.
 - In-match events use the room the socket is in, never the payload's, and are ignored until the match starts.
 - When the host leaves, the logged-in player who has waited longest takes over. With only guests left, a
-  waiting room closes and a running match continues without a host. Unstarted rooms close after 30 minutes.
+  waiting room closes and a running room continues without a host. Unstarted rooms close after 30 minutes.
+- No bots, and no end either. Whoever does nothing for 3 minutes in a running room is taken out (`removed { message }`,
+  `IDLE_KICK_MS`): seats across these rooms are limited.
 - Limits and their load-test numbers are in `rooms.constants.ts`.
+
+### Arenas
+
+An arena has no timer and no end: it goes on for as long as it has a real player, one who dropped out and may still
+return included. `GameGateway.endVisit` closes it (`reapIfNoRealPlayersLeft`) after the last visit.
+
+- **Find Match** goes to the arena in that mode with the most real players and a free seat, or opens a new one at once.
+- **Seats** (`MAX_PLAYERS`, 20) are for real players. The whole server takes `MAX_SERVER_PLAYERS` (40, or the environment
+  variable); beyond that Find Match and rooms answer that it is full.
+- **Bots** (public arenas only): `clamp(15 - real players, 0, 5)`, see `botsWanted`. `BotsService.balance` runs on every
+  join and leave. Missing bots come one at a time. One too many goes when it can be spared: dead first, then not
+  fighting, lowest score first, after 30 s at the latest (`dismissSurplus`).
 
 ### Teams
 
-Chosen by the host of a player-made room, or in the menu for a quick match (`requestMatchmaking { username, mode }`;
-only quick matches of the same mode are joined). The room's `mode` is in `roomMeta`. The rules both sides share are in `shared/teams.ts`.
+Chosen by the host of a player-made room, or in the menu for Find Match (`requestMatchmaking { username, mode }`;
+only arenas of the same mode are joined). The room's `mode` is in `roomMeta`. The rules both sides share are in `shared/teams.ts`.
 
 - A player's `team` (`blue` or `orange`, up to 10 each) is stored with the player and sent in `playerJoined`.
   Without teams it is undefined and `sameTeam` is always false, so the same combat code serves both modes.
-- Newcomers join the side with fewer real players; if even, the losing one. Sides are fixed once the match starts.
-- **Bots** (quick matches) fill each side to 3, or to the bigger side's number of real players. `BotsService.balanceTeams`
-  runs when a real player joins or leaves: a surplus bot goes on the next tick, a missing one joins after the usual delay.
+- Newcomers join the side with fewer real players; if even, the losing one. Nobody can join a side that is
+  already 2 real players ahead (`canJoinTeam`). Sides are fixed once play starts.
+- **Bots** (public arenas) fill each side to 3, or to the bigger side's number of real players, 5 at most together (`teamBotsWanted`).
   Bots are only ever told about enemies, so they never chase, shoot or flee from teammates.
 - **No friendly fire:** direct hits skip teammates (`FireballService`), and so do blasts, pushes and poison
   (`CombatService.resolveExplosion`). The attacker's team travels with the attack, so it holds after they leave.
-- **Points:** `CombatService` adds each player's points to their team's total, which outlives the player. It sends
-  `teamScores { blue, orange }` at the start, on every change and to late joiners; `gameOver` carries the final totals. Equal is a draw.
+- **Points:** a team's score is the sum of its members' current lives, bots and those away included (`CombatService.teamScoresOf`),
+  so it falls when they die. Sent as `teamScores { blue, orange }` at the start, on every change and to late joiners.
 - **Places:** `PhysicsService.teamStartPositions` starts the sides opposite each other. `getRespawnPosition` brings a
   player back near a living teammate and away from enemies, or 100+ units from everyone. The client uses the
   position in `playerRespawned`; it no longer picks its own.
@@ -172,9 +186,8 @@ shape) is the single most common way client and server silently stop talking to 
 | Event                                 | Payload                                                                 | Scope                           | Client listener(s)                                                                           |
 | ------------------------------------- | ----------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------- |
 | `searchingForMatch`                 | —                                                                      | caller only                     | `hooks/useSocketHandlersMain.ts`                                                           |
-| `waitingForPlayers`                 | `{ count }`                                                           | caller only                     | (lobby UI,`app/page.tsx`)                                                                  |
-| `playerPoolCount`                   | `poolCount: number`                                                   | broadcast (all)                 | (lobby UI)                                                                                   |
-| `gameStarted`                       | `{ startTime, duration }`                                             | room (on create + late joiners) | `hooks/useSocketHandlersMain.ts`, `app/forest/[id]/page.tsx` (countdown)                 |
+| `gameStarted` | `{ startTime }` | room (on start + late joiners) | `useMatchmaking`: go to the arena page |
+| `removed` | `{ message }` | caller only: taken out of a room for idling | `hooks/useMatchLost.ts` |
 | `spawnPoint`                        | `Vector3`                                                             | caller only                     | `hooks/useSocketHandlersMain.ts`, `CombatService` respawn                                |
 | `roomAssigned`                      | `{ roomId }`                                                          | caller only                     | `hooks/useSocketHandlersMain.ts` — triggers `router.push('/forest/[id]')`               |
 | `roomSnapshot`                      | `{ roomPlayers: Record<playerId, Player> }`                           | caller only                     | `hooks/useSocketHandlersMain.ts`                                                           |
@@ -200,7 +213,6 @@ shape) is the single most common way client and server silently stop talking to 
 | `orbLevel` | `{ id, level }` (0 gone, 1 low, 2 medium, 3 bright) | room, bots included, only when it changes | `lib/mana` → `player/WizardOrb.tsx`: how full a player's mana looks |
 | `abilityActivated`                  | `{ id, invincibleUntil, abilityCooldownUntil }`                       | room                            | `gameInfo/GameInfo.tsx`, `opponents/RemoteOpponents.tsx` (shield VFX)                    |
 | `abilityOnCooldown`                 | `{ remainingMs }`                                                     | caller only                     | (ability UI feedback)                                                                        |
-| `gameOver`                          | —                                                                      | room                            | `app/forest/[id]/page.tsx`                                                                 |
 | `playerWalking` / `playerStopped` | `{ userId }`                                                          | broadcast (relay)               | `opponents/RemoteOpponents.tsx` (footstep audio/anim)                                      |
 | `updateForest`                      | `{ id, position }`                                                    | (server-pushed world event)     | `ground/Ground.tsx`                                                                        |
 | `pong-check`                        | `clientTime: number`                                                  | caller only                     | `app/forest/[id]/page.tsx` (ping display)                                                  |
@@ -236,7 +248,7 @@ with `credentials: true`, so a new deploy domain needs updating in two places.
 
 ## 5. Full request lifecycles
 
-### 5a. Matchmaking → a live match
+### 5a. Find Match → an arena
 
 ```
 Client                                          Server
@@ -249,23 +261,10 @@ socket.emit('requestMatchmaking', { username, mode })
                                                     emit 'searchingForMatch'
                                                     RoomsService.findAvailableRoom(mode)
                                                       ├─ room exists → joinSocketToRoom (below)
-                                                      └─ none → addToWaitPool
-                                                           poolCount < 1 (MIN_PLAYERS_TO_START)?
-                                                             → 'waitingForPlayers' (never actually
-                                                               true since min is 1 — a solo
-                                                               player always proceeds)
-                                                           else:
-                                                             RoomsService.createRoom()
-                                                             drainPool() → joinSocketToRoom() per
-                                                               socket
-                                                             BotsService.fillRoom(roomId, 5, ...)
-                                                               → trickles bots in over several
-                                                                 seconds, each running the FSM
-                                                             CombatService.startRegen(roomId, ...)
-                                                             RoomsService.setRoomStart(...)
-                                                             emit 'gameStarted' to room
-                                                             RoomsService.scheduleEnd(
-                                                               roomId, onExpiry, 10 * 60_000)
+                                                      └─ none → createRoom, joinSocketToRoom,
+                                                           startMatch (regen, potions, mana,
+                                                             recording; 'gameStarted' to room),
+                                                           BotsService.open → bots come one at a time
 
 joinSocketToRoom (per player):
                                           ◄────── MatchmakingService.enrollPlayer
@@ -273,7 +272,7 @@ joinSocketToRoom (per player):
                                                       units from other players)
                                                     → PlayersService.setPlayerInRoom
                                                     → PhysicsService.updatePlayerCell (grid)
-                                                  socket.join(roomId)
+                                                  socket.join(roomId), BotsService.balance
 'spawnPoint', 'roomAssigned',
 'gameStarted' (if room already
 running), 'roomSnapshot'          ◄──────
@@ -381,19 +380,10 @@ replays from then still carry `role`, and draw the stomper's band.)
   `CombatService.resolveExplosion`: straight-line falloff from the stomper to the edge, larger with streak level,
   through terrain and trunks, blocked by a shield that faces the stomper.
 
-### 5d. Game over
+### 5d. The end of an arena
 
-```
-RoomsService.scheduleEnd's setTimeout fires (match length after the start; quick matches: 10 min)
-  onExpiry callback (set up in GameGateway.startMatch):
-    BotsService.stopRoom, CombatService.stopRegen
-    save everyone's visit and current life to SQLite
-    emit 'gameOver' to room → each client disconnects and shows the final scores until Exit
-  RoomsService.removeRoom(roomId) — forgets the room and its players
-```
-
-`RoomsService.scheduleEnd` is an in-process `setTimeout`, not a persisted
-job; a restart forgets it entirely (see §9, known gaps).
+There is no game over. The last real player's visit ends (`endVisit`) → `RoomsService.removeRoom` → `clearRoom` drops
+everything kept under the room's number. On the client a run ends with a death, Leave, or a minute away.
 
 ### 5d-2. Lives and visits
 
@@ -424,22 +414,22 @@ not linked from the lobby and is marked noindex; it asks for the key once, keeps
 server opens the database.
 
 `GameGateway` calls `StatsService` at: `afterInit` (start counting bytes), `startMatch`, `joinSocketToRoom`,
-`resumeVisit`, `endVisit`, the end-of-time callback, and `clearRoom`. Per-room memory is dropped in `clearRoom` and
-keyed by room number, with `roomMeta.matchId` as the permanent id. Nothing is written until the room is
-removed, in one transaction, so a server crash loses the matches running at that moment. Stats errors are
+`resumeVisit`, `endVisit` and `clearRoom`. Per-room memory is dropped in `clearRoom` and
+keyed by room number, with `roomMeta.matchId` as the permanent id. Each stay is written as it
+ends, together with the arena's totals so far, so a server crash loses only the stays going on at that moment. Stats errors are
 caught inside the service; without a database it does nothing.
 
 | Table | One row per | Holds |
 | --- | --- | --- |
-| `stat_matches` | match that started | kind (`quick`/`custom`), start, end, actual and planned length, `full_time`, stays, bytes sent/received (all real players) |
-| `stat_stays` | stay of a real player in a running match | guest/account flag, start, end, bytes sent/received |
+| `stat_matches` | arena that opened | kind (`quick` = public, `custom` = player-made), start, end, length, stays, bytes sent/received (all real players). `planned_ms` and `full_time` are left over from timed matches, always 0 now |
+| `stat_stays` | stay (visit) of a real player | guest/account flag, start, end, bytes sent/received |
 
 No names, addresses or socket ids are stored in these tables (replays, §5f, do hold names and socket ids). Definitions:
 
-- **Player stay:** from match start (or a later join) until the player leaves or the match ends. Guests count;
-  bots and waiting-room time never do. Leaving and rejoining is two stays.
-- **Match duration:** real time from start to removal of the room, including matches that ended early because
-  everyone left (`full_time = 0`). A waiting room that never starts is not a match.
+- **Visit length:** from entering the arena (or the start of a player-made room) until the visit ends. Guests count;
+  bots and waiting-room time never do. Coming back within the minute is the same visit.
+- **Life length:** from a spawn to the death or the end of the visit, from the `lives` table (`LivesService.lengths`).
+- **Arena length:** from opening to closing. Arenas still open are left out. A waiting room that never starts is not one.
 - **Bandwidth:** bytes over real players' sockets during their stays, read from counters at join and at
   leave/end, so the movement path pays nothing. WebSocket: Node's `bytesRead`/`bytesWritten` on the TCP
   socket (frame headers included). Polling: request and response headers plus bodies, once per HTTP request. A
@@ -447,9 +437,9 @@ No names, addresses or socket ids are stored in these tables (replays, §5f, do 
   higher behind nginx), the WebSocket upgrade handshake, a poll still pending at leave. If the counters can't be
   found, bandwidth is stored as NULL rather than a wrong number.
 
-Matches and their stays belong to the period their match ended in; the endpoint also returns the previous
-period of the same length, medians, a guest/account split, a quick/player-made split, trend bars and the latest matches.
-`live` is the number of matches running now, their players and the longest time so far, read from memory and never
+Arenas, visits and lives each belong to the period they ended in; the endpoint also returns the previous
+period of the same length, medians, a guest/account split, a public/player-made split, trend bars and the latest arenas.
+`live` is the number of arenas open now, their players and the longest time so far, read from memory and never
 part of the averages.
 
 ---
@@ -500,7 +490,7 @@ stops working (a startup warning logs why, nothing else breaks).
 
 | Store                                                                     | What lives there                                                                                                                                                                                                                                     | Lifetime                                                                                                    | Written/read by                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| **Server memory** | `RoomsService.rooms` (kind, match id, start; host, visibility and length for player-made rooms), `PlayersService.rooms` (position/health/kills/deaths/etc, bots included), wait pools, plus what each combat service keeps per player | Per match, forgotten by `RoomsService.removeRoom`. Logged-in players' results so far go to SQLite every 15 s and on shutdown, so a crash loses little | Synchronous services, live objects |
+| **Server memory** | `RoomsService.rooms` (kind, match id, start; host and visibility for player-made rooms), `PlayersService.rooms` (position/health/kills/deaths/etc, bots included), plus what each combat service keeps per player | Per match, forgotten by `RoomsService.removeRoom`. Logged-in players' results so far go to SQLite every 15 s and on shutdown, so a crash loses little | Synchronous services, live objects |
 | **SQLite** | `accounts`, `sessions`, `match_results`, `friendships`, `stat_matches`, `stat_stays` (§5e) | Permanent; file at `ACCOUNTS_DB` (`/var/lib/vynix/accounts.sqlite` on the VPS, `server/data/accounts.sqlite` in dev) | `AccountsService` |
 | **In-process memory (server)**                                      | Spatial proximity grid (`PhysicsService.grid`), per-socket position history for lag comp (`positionHistory`), tree canopy/trunk obstacle lists, bot FSM state (`BotsService.botStates`/`botTargets`), regen/bot tick `setInterval` handles | Until process restart —**none of this survives a restart or works across multiple server instances** | `PhysicsService`, `BotsService`, `CombatService`                   |
 | **`client/public/POS.json`**                                      | Baked vegetation placement (tree positions/rotations/scale) generated at build/content time                                                                                                                                                          | Static asset                                                                                                | Client renders from it; server reads it directly for occlusion (see §6) |
@@ -539,15 +529,12 @@ bot-specific code anywhere in `client/`.
 - **No horizontal scaling.** §7 — the spatial grid, position history, and bot state are all
   single-process memory. Scaling past one server instance needs this moved to a shared
   store first.
-- **Match timers don't survive a restart.** `RoomsService.scheduleEnd` is a plain
-  `setTimeout` — a crash mid-match loses the game-over timer, and the eventual `gameOver` emit.
+- **Arenas don't survive a restart.** Lives and visits are saved (§5d-2), but the arena, its bots and boxes are memory only:
+  after a restart the client finds another one.
 - **Real player Y is client-authoritative.** `TerrainService`/terrain occlusion is only used for
   bots and shot-occlusion math — a modified client could in principle report an off-terrain
   position; there's no server-side rejection of impossible positions today.
-- **No matchmaking skill/region logic.** `RoomsService.findAvailableRoom` just returns the first
-  room under the player cap; `MIN_PLAYERS_TO_START = 1` means a solo player always gets a room
-  immediately (filled with bots), so there's effectively no "waiting for players" state in
-  practice despite the event existing.
+- **No matchmaking skill/region logic.** `RoomsService.findAvailableRoom` returns the busiest arena with a free seat.
 - **Shot-diagnostics tooling exists but is disabled by default** (`CombatService`,
   `PhysicsService.describeOcclusion`) — a per-shot JSONL tracer, commented out because it costs a
   synchronous disk write per shot. It's the fastest path to re-diagnosing a hit-detection

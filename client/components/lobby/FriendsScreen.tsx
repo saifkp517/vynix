@@ -11,7 +11,7 @@ const statusOf = (f: Friend) =>
   f.room
     ? `Hosting room ${f.room.roomId} · ${f.room.playerCount}/${f.room.maxPlayers}`
     : f.playing
-      ? "In a match"
+      ? "Playing"
       : f.online
         ? "Online"
         : "Offline";

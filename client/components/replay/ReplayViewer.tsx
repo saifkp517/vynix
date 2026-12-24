@@ -148,7 +148,7 @@ function Overlay({ engine, mode, onMode, targetId, onFollow }: {
             <ArrowLeft className="h-4 w-4" aria-hidden /> Stats
           </Link>
           <span className="hidden text-neutral-300 sm:inline">
-            {header.kind === "quick" ? "Quick match" : "Player-made room"},{" "}
+            {header.kind === "quick" ? "Public arena" : "Player-made room"},{" "}
             {new Date(header.startedAt).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
           </span>
         </div>

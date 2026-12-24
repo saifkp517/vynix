@@ -90,8 +90,6 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
             kills={0}
             pingRef={arena.pingRef}
             isPlayerDead={arena.isPlayerDeadRef}
-            gameOver={false}
-            onExit={exit}
             practice
             inputBlocked={ended}
           />

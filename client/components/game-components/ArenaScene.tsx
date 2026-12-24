@@ -32,8 +32,6 @@ interface Props {
   vegetationPositions: Vegetation[];
   /** False once there is something to click: PointerLockControls re-captures the mouse on any click. */
   captureMouse: boolean;
-  /** Stop drawing and hold the last frame. */
-  paused?: boolean;
   /** More things in the scene. */
   children?: React.ReactNode;
 }
@@ -58,7 +56,7 @@ function useObstacles(stage: ArenaStage) {
   return { addObstacleRef, removeObstacleRef };
 }
 
-export default function ArenaScene({ stage, arena, roomId, vegetationPositions, captureMouse, paused = false, children }: Props) {
+export default function ArenaScene({ stage, arena, roomId, vegetationPositions, captureMouse, children }: Props) {
   const { playerDataRef, playerCenterRef, cameraDirectionRef, controlsRef, listenerRef, isTouch, handleComponentStatusChange } = stage;
   const { isPlayerDeadRef, pingRef } = arena;
   const { addObstacleRef, removeObstacleRef } = useObstacles(stage);
@@ -122,7 +120,6 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
             outputColorSpace: SRGBColorSpace,
           }}
           dpr={dpr}
-          frameloop={paused ? 'demand' : 'always'}
           style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: antialias ? 'auto' : 'pixelated', background: ATMOSPHERE.fog }}
           camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
         >

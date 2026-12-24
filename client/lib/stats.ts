@@ -13,14 +13,15 @@ export const PERIODS: { id: Period; label: string }[] = [
 
 interface Totals {
   matches: number;
-  fullTimeMatches: number;
   stays: number;
   avgStayMs: number | null;
+  lives: number;
+  avgLifeMs: number | null;
   avgMatchMs: number | null;
   avgSentBytes: number | null;
   avgReceivedBytes: number | null;
   avgTotalBytes: number | null;
-  /** Matches whose bandwidth could be measured. */
+  /** Arenas whose bandwidth could be measured. */
   measuredMatches: number;
 }
 
@@ -29,10 +30,11 @@ export interface StatsSummary {
   period: Period;
   since: number;
   bucketMs: number;
-  /** Matches in progress, not part of any average. */
+  /** Arenas open now ("matches" throughout), not part of any average. */
   live: { matches: number; players: number; longestMs: number | null };
   current: Totals & {
     medianStayMs: number | null;
+    medianLifeMs: number | null;
     medianMatchMs: number | null;
     medianTotalBytes: number | null;
   };
@@ -54,8 +56,6 @@ export interface StatsSummary {
     endedAt: number;
     kind: "quick" | "custom";
     durationMs: number;
-    plannedMs: number;
-    fullTime: boolean;
     stays: number;
     sent: number | null;
     received: number | null;

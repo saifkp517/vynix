@@ -10,7 +10,7 @@ import { StompService } from './stomp.service';
 import { PhysicsService } from '../physics/physics.service';
 import { PlayersService } from '../players/players.service';
 import { type Player } from '../players/players.types';
-import { leadingTeam, teamForNewcomer, type Team } from '../../../../shared/teams';
+import { teamForNewcomer, type Team } from '../../../../shared/teams';
 import { POINTS } from '../../../../shared/scoring';
 
 Logger.overrideLogger(false);
@@ -171,24 +171,5 @@ describe('team points', () => {
     await kill(h, 'me');
     expect(h.store.me.score).toBeGreaterThan(0);
     expect(h.events('teamScores')).toEqual([]);
-  });
-
-  it('decide the winner, or a draw', () => {
-    expect(leadingTeam({ blue: 200, orange: 150 })).toBe('blue');
-    expect(leadingTeam({ blue: 0, orange: 150 })).toBe('orange');
-    expect(leadingTeam({ blue: 150, orange: 150 })).toBeNull();
-  });
-});
-
-describe('a newcomer', () => {
-  const side = (blue: number, orange: number) => [
-    ...Array(blue).fill({ team: 'blue' }),
-    ...Array(orange).fill({ team: 'orange' }),
-  ];
-  it('joins the smaller team, or the losing one if they are even', () => {
-    expect(teamForNewcomer(side(0, 0))).toBe('blue');
-    expect(teamForNewcomer(side(1, 0))).toBe('orange');
-    expect(teamForNewcomer(side(2, 3), { blue: 900, orange: 0 })).toBe('blue');
-    expect(teamForNewcomer(side(2, 2), { blue: 900, orange: 0 })).toBe('orange');
   });
 });

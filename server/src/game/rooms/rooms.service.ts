@@ -7,30 +7,29 @@ import { type RoomMode } from '../../../../shared/teams';
 
 import { MAX_PLAYERS } from './rooms.constants';
 
-/** What a player-made room adds to a plain one. Quick matches have no host. */
+/** What a player-made room adds to a plain arena, which has no host. */
 export interface CustomRoomOptions {
-    /** 0 once every logged-in player has left a running match. */
+    /** 0 once every logged-in player has left a running room. */
     hostAccountId: number;
     hostId: string;
     hostName: string;
     visibility: 'public' | 'private';
-    durationMs: number;
 }
 
 export interface RoomMeta extends Partial<CustomRoomOptions> {
+    /** An arena that Find Match fills ('quick'), or a player-made room. */
     kind: 'quick' | 'custom';
     mode: RoomMode;
     /** Permanent id for saved results: room numbers get reused. */
     matchId: string;
+    /** Missing in a waiting room. */
     startTime?: number;
-    /** Of the running match. */
-    duration?: number;
 }
 
 @Injectable()
 export class RoomsService {
     private readonly rooms = new Map<string, RoomMeta>();
-    // One pending timer per room: closing an idle waiting room, or game over.
+    // One per waiting room, which closes if it isn't started. An arena has no end of its own.
     private readonly timers = new Map<string, NodeJS.Timeout>();
     private readonly removedListeners: ((roomId: string) => void)[] = [];
     private queue: Promise<unknown> = Promise.resolve();
@@ -55,19 +54,15 @@ export class RoomsService {
         this.removedListeners.push(listener);
     }
 
-    setRoomStart(roomId: string, startTime: number, duration: number): void {
+    /** Play begins, and goes on until the last real player's visit ends. */
+    setStarted(roomId: string, startTime: number): void {
         const meta = this.rooms.get(roomId);
-        if (meta) Object.assign(meta, { startTime, duration });
+        if (meta) meta.startTime = startTime;
+        clearTimeout(this.timers.get(roomId));
+        this.timers.delete(roomId);
     }
 
-    getRoomStart(roomId: string): { startTime: number; duration: number } | null {
-        const meta = this.rooms.get(roomId);
-        if (!meta?.startTime) return null;
-
-        return { startTime: meta.startTime, duration: meta.duration ?? 0 };
-    }
-
-    /** Creates a room under a free 4-digit number: a quick match, or a player-made room. */
+    /** Creates a room under a free 4-digit number: an arena for Find Match, or a player-made room. */
     createRoom(mode: RoomMode = 'ffa', custom?: CustomRoomOptions): string {
         for (let attempt = 0; attempt < 500; attempt++) {
             const roomId = String(randomInt(1000, 10000));
@@ -94,22 +89,26 @@ export class RoomsService {
         if (meta) Object.assign(meta, { hostAccountId: accountId, hostId: playerId, hostName: name });
     }
 
+    /** `playerCount`: real players, those who may return included. */
     getAllRooms(): { roomId: string; playerCount: number }[] {
         return [...this.rooms.keys()].map((roomId) => ({
             roomId,
-            playerCount: this.playersService.countPlayers(roomId),
+            playerCount: this.playersService.countRealPlayers(roomId),
         }));
     }
 
-    /** A quick match in this mode with space. Never a player-made room: those are joined by choice. */
+    /** The arena in this mode with the most real players that has space. Never a player-made room: those are joined by choice. */
     findAvailableRoom(mode: RoomMode = 'ffa'): string | null {
-        for (const { roomId, playerCount } of this.getAllRooms()) {
-            if (playerCount >= MAX_PLAYERS) continue;
+        const open = this.getAllRooms().filter(({ roomId, playerCount }) => {
             const meta = this.getMeta(roomId);
-            if (meta?.kind === 'quick' && meta.mode === mode) return roomId;
-        }
+            return meta?.kind === 'quick' && meta.mode === mode && playerCount < MAX_PLAYERS;
+        });
+        return open.sort((a, b) => b.playerCount - a.playerCount)[0]?.roomId ?? null;
+    }
 
-        return null;
+    /** Real players on the whole server. */
+    countRealPlayers(): number {
+        return this.getAllRooms().reduce((sum, { playerCount }) => sum + playerCount, 0);
     }
 
     removeRoom(roomId: string): void {
@@ -121,11 +120,10 @@ export class RoomsService {
     }
 
     /**
-     * Ends a room after `delayMs`: calls onExpiry (while the room's data is still
-     * there), then removes it. Replaces the room's previous timer; removing
-     * the room earlier cancels it.
+     * Closes a waiting room after `delayMs`: calls onExpiry (while the room's data is still
+     * there), then removes it. Starting or removing the room earlier cancels it.
      */
-    scheduleEnd(
+    scheduleClose(
         roomId: string,
         onExpiry: (roomId: string) => void,
         delayMs: number,

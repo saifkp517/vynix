@@ -7,22 +7,22 @@ import { GameGateway, type RoomInfo } from '../gateway/game.gateway';
 import { PlayersService } from '../players/players.service';
 import { type PlayerSocket } from '../players/players.types';
 import {
-  CUSTOM_DURATIONS_MIN,
   CUSTOM_MIN_PLAYERS,
   MAX_CUSTOM_PLAYERS,
   MAX_OPEN_ROOMS,
   MAX_PLAYERS,
+  SERVER_FULL,
   WAITING_ROOM_MAX_MS,
 } from '../rooms/rooms.constants';
 import { RoomsService } from '../rooms/rooms.service';
-import { countTeams, isRoomMode, isTeam, TEAM_NAME, TEAM_SIZE, TEAMS } from '../../../../shared/teams';
+import { canJoinTeam, countTeams, isRoomMode, isTeam, TEAM_NAME, TEAM_SIZE, TEAMS } from '../../../../shared/teams';
 
-const SERVER_FULL = 'All rooms are in use right now. Try again in a few minutes.';
+const ROOMS_FULL = 'All player-made rooms are in use right now. Try again in a few minutes.';
 
 /**
  * Player-made rooms: create, list, join, start, leave. Every handler replies
  * through the ack: `{ error }` or a result. No bots are ever added to them.
- * Running quick matches are public too: listed and joined here, bots included.
+ * The arenas Find Match fills are public too: listed and joined here, bots included.
  */
 @WebSocketGateway(gatewayOptions)
 export class RoomsGateway {
@@ -41,12 +41,11 @@ export class RoomsGateway {
     return { rooms: rooms.filter((r) => r?.visibility === 'public') };
   }
 
-  /** A running quick match, for the public list. Null once it's over, or if it's a player-made room. */
+  /** An arena Find Match fills, for the public list. Null if it's a player-made room. */
   private describeQuickMatch(roomId: string): RoomInfo | null {
     const meta = this.rooms.getMeta(roomId);
     if (meta?.kind !== 'quick') return null;
-    const start = this.rooms.getRoomStart(roomId);
-    if (!start) return null;
+    if (!meta.startTime) return null;
     const players = Object.values(this.players.getEveryoneInRoom(roomId));
     const botCount = players.filter((p) => p.isBot).length;
     if (players.length === botCount) return null; // about to be removed
@@ -55,9 +54,8 @@ export class RoomsGateway {
       hostId: '',
       hostName: '',
       visibility: 'public',
-      durationMs: start.duration,
       status: 'playing',
-      startTime: start.startTime,
+      startTime: meta.startTime,
       playerCount: players.length,
       botCount,
       maxPlayers: MAX_PLAYERS,
@@ -68,21 +66,21 @@ export class RoomsGateway {
   @SubscribeMessage('rooms:create')
   create(
     @ConnectedSocket() socket: PlayerSocket,
-    @MessageBody() body: { minutes?: unknown; visibility?: unknown; mode?: unknown; resumeToken?: unknown },
+    @MessageBody() body: { visibility?: unknown; mode?: unknown; resumeToken?: unknown },
   ) {
     const hostAccountId = socket.accountId;
     if (!hostAccountId) return { error: 'Log in to create a room.' };
     // `mode` is missing from pages loaded before teams existed.
-    const { minutes, visibility, mode = 'ffa' } = body ?? {};
-    if (!CUSTOM_DURATIONS_MIN.includes(minutes as number)) return { error: 'Pick a match length.' };
+    const { visibility, mode = 'ffa' } = body ?? {};
     if (visibility !== 'public' && visibility !== 'private') return { error: 'Pick public or private.' };
     if (!isRoomMode(mode)) return { error: 'Pick free for all or teams.' };
 
     return this.rooms.exclusive(() => {
       const open = this.rooms.getAllRooms();
       if (open.length >= MAX_OPEN_ROOMS || this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) {
-        return { error: SERVER_FULL };
+        return { error: ROOMS_FULL };
       }
+      if (this.game.isServerFull(socket, body.resumeToken)) return { error: SERVER_FULL };
       this.game.leaveForAnother(socket, body.resumeToken);
 
       const playerId = randomUUID();
@@ -91,11 +89,10 @@ export class RoomsGateway {
         hostId: playerId,
         hostName: socket.username,
         visibility,
-        durationMs: (minutes as number) * 60_000,
       });
-      this.rooms.scheduleEnd(
+      this.rooms.scheduleClose(
         roomId,
-        () => this.game.closeRoom(roomId, 'The room closed because the match wasn’t started.'),
+        () => this.game.closeRoom(roomId, 'The room closed because it wasn’t started.'),
         WAITING_ROOM_MAX_MS,
       );
       this.game.joinSocketToRoom(socket, roomId, playerId);
@@ -125,8 +122,9 @@ export class RoomsGateway {
           return { error: 'This room is private. Only the host’s friends can join.' };
         }
       }
-      if (this.players.countPlayers(roomId) >= MAX_PLAYERS) return { error: 'That room is full.' };
-      if (meta.kind === 'custom' && this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) return { error: SERVER_FULL };
+      if (this.players.countRealPlayers(roomId) >= MAX_PLAYERS) return { error: 'That room is full.' };
+      if (meta.kind === 'custom' && this.seatsTaken(socket) >= MAX_CUSTOM_PLAYERS) return { error: ROOMS_FULL };
+      if (this.game.isServerFull(socket, body.resumeToken)) return { error: SERVER_FULL };
       const nameError = this.game.setGuestName(socket, body.username);
       if (nameError) return { error: nameError };
 
@@ -163,7 +161,7 @@ export class RoomsGateway {
         if (empty) return { error: `${TEAM_NAME[empty]} needs at least one player.` };
       }
 
-      this.game.startMatch(roomId, meta.durationMs!);
+      this.game.startMatch(roomId);
       return { ok: true };
     });
   }
@@ -186,6 +184,8 @@ export class RoomsGateway {
       if (!playerId || !inRoom[playerId]) return { error: 'That room has closed.' };
       if (inRoom[playerId].team === team) return { ok: true };
       if (countTeams(Object.values(inRoom))[team] >= TEAM_SIZE) return { error: `${TEAM_NAME[team]} is full.` };
+      const others = Object.entries(inRoom).filter(([id]) => id !== playerId).map(([, p]) => p);
+      if (!canJoinTeam(team, others)) return { error: `${TEAM_NAME[team]} is too far ahead. Even up the teams first.` };
 
       this.players.updatePlayerInRoom(roomId, playerId, { team });
       this.game.server.to(roomId).emit('teamChanged', { id: playerId, team });

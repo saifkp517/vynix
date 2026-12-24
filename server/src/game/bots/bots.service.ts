@@ -1,4 +1,4 @@
-import { countTeams, sameTeam, TEAMS, type Team } from '../../../../shared/teams';
+import { countTeams, type RoomMode, sameTeam, TEAMS, type Team } from '../../../../shared/teams';
 import { PotionsService } from '../combat/potions.service';
 import type { PotionType } from '../../../../shared/potions';
 
@@ -102,7 +102,10 @@ import {
   BOT_EDGE_MARGIN,
   BOT_RETREAT_SHIELD_MIN_MS,
   BOT_VENGEANCE_RATE,
-  BOT_TEAM_FILL_TARGET,
+  BOT_LEAVE_WAIT_MS,
+  BOT_STILL_FIGHTING_MS,
+  botsWanted,
+  teamBotsWanted,
 } from './bots.constants';
 import { advanceLeap, flyOut, isAirborne, isPathClear, type Leap, type LeapPlan, planLeap, stepAir, type World } from './bots.air';
 import { pickAttack } from './bots.attack';
@@ -172,8 +175,6 @@ interface BotState {
   // Vertical speed while off the ground on a climb or a fall.
   vy: number;
   targetAcquiredAt: number;
-  /** Making room for a real player: gone on the next tick. */
-  leaving?: boolean;
   velocity: Vector3;
   // Horizontal speed (units per second) left over from fireball knockback;
   // decays every tick, see applyKnockback.
@@ -212,8 +213,11 @@ export class BotsService implements OnModuleDestroy {
   private readonly botTargets = new Map<string, string>();
   // Per-bot traits + independent think-timer state — see BotState.
   private readonly botStates = new Map<string, BotState>();
-  // Matches whose teams are being filled (keyed by their tick loop); true: look again when done.
-  private readonly balancing = new Map<NodeJS.Timeout, boolean>();
+  // Arenas that bots are joining right now (keyed by their tick loop).
+  private readonly balancing = new Set<NodeJS.Timeout>();
+  private readonly roomModes = new Map<string, RoomMode>();
+  // Arenas with a bot too many that is still fighting, and since when.
+  private readonly surplusSince = new Map<string, number>();
   // Per room, so its bots don't leap on the same beat or all search on one tick.
   private readonly roomLastLeapAt = new Map<string, number>();
   private readonly roomLastSearchAt = new Map<string, number>();
@@ -233,89 +237,85 @@ export class BotsService implements OnModuleDestroy {
   ) {}
 
   /**
-   * Trickles bots into the room one at a time on a random delay so it reads
-   * as real players joining rather than a room instantly filling up. Does
-   * not await the trickle itself — callers get control back immediately.
+   * Starts the bots of an arena. They join one at a time on a random delay, so it
+   * reads as real players joining rather than a room instantly filling up.
    */
-  fillRoom(roomId: string, targetCount: number, server: Server): void {
-    const players = this.playersService.getEveryoneInRoom(roomId);
-    const botsNeeded = targetCount - Object.keys(players).length;
-
-    if (botsNeeded <= 0) return;
-
+  open(roomId: string, mode: RoomMode, server: Server): void {
+    this.roomModes.set(roomId, mode);
     this.startTicking(roomId, server);
-    void this.trickleBots(roomId, botsNeeded, server);
-  }
-
-  private async trickleBots(roomId: string, count: number, server: Server): Promise<void> {
-    for (let i = 0; i < count; i++) {
-      await delay(randomJoinDelay());
-      // Room may have ended (game-over cleanup / stopRoom) while we were
-      // waiting — stop trickling instead of spawning bots into a dead room.
-      if (!this.roomIntervals.has(roomId)) return;
-      this.spawnBot(roomId, server);
-    }
-  }
-
-  /** Fills both sides of a match in teams with bots, and starts them playing. */
-  fillTeams(roomId: string, server: Server): void {
-    this.startTicking(roomId, server);
-    void this.balanceTeams(roomId, server);
+    void this.balance(roomId, server);
   }
 
   /**
-   * Keeps the sides even: a side with a bot too many loses one at once, a side
-   * short of players gets bots one at a time, like trickleBots. Call when a
-   * real player joins or leaves; does nothing in a room without bots.
+   * Keeps the right number of bots (see botsWanted). Bots that are missing join
+   * one at a time; those too many leave as soon as they can be spared (see
+   * dismissSurplus). Call when a real player joins or leaves; does nothing in a
+   * room without bots.
    */
-  async balanceTeams(roomId: string, server: Server): Promise<void> {
-    const match = this.roomIntervals.get(roomId);
-    if (!match) return;
+  async balance(roomId: string, server: Server): Promise<void> {
+    const arena = this.roomIntervals.get(roomId);
+    if (!arena) return;
+    if (this.balancing.has(arena)) return; // it looks again before every bot
+    this.balancing.add(arena);
     try {
-      if (this.balancing.has(match)) {
-        this.balancing.set(match, true);
-        this.settleTeams(roomId);
-        return;
+      while (this.sideShortOfBots(roomId)) {
+        await delay(randomJoinDelay());
+        // Over, or the room number is already someone else's.
+        if (this.roomIntervals.get(roomId) !== arena) return;
+        const side = this.sideShortOfBots(roomId);
+        if (side) this.spawnBot(roomId, server, side === 'ffa' ? undefined : side);
       }
-      this.balancing.set(match, true);
-      while (this.balancing.get(match)) {
-        this.balancing.set(match, false);
-        while (this.settleTeams(roomId)) {
-          await delay(randomJoinDelay());
-          // Over, or the room number is already someone else's.
-          if (this.roomIntervals.get(roomId) !== match) return;
-          const team = this.settleTeams(roomId);
-          if (team) this.spawnBot(roomId, server, team);
-        }
-      }
-      this.balancing.delete(match);
     } catch (err) {
-      this.balancing.delete(match);
-      console.error(`[Bots] Could not balance the teams in room ${roomId}:`, err);
+      console.error(`[Bots] Could not fill room ${roomId}:`, err);
+    } finally {
+      this.balancing.delete(arena);
     }
   }
 
-  /** Sends surplus bots away and returns the side that needs one more, if any. */
-  private settleTeams(roomId: string): Team | null {
-    const players = Object.entries(this.playersService.getEveryoneInRoom(roomId))
-      .filter(([id]) => !this.botStates.get(id)?.leaving);
-    const real = countTeams(players.map(([, p]) => p).filter((p) => !p.isBot));
-    const seats = Math.max(BOT_TEAM_FILL_TARGET, real.blue, real.orange);
+  /** How many bots each side has and should have; one side called 'ffa' without teams. */
+  private sides(roomId: string): { side: Team | 'ffa'; bots: [string, Player][]; wanted: number }[] {
+    const players = Object.entries(this.playersService.getEveryoneInRoom(roomId));
+    const real = players.map(([, p]) => p).filter((p) => !p.isBot);
+    const bots = players.filter(([, p]) => p.isBot);
+    if (this.roomModes.get(roomId) !== 'teams') return [{ side: 'ffa', bots, wanted: botsWanted(real.length) }];
+    const wanted = teamBotsWanted(countTeams(real));
+    return TEAMS.map((side) => ({ side, bots: bots.filter(([, p]) => p.team === side), wanted: wanted[side] }));
+  }
 
-    const short = { blue: 0, orange: 0 };
-    for (const team of TEAMS) {
-      const side = players.filter(([, p]) => p.team === team);
-      short[team] = seats - side.length;
-      if (short[team] >= 0) continue;
-      // Dead ones first: nobody sees those vanish.
-      const bots = side.filter(([, p]) => p.isBot).sort(([, a], [, b]) => Number(b.isDead) - Number(a.isDead));
-      for (const [id] of bots.slice(0, -short[team])) {
-        const state = this.botStates.get(id);
-        if (state) state.leaving = true;
-      }
+  private sideShortOfBots(roomId: string): Team | 'ffa' | null {
+    const [most] = this.sides(roomId)
+      .map(({ side, bots, wanted }) => ({ side, short: wanted - bots.length }))
+      .sort((a, b) => b.short - a.short);
+    return most.short > 0 ? most.side : null;
+  }
+
+  /**
+   * Sends away bots there are too many of: a dead one first (nobody sees it
+   * vanish), then one that isn't fighting, lowest score first. If all of them
+   * are fighting, waits for one to stop, BOT_LEAVE_WAIT_MS at most.
+   */
+  private dismissSurplus(roomId: string, server: Server, now = Date.now()): void {
+    let waiting = false;
+    for (const { bots, wanted } of this.sides(roomId)) {
+      const surplus = bots.length - wanted;
+      if (surplus <= 0) continue;
+      const since = this.surplusSince.get(roomId) ?? now;
+      this.surplusSince.set(roomId, since);
+      const ready = bots
+        .map(([id, bot]) => ({ id, bot, rank: bot.isDead ? 0 : this.isFighting(id, bot, now) ? 2 : 1 }))
+        .filter(({ rank }) => rank < 2 || now - since >= BOT_LEAVE_WAIT_MS)
+        .sort((a, b) => a.rank - b.rank || (a.bot.score ?? 0) - (b.bot.score ?? 0));
+      for (const { id, bot } of ready.slice(0, surplus)) this.removeBot(roomId, id, bot.username, server);
+      if (ready.length < surplus) waiting = true;
     }
-    if (short.blue <= 0 && short.orange <= 0) return null;
-    return short.blue > short.orange ? 'blue' : 'orange';
+    if (!waiting) this.surplusSince.delete(roomId);
+  }
+
+  private isFighting(id: string, bot: Player, now: number): boolean {
+    const state = this.botStates.get(id);
+    return (
+      !!state && (state.fsmState === 'ENGAGED' || state.fightingBack || !!state.slam || now - (bot.lastFoughtAt ?? 0) < BOT_STILL_FIGHTING_MS)
+    );
   }
 
   /** Takes one bot out of a running match, as if it had quit. */
@@ -342,6 +342,8 @@ export class BotsService implements OnModuleDestroy {
     }
     this.roomLastLeapAt.delete(roomId);
     this.roomLastSearchAt.delete(roomId);
+    this.roomModes.delete(roomId);
+    this.surplusSince.delete(roomId);
   }
 
   /**
@@ -481,19 +483,9 @@ export class BotsService implements OnModuleDestroy {
   }
 
   private tickRoom(roomId: string, server: Server): void {
-    const players = this.playersService.getAllPlayersFromRoom(roomId);
     // Here, so that a bot is never removed while it is making its move.
-    for (const [id, { username }] of Object.entries(players)) {
-      if (!this.botStates.get(id)?.leaving) continue;
-      delete players[id];
-      this.removeBot(roomId, id, username, server);
-    }
-    const entities = Object.entries(players);
-
-    if (entities.length === 0) {
-      this.stopRoom(roomId);
-      return;
-    }
+    this.dismissSurplus(roomId, server);
+    const entities = Object.entries(this.playersService.getAllPlayersFromRoom(roomId));
 
     // Self-healing backstop: if a room somehow still has bots but no real
     // players (a missed disconnect event, a restart, a dev reload that never

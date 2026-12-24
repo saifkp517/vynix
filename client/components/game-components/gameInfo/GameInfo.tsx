@@ -9,7 +9,7 @@ import { setInputUiBlocked } from '@/lib/input';
 import { RadarUI } from './RadarUI';
 import Scoreboard from './Scoreboard';
 import { RoomNotices } from './RoomNotices';
-import { GameOverSequence, MatchTimer } from './GameOverSequence';
+import { LifeScore } from './LifeScore';
 import { CastCooldownRing } from '../hud/CastCooldownRing';
 import TouchControls from '../touch/TouchControls';
 import { Crosshair } from '../crosshair/CrossHair';
@@ -50,8 +50,8 @@ interface GameInfoProps {
   cameraDirectionRef: RefObject<Vector3>;
   playerDataRef?: RefObject<{ [playerId: string]: { user: any; position: Vector3; velocity: Vector3, cameraDirection: Vector3 } }>;
   isPlayerDead?: RefObject<boolean>;
-  gameOver: boolean;
-  onExit: () => void;
+  /** The Leave button in the settings panel; without it there is none. */
+  onExit?: () => void;
   /** The tutorial: no ping, scoreboard or room, which only mean something in a match. */
   practice?: boolean;
   /** Something over the game wants the mouse, like an open settings panel. */
@@ -70,7 +70,7 @@ const LOW_HEALTH_THRESHOLD = 80;
 const HEALTH_PIP_COLOR = '#34d399';
 
 const GameInfo: React.FC<GameInfoProps> = React.memo(
-  ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, gameOver, onExit, practice = false, inputBlocked = false }) => {
+  ({ crosshairRef, kills, pingRef, isPlayerDead, playerCenterRef, playerDataRef, cameraDirectionRef, onExit, practice = false, inputBlocked = false }) => {
     const roomId = useRoomStore((s) => s.roomId);
 
     const userid = usePlayerStore((s) => s.playerId);
@@ -128,22 +128,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       }, newHitEffect.duration);
     };
 
-    const [now, setNow] = useState(Date.now());
-    // Server sends startTime/duration once on 'gameStarted', caught by
-    // useMatchmaking on the lobby page (before this component mounts) and
-    // stashed in useRoomStore; remaining time is computed locally every
-    // tick instead of the server pushing a countdown.
-    const matchTiming = useRoomStore((state) => state.matchTiming);
-
-    useEffect(() => {
-      const interval = setInterval(() => setNow(Date.now()), 250);
-      return () => clearInterval(interval);
-    }, []);
-
-    const matchTimeRemainingMs = matchTiming
-      ? Math.max(0, matchTiming.startTime + matchTiming.duration - now)
-      : null;
-
     useEffect(() => {
       const interval = setInterval(() => {
         setPingInfo(pingRef.current || 0);
@@ -152,16 +136,14 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       return () => clearInterval(interval);
     }, []);
 
-    // Gameplay input is off while settings are open and once the
-    // match is over (lib/input also drops it while the player is dead).
+    // Gameplay input is off while settings are open (lib/input also drops it while the player is dead).
     useEffect(() => {
       // The scoreboard is an overlay you glance at, so it doesn't stop movement.
-      setInputUiBlocked(showSettings || gameOver || inputBlocked);
+      setInputUiBlocked(showSettings || inputBlocked);
       return () => setInputUiBlocked(false);
-    }, [showSettings, gameOver, inputBlocked]);
+    }, [showSettings, inputBlocked]);
 
     useEffect(() => {
-      if (gameOver) return; // Tab has to reach the exit button
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -199,7 +181,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         document.removeEventListener('keydown', handleKeyDown, { capture: true });
         document.removeEventListener('keyup', handleKeyUp, { capture: true });
       };
-    }, [showScoreboard, showSettings, gameOver]);
+    }, [showScoreboard, showSettings]);
 
     const getPingColor = (ping: number) => {
       if (ping < 50) return 'text-emerald-400';
@@ -281,8 +263,6 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
       Math.min(1, (LOW_HEALTH_THRESHOLD - healthInfo) / LOW_HEALTH_THRESHOLD),
     );
 
-    if (gameOver) return <GameOverSequence currentUserId={userid} onExit={onExit} />;
-
     return (
       <>
         {lowHealthOpacity > 0 && (
@@ -314,8 +294,7 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
         <LevelBanner />
         <RoomNotices />
 
-        {/* Match Timer - Top Center */}
-        {matchTimeRemainingMs !== null && <MatchTimer remainingMs={matchTimeRemainingMs} />}
+        {!practice && <LifeScore playerId={userid} />}
 
         {/* Network Status - Top Right */}
         <div className="fixed top-2 right-2 z-30">
@@ -472,6 +451,18 @@ const GameInfo: React.FC<GameInfoProps> = React.memo(
                   {isTouch
                     ? <SensitivitySlider kind="touch" label="Touch look sensitivity" />
                     : <SensitivitySlider kind="mouse" label="Mouse look sensitivity" />}
+                  {onExit && (
+                    <div className="px-6 pb-5">
+                      <button
+                        type="button"
+                        className="min-h-11 w-full rounded-lg border border-red-400/40 text-sm font-medium text-red-200 hover:bg-red-500/15 active:bg-red-500/15"
+                        onClick={onExit}
+                      >
+                        Leave arena
+                      </button>
+                      <p className="mt-2 text-center text-xs text-neutral-400">This run ends here. Its score is saved.</p>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

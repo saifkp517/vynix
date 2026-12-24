@@ -11,7 +11,6 @@ import { PlayerStatsScreen } from "@/components/account/PlayerStatsScreen";
 import { FriendsScreen } from "@/components/lobby/FriendsScreen";
 import { HomeScreen } from "@/components/lobby/HomeScreen";
 import { PrivateMatchScreen } from "@/components/lobby/PrivateMatchScreen";
-import { SearchingScreen } from "@/components/lobby/SearchingScreen";
 import { WaitingRoomScreen } from "@/components/lobby/WaitingRoomScreen";
 import { Frame } from "@/components/menu/Frame";
 import { Identity, Nav } from "@/components/menu/Header";
@@ -19,7 +18,7 @@ import { SettingsScreen } from "@/components/settings/SettingsScreen";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { useFriendsStore, useLobbyConnection } from "@/hooks/useFriendsStore";
 import { useLandingAnalytics } from "@/hooks/useLandingAnalytics";
-import { useMatchmaking, MATCH_SIZE } from "@/hooks/useMatchmaking";
+import { useMatchmaking } from "@/hooks/useMatchmaking";
 import { useRunToReturnTo } from "@/hooks/useRunToReturnTo";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { requestGameFullscreen } from "@/lib/fullscreen";
@@ -38,7 +37,6 @@ export default function Menu() {
   const {
     status: matchmakingStatus,
     isMatchmaking,
-    roomId,
     players: lobbyPlayers,
     error: matchmakingError,
     findMatch,
@@ -84,9 +82,8 @@ export default function Menu() {
 
   const runToReturnTo = useRunToReturnTo(!isMatchmaking && !room);
 
-  const inLobby = isMatchmaking && !!roomId;
-  const view = room ? "room" : inLobby ? "lobby" : screen;
-  const inRoom = view === "room" || view === "lobby";
+  const view = room ? "room" : screen;
+  const inRoom = view === "room";
 
   useEffect(() => {
     if (view === "home" || inRoom) return;
@@ -150,8 +147,6 @@ export default function Menu() {
         onLeave={leaveRoom}
       />
     );
-  } else if (view === "lobby") {
-    content = <SearchingScreen players={lobbyPlayers} matchSize={MATCH_SIZE} status={matchmakingStatus} onCancel={cancelMatch} />;
   } else if (view === "friends") {
     content = <FriendsScreen onJoin={handleJoinRoom} onBack={goHome} />;
   } else if (view === "stats") {

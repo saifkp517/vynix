@@ -1,6 +1,6 @@
 "use client";
 
-// A player-made room before its match starts.
+// A player-made room before it starts.
 
 import { useState } from "react";
 import { Globe, Loader2, Lock } from "lucide-react";
@@ -9,7 +9,7 @@ import { ErrorNote, Screen } from "@/components/menu/Frame";
 import { PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
 import { errorText, type RoomInfo } from "@/lib/lobby";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
-import { countTeams, TEAM_COLOR, TEAM_NAME, TEAM_SIZE, TEAMS, type Team } from "../../../shared/teams";
+import { canJoinTeam, countTeams, TEAM_COLOR, TEAM_NAME, TEAM_SIZE, TEAMS, type Team } from "../../../shared/teams";
 import { PlayerSlot, type SlotPlayer } from "./PlayerSlot";
 
 interface RoomPlayer extends SlotPlayer {
@@ -28,7 +28,7 @@ export function WaitingRoomScreen({
   room: RoomInfo;
   players: RoomPlayer[];
   isHost: boolean;
-  /** The match has started and the page is about to change. */
+  /** Play has started and the page is about to change. */
   starting: boolean;
   onStart: () => Promise<void>;
   onSetTeam: (team: Team) => Promise<void>;
@@ -69,9 +69,9 @@ export function WaitingRoomScreen({
   const VisibilityIcon = room.visibility === "public" ? Globe : Lock;
 
   let status: string;
-  if (starting) status = "Match starting…";
+  if (starting) status = "Starting…";
   else if (!isHost) status = `Waiting for ${room.hostName || "the host"} to start`;
-  else status = enough ? "Start match" : waitingFor;
+  else status = enough ? "Start" : waitingFor;
 
   return (
     <Screen
@@ -100,7 +100,7 @@ export function WaitingRoomScreen({
           <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-neutral-300">
             <VisibilityIcon aria-hidden className="h-3.5 w-3.5" />
             <span className="tabular-nums">
-              {room.visibility === "public" ? "Public" : "Friends of the host only"} · {room.durationMs / 60_000} min match{teams && " · Teams"} · {players.length}/{room.maxPlayers} players
+              {room.visibility === "public" ? "Public" : "Friends of the host only"}{teams && " · Teams"} · {players.length}/{room.maxPlayers} players
             </span>
           </p>
         </div>
@@ -111,14 +111,15 @@ export function WaitingRoomScreen({
               const members = players.filter((p) => p.team === team);
               const mine = members.some((p) => p.playerId === me);
               const full = members.length >= TEAM_SIZE;
+              const tooFarAhead = !canJoinTeam(team, players.filter((p) => p.playerId !== me));
               return (
                 <section key={team} aria-label={TEAM_NAME[team]} className={`${PANEL} flex min-w-0 flex-col gap-2 p-3 short:gap-1.5 short:p-2`}>
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-semibold" style={{ color: TEAM_COLOR[team] }}>
                       {TEAM_NAME[team]} <span className="tabular-nums">{members.length}/{TEAM_SIZE}</span>
                     </h3>
-                    <button type="button" disabled={busy || starting || mine || full} onClick={() => run(() => onSetTeam(team))} className={SMALL}>
-                      {mine ? "Your team" : full ? "Full" : `Join ${TEAM_NAME[team]}`}
+                    <button type="button" disabled={busy || starting || mine || full || tooFarAhead} onClick={() => run(() => onSetTeam(team))} className={SMALL}>
+                      {mine ? "Your team" : full ? "Full" : tooFarAhead ? "Too far ahead" : `Join ${TEAM_NAME[team]}`}
                     </button>
                   </div>
                   <ul className="grid grid-cols-5 gap-1.5">{seats(members, TEAM_SIZE)}</ul>

@@ -35,10 +35,8 @@ import { type LifeEnd, type LifeRow, LivesService, type VisitRow } from '../../a
 import { PresenceService } from '../social/presence.service';
 import { StatsService, type StatSocket } from '../../stats/stats.service';
 import { ReplaysService } from '../../stats/replays.service';
-import { MAX_PLAYERS, MIN_PLAYERS_TO_START } from '../rooms/rooms.constants';
-import { BOT_FILL_TARGET } from '../bots/bots.constants';
+import { IDLE_KICK_MS, MAX_PLAYERS, MAX_SERVER_PLAYERS, SERVER_FULL } from '../rooms/rooms.constants';
 
-const QUICK_MATCH_MS = 10 * 60_000;
 const RADAR_MS = 1000;
 /** This run of the server. */
 const BOOT_ID = randomUUID();
@@ -51,7 +49,6 @@ export interface RoomInfo {
     hostId: string;
     hostName: string;
     visibility: 'public' | 'private';
-    durationMs: number;
     status: 'waiting' | 'playing';
     startTime?: number;
     playerCount: number;
@@ -142,6 +139,7 @@ export class GameGateway
         this.stats.watch(this.server);
         this.replays.watch(this.server);
         setInterval(() => this.sendRadars(), RADAR_MS).unref();
+        setInterval(() => this.removeIdle(), RADAR_MS).unref();
         // Room numbers are reused, so nothing may outlive its room.
         this.roomsService.onRemoved((roomId) => this.clearRoom(roomId));
         this.combatService.onLifeEnded((roomId, player, by) => this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]));
@@ -197,6 +195,24 @@ export class GameGateway
         this.server.emit('serverRestarting');
     }
 
+    private noteActivity({ roomId, playerId }: { roomId: string; playerId: string }): void {
+        const player = this.playersService.getPlayerFromRoom(roomId, playerId);
+        if (player) player.lastActiveAt = Date.now();
+    }
+
+    /** Takes people who do nothing out of player-made rooms. */
+    private removeIdle(now = Date.now()): void {
+        for (const roomId of this.started) {
+            if (this.roomsService.getMeta(roomId)?.kind !== 'custom') continue;
+            for (const [id, player] of Object.entries(this.playersService.getEveryoneInRoom(roomId))) {
+                const visit = this.visits.get(id);
+                if (!visit?.socket || now - (player.lastActiveAt ?? now) < IDLE_KICK_MS) continue;
+                visit.socket.emit('removed', { message: 'You were taken out of the room for doing nothing for 3 minutes.' });
+                this.endVisit(visit);
+            }
+        }
+    }
+
     private sendRadars(): void {
         for (const roomId of this.started) {
             this.movementService.sendRadar(this.server, roomId);
@@ -222,7 +238,6 @@ export class GameGateway
     handleDisconnect(socket: PlayerSocket) {
         this.socketState.remove(socket.id);
         this.presence.remove(socket);
-        this.matchmakingService.removeFromWaitPool(socket.id);
 
         const visit = this.visits.playedBy(socket);
         if (visit) {
@@ -327,9 +342,12 @@ export class GameGateway
             this.resumeVisit(visit, socket);
             return;
         }
+        if (this.isServerFull(socket, resumeToken)) {
+            socket.emit('matchmakingRejected', { message: SERVER_FULL });
+            return;
+        }
         this.leaveForAnother(socket, resumeToken);
 
-        // Path A: an active room with space exists — join it directly
         const existingRoomId = this.roomsService.findAvailableRoom(mode);
 
         if (existingRoomId) {
@@ -337,39 +355,22 @@ export class GameGateway
             return;
         }
 
-        // Path B: no room available — enter the wait pool
-        const poolCount = this.matchmakingService.addToWaitPool(socket.id, mode);
-        this.server.emit('playerPoolCount', poolCount);
-
-        if (poolCount < MIN_PLAYERS_TO_START) {
-            socket.emit('waitingForPlayers', { count: poolCount });
-            return;
-        }
-
-        // Enough players — create a new room and drain the pool into it
         const roomId = this.roomsService.createRoom(mode);
-        const socketIds = this.matchmakingService.drainPool(mode);
+        this.joinSocketToRoom(socket, roomId);
+        this.startMatch(roomId);
+        this.botsService.open(roomId, mode, this.server);
+    }
 
-        for (const socketId of socketIds) {
-            const playerSocket = this.server.sockets.sockets.get(
-                socketId,
-            ) as PlayerSocket | undefined;
-
-            if (!playerSocket) continue; // gone since they joined the pool
-
-            this.joinSocketToRoom(playerSocket, roomId);
-        }
-
-        if (mode === 'teams') this.botsService.fillTeams(roomId, this.server);
-        else this.botsService.fillRoom(roomId, BOT_FILL_TARGET, this.server);
-        this.startMatch(roomId, QUICK_MATCH_MS);
+    /** No seat left on the whole server. Someone who already has one keeps it by moving. */
+    isServerFull(socket: PlayerSocket, resumeToken: unknown): boolean {
+        const own = this.visits.find(socket, resumeToken) ? 1 : 0;
+        return this.roomsService.countRealPlayers() - own >= MAX_SERVER_PLAYERS;
     }
 
     @SubscribeMessage('cancelMatchmaking')
     async handleCancelMatchmaking(
         @ConnectedSocket() socket: PlayerSocket,
     ) {
-        this.matchmakingService.removeFromWaitPool(socket.id);
         // The room may already have been assigned.
         await this.roomsService.exclusive(() => this.leaveCurrentRoom(socket));
         socket.emit('cancelledMatchmaking');
@@ -401,6 +402,10 @@ export class GameGateway
         const pos = new Vector3(position.x, position.y, position.z);
         const vel = new Vector3(velocity.x, velocity.y, velocity.z);
         const cam = new Vector3(cameraDirection.x, cameraDirection.y, cameraDirection.z);
+        const player = this.playersService.getPlayerFromRoom(roomId, playerId);
+        if (player && (!player.cameraDirection.equals(cam) || player.position.distanceToSquared(pos) > 1e-4)) {
+            player.lastActiveAt = Date.now();
+        }
 
         this.movementService.move(
             this.server,
@@ -424,6 +429,7 @@ export class GameGateway
     ) {
         const match = this.matchOf(socket, payload?.roomId);
         if (!match) return;
+        this.noteActivity(match);
         this.fireballService.castFireball(
             { id: match.playerId, username: socket.username, rttMs: socket.rttMs },
             payload,
@@ -435,7 +441,9 @@ export class GameGateway
     @SubscribeMessage('slam')
     handleSlam(@ConnectedSocket() socket: PlayerSocket, @MessageBody() payload: { roomId: string }) {
         const match = this.matchOf(socket, payload?.roomId);
-        if (match) this.stompService.startSlam(match.playerId);
+        if (!match) return;
+        this.noteActivity(match);
+        this.stompService.startSlam(match.playerId);
     }
 
     // A slam landed. Cooldown, mana and position are StompService's to check.
@@ -456,6 +464,7 @@ export class GameGateway
     ) {
         const match = this.matchOf(socket, payload?.roomId);
         if (!match) return;
+        this.noteActivity(match);
         this.combatService.setShield(
             match.roomId,
             match.playerId,
@@ -502,15 +511,18 @@ export class GameGateway
         return null;
     }
 
-    /** Starts the match clock and everything that ticks during a match. Call inside `exclusive`. */
-    startMatch(roomId: string, durationMs: number): void {
+    /** Play begins: everything that ticks during it starts. It has no end of its own (see endVisit). Call inside `exclusive`. */
+    startMatch(roomId: string): void {
         const startTime = Date.now();
-        this.roomsService.setRoomStart(roomId, startTime, durationMs);
-        for (const player of Object.values(this.playersService.getEveryoneInRoom(roomId))) player.lifeStartedAt = startTime;
+        this.roomsService.setStarted(roomId, startTime);
+        for (const player of Object.values(this.playersService.getEveryoneInRoom(roomId))) {
+            player.lifeStartedAt = startTime;
+            player.lastActiveAt = startTime;
+        }
         const inTeams = this.roomsService.getMeta(roomId)?.mode === 'teams';
         if (inTeams) this.placeTeams(roomId);
         // Before anything below sends its first event.
-        this.replays.matchStarted(roomId, startTime, durationMs, () => {
+        this.replays.matchStarted(roomId, startTime, () => {
             const meta = this.roomsService.getMeta(roomId);
             const players = this.playersService.getEveryoneInRoom(roomId);
             return meta && {
@@ -524,17 +536,9 @@ export class GameGateway
         this.potionsService.startRoom(roomId, this.server);
         this.manaService.startRoom(roomId, this.server);
         if (inTeams) this.combatService.startTeams(roomId, this.server);
-        this.server.to(roomId).emit('gameStarted', { startTime, duration: durationMs });
-        this.stats.matchStarted(roomId, durationMs, this.socketsIn(roomId).map(statSocket), () => this.roomsService.getMeta(roomId));
+        this.server.to(roomId).emit('gameStarted', { startTime });
+        this.stats.matchStarted(roomId, this.socketsIn(roomId).map(statSocket), () => this.roomsService.getMeta(roomId));
         this.notifyFriendsOf(roomId);
-
-        this.roomsService.scheduleEnd(roomId, () => {
-            this.stats.timeIsUp(roomId);
-            const players = Object.values(this.playersService.getEveryoneInRoom(roomId));
-            this.saveLives(players.map((p) => [roomId, p, 'left']), true);
-            // With the final totals: the client disconnects right after this.
-            this.server.to(roomId).emit('gameOver', { teamScores: this.combatService.teamScoresOf(roomId) });
-        }, durationMs);
     }
 
     /**
@@ -604,7 +608,7 @@ export class GameGateway
         for (const socket of this.socketsIn(roomId)) this.presence.statusChanged(socket.accountId);
     }
 
-    /** A player-made room as players see it; null for quick matches and closed rooms. */
+    /** A player-made room as players see it; null for the arenas Find Match fills and closed rooms. */
     describeRoom(roomId: string): RoomInfo | null {
         const meta = this.roomsService.getMeta(roomId);
         if (meta?.kind !== 'custom') return null;
@@ -613,7 +617,6 @@ export class GameGateway
             hostId: meta.hostId ?? '',
             hostName: meta.hostName ?? '',
             visibility: meta.visibility!,
-            durationMs: meta.durationMs!,
             status: meta.startTime ? 'playing' : 'waiting',
             startTime: meta.startTime,
             playerCount: this.playersService.countPlayers(roomId),
@@ -680,7 +683,6 @@ export class GameGateway
         const { roomId, id } = visit;
         const player = this.playersService.getPlayerFromRoom(roomId, id);
         if (!player) return;
-        this.matchmakingService.removeFromWaitPool(socket.id);
         if (visit.socket) this.replaceSocket(visit.socket);
         const away = visit.away;
         this.visits.attach(visit, socket);
@@ -690,6 +692,7 @@ export class GameGateway
 
         const now = Date.now();
         player.away = undefined;
+        player.lastActiveAt = now;
         // The wait before healing stood still too.
         if (away) player.lastHitAt += now - Math.max(away.since, player.lastHitAt);
         this.manaService.setPaused(id, false);
@@ -806,10 +809,10 @@ export class GameGateway
 
         if (this.reapIfNoRealPlayersLeft(roomId)) {
             // nothing left to hand over
-        } else if (meta?.kind === 'quick' && meta.mode === 'teams') {
-            void this.botsService.balanceTeams(roomId, this.server);
-        } else if (meta?.kind === 'custom' && meta.hostId === id) {
-            this.replaceHost(roomId, !!meta.startTime);
+        } else if (meta?.kind === 'custom') {
+            if (meta.hostId === id) this.replaceHost(roomId, !!meta.startTime);
+        } else {
+            void this.botsService.balance(roomId, this.server);
         }
         this.presence.statusChanged(visit.accountId);
     }
@@ -879,7 +882,6 @@ export class GameGateway
         roomId: string,
         playerId: string = randomUUID(),
     ): void {
-        this.matchmakingService.removeFromWaitPool(socket.id);
         const meta = this.roomsService.getMeta(roomId);
         // Bots don't count: they make room, or fill in, to keep the sides even.
         const team =
@@ -914,7 +916,7 @@ export class GameGateway
             deaths: 0,
             isDead: false,
         });
-        if (team) void this.botsService.balanceTeams(roomId, this.server);
+        void this.botsService.balance(roomId, this.server);
         // Shown on screen. Separate from playerJoined, which bots send too.
         socket.to(roomId).emit('roomNotice', { name: socket.username, joined: true });
         this.presence.statusChanged(socket.accountId);
@@ -930,8 +932,8 @@ export class GameGateway
             roomId, playerId: visit.id, resumeToken, boot: BOOT_ID, room: this.describeRoom(roomId) ?? undefined,
         });
 
-        const roomStart = this.roomsService.getRoomStart(roomId);
-        if (roomStart) socket.emit('gameStarted', roomStart);
+        const startTime = this.roomsService.getMeta(roomId)?.startTime;
+        if (startTime) socket.emit('gameStarted', { startTime });
         const teamScores = this.combatService.teamScoresOf(roomId);
         if (teamScores) socket.emit('teamScores', teamScores);
 

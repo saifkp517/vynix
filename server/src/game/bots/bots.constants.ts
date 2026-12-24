@@ -2,10 +2,28 @@ const botNodeEnv = (globalThis as any).process?.env?.NODE_ENV;
 export const BOT_ID_PREFIX =
   botNodeEnv === 'dev' ? 'bot-' : 'Guest_';
 
-export const BOT_FILL_TARGET = 5;
-// Quick matches in teams: bots fill each side up to this many, or to the size of
-// the bigger side's real players once there are more of those.
-export const BOT_TEAM_FILL_TARGET = 3;
+/** Never more bots than this in an arena, whatever its mode. */
+export const MAX_BOTS = 5;
+/** Without teams, bots make up for real players up to this many. */
+const BOT_FILL_TARGET = 15;
+/** In teams, they fill each side to this many, or to the bigger side's number of real players. */
+const BOT_TEAM_FILL_TARGET = 3;
+/** With a bot too many and all of them fighting, how long to wait for one to stop. */
+export const BOT_LEAVE_WAIT_MS = 30_000;
+/** A bot that hit someone or was hit this recently is still fighting. */
+export const BOT_STILL_FIGHTING_MS = 4_000;
+
+/** Bots in a free-for-all with this many real players: 5 up to 10, then one fewer for each, none from 15. */
+export const botsWanted = (realPlayers: number): number =>
+  Math.min(MAX_BOTS, Math.max(0, BOT_FILL_TARGET - realPlayers));
+
+/** Bots on each side. If that is too many together, the side that needs them most gets them. */
+export function teamBotsWanted(real: { blue: number; orange: number }): { blue: number; orange: number } {
+  const seats = Math.max(BOT_TEAM_FILL_TARGET, real.blue, real.orange);
+  const wanted = { blue: seats - real.blue, orange: seats - real.orange };
+  while (wanted.blue + wanted.orange > MAX_BOTS) wanted[wanted.blue > wanted.orange ? 'blue' : 'orange']--;
+  return wanted;
+}
 
 // Server-side room loop. Movement/state transitions run on every tick now
 // (see BotsService.tickBot) — only fresh target *acquisition* while idle is

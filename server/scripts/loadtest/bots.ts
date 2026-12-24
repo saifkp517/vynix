@@ -33,8 +33,6 @@ const SEND_MS = env('SEND_MS', 50);
 const WARMUP_S = env('WARMUP_S', 8);
 const MEASURE_S = env('MEASURE_S', 30);
 const PING_MS = 1000;
-/** A match must outlast the warm-up and the measuring. */
-const MATCH_MINUTES = [5, 10, 15, 20].find((m) => m * 60 > WARMUP_S + MEASURE_S + 30) ?? 20;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const plain = ({ x, y, z }: Vector3) => ({ x, y, z });
@@ -281,7 +279,7 @@ async function addPlayer(room: Room | null, index: number): Promise<Room> {
     await ask(socket, 'rooms:join', { roomId: room.id });
   } else {
     const made = await ask<{ room: { roomId: string } }>(socket, 'rooms:create', {
-      minutes: MATCH_MINUTES, visibility: 'public', mode: 'ffa',
+      visibility: 'public', mode: 'ffa',
     });
     room = { id: made.room.roomId, bots: new Map(), potions: new Map() };
     rooms.set(room.id, room);

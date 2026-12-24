@@ -42,12 +42,11 @@ const Game: React.FC = () => {
     crosshairRef,
     onKillCredited: stage.showKillToast,
   });
-  const { pingRef, isPlayerDeadRef: isPlayerDead, gameOver } = arena;
+  const { pingRef, isPlayerDeadRef: isPlayerDead } = arena;
 
-  // Gets us in, and back in. The final scores win if the match simply finished.
+  // Gets us in, and back in.
   const { entered, reconnecting, lost: matchLost, findAnother } = useMatchLost(roomId);
-  const showLost = !!matchLost && !gameOver;
-  const matchOver = gameOver || showLost;
+  const matchOver = !!matchLost;
   const handleLostExit = useCallback(() => {
     if (findAnother) findAnotherArena();
     router.replace('/');
@@ -98,19 +97,19 @@ const Game: React.FC = () => {
 
   const isReady = roomId && Array.isArray(vegetationPositions) && vegetationPositions.length > 0;
 
-  if (showLost) return <MatchLostScreen lost={matchLost} onExit={handleLostExit} />;
+  if (matchLost) return <MatchLostScreen lost={matchLost} onExit={handleLostExit} />;
 
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
       {isTouch && <RotateToLandscape />}
-      {!(isGroundLoaded && (entered || gameOver)) && (
+      {!(isGroundLoaded && entered) && (
         <div className="fixed inset-0 z-50">
           <GameLoading />
         </div>
       )}
-      {reconnecting && entered && !gameOver && <Reconnecting onLeave={handleExit} />}
+      {reconnecting && entered && <Reconnecting onLeave={handleExit} />}
       <ScorePopups />
-      {!gameOver && <PotionStatus />}
+      <PotionStatus />
       <KillFeedRenderer subscribe={stage.subscribeKillToasts} />
       {isReady ? (
         <>
@@ -124,7 +123,6 @@ const Game: React.FC = () => {
             kills={0}
             pingRef={pingRef}
             isPlayerDead={isPlayerDead}
-            gameOver={gameOver}
             onExit={handleExit}
           />
           <ArenaScene
@@ -132,8 +130,7 @@ const Game: React.FC = () => {
             arena={arena}
             roomId={roomId}
             vegetationPositions={vegetationPositions}
-            captureMouse={!gameOver && !reconnecting} // their buttons need the mouse
-            paused={gameOver} // hold the last frame behind the scores
+            captureMouse={!reconnecting} // the Leave button needs the mouse
           />
         </>
       ) : (

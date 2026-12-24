@@ -11,8 +11,6 @@ import { INPUT, PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme
 import { errorText, lobbyRequest, type RoomInfo } from "@/lib/lobby";
 import type { RoomMode } from "../../../shared/teams";
 
-// Must match CUSTOM_DURATIONS_MIN in server/src/game/rooms/rooms.constants.ts.
-const MINUTES = [5, 10, 15, 20].map((m) => ({ value: m, label: `${m} min` }));
 const REFRESH_MS = 3000;
 
 const MODES = [
@@ -34,11 +32,10 @@ export function PrivateMatchScreen({
   loggedIn: boolean;
   /** Hosting needs an account. */
   onSignUp: () => void;
-  onCreate: (minutes: number, visibility: "public" | "private", mode: RoomMode) => Promise<void>;
+  onCreate: (visibility: "public" | "private", mode: RoomMode) => Promise<void>;
   onJoin: (roomId: string) => Promise<void>;
   onBack: () => void;
 }) {
-  const [minutes, setMinutes] = useState(10);
   const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [mode, setMode] = useState<RoomMode>("ffa");
   const [creating, setCreating] = useState(false);
@@ -50,7 +47,7 @@ export function PrivateMatchScreen({
     setCreating(true);
     setError(null);
     try {
-      await onCreate(minutes, visibility, mode);
+      await onCreate(visibility, mode);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -71,7 +68,7 @@ export function PrivateMatchScreen({
 
   return (
     <Screen
-      title="Private match"
+      title="Private room"
       notice={<ErrorNote>{error}</ErrorNote>}
       bar={
         <>
@@ -89,7 +86,6 @@ export function PrivateMatchScreen({
         <section className={`${PANEL} flex min-w-0 flex-col gap-3 p-4 short:gap-1.5 short:p-2.5`}>
           <h2 className="font-display text-base font-medium short:sr-only">New room</h2>
           <Segmented label="Mode" name="room-mode" value={mode} options={MODES} onChange={setMode} />
-          <Segmented label="Match length" name="room-length" value={minutes} options={MINUTES} onChange={setMinutes} />
           <Segmented label="Who can join" name="room-visibility" value={visibility} options={VISIBILITY} onChange={setVisibility} />
           <p className="text-xs text-neutral-400">
             {visibility === "public" ? "Anyone can join." : "Only your friends can join."}
@@ -102,12 +98,7 @@ export function PrivateMatchScreen({
   );
 }
 
-function statusOf(room: RoomInfo) {
-  const minutes = room.durationMs / 60_000;
-  if (room.status === "waiting" || !room.startTime) return `Waiting · ${minutes} min match`;
-  const left = Math.max(1, Math.ceil((room.startTime + room.durationMs - Date.now()) / 60_000));
-  return `Playing · ${Math.min(left, minutes)} min left`;
-}
+const statusOf = (room: RoomInfo) => (room.status === "waiting" ? "Waiting" : "Playing");
 
 const isQuick = (room: RoomInfo) => room.botCount !== undefined;
 const peopleIn = (room: RoomInfo) => room.playerCount - (room.botCount ?? 0);
@@ -178,12 +169,12 @@ function RoomList({ joining, onJoin }: { joining: boolean; onJoin: (roomId: stri
       {rooms?.length === 0 && <p className="py-2 text-sm text-neutral-400">No public rooms right now.</p>}
       <ul aria-label="Public rooms" className="max-h-56 min-h-0 divide-y divide-white/[0.06] overflow-y-auto short:max-h-28">
         {sorted.map((room) => {
-          const full = room.playerCount >= room.maxPlayers;
+          const full = peopleIn(room) >= room.maxPlayers; // bots make room
           return (
             <li key={room.roomId} className="flex items-center gap-2 py-1.5">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm text-white">
-                  {isQuick(room) ? "Quick match" : room.hostName ? `${room.hostName}’s room` : "Open room"}
+                  {isQuick(room) ? "Public arena" : room.hostName ? `${room.hostName}’s room` : "Open room"}
                   <span className="ml-2 text-xs tabular-nums text-neutral-400">{room.roomId}</span>
                 </p>
                 <p className="truncate text-xs text-neutral-400">

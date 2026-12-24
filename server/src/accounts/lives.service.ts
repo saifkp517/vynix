@@ -146,4 +146,23 @@ export class LivesService {
       this.logger.error(`Could not save lives: ${String(err)}`);
     }
   }
+
+  /** How long the lives that ended from `from` up to `to` lasted, guests' included. */
+  lengths(from: number, to: number): { lives: number; avgLifeMs: number | null; medianLifeMs: number | null } {
+    const ms = this.db
+      ? (this.db
+          .prepare(
+            `SELECT ended_at - started_at AS ms FROM lives
+             WHERE ended_at >= ? AND ended_at < ? AND how_ended IS NOT NULL ORDER BY ms`,
+          )
+          .all(from, to) as { ms: number }[]).map((r) => r.ms)
+      : [];
+    if (!ms.length) return { lives: 0, avgLifeMs: null, medianLifeMs: null };
+    const half = (ms.length - 1) / 2;
+    return {
+      lives: ms.length,
+      avgLifeMs: ms.reduce((a, b) => a + b, 0) / ms.length,
+      medianLifeMs: (ms[Math.floor(half)] + ms[Math.ceil(half)]) / 2,
+    };
+  }
 }

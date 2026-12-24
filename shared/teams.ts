@@ -31,6 +31,15 @@ export function countTeams(players: Iterable<{ team?: Team }>): Record<Team, num
   return count;
 }
 
+/** Nobody can join a side that already has this many real players more than the other. */
+export const MAX_SIDE_LEAD = 2;
+
+/** May someone join `team`? `others`: the real players there, without them. */
+export function canJoinTeam(team: Team, others: Iterable<{ team?: Team }>): boolean {
+  const count = countTeams(others);
+  return count[team] - count[otherTeam(team)] < MAX_SIDE_LEAD;
+}
+
 /** Where someone new goes: the smaller side; if even, the one that is losing, else blue. */
 export function teamForNewcomer(players: Iterable<{ team?: Team }>, scores?: TeamScores): Team {
   const count = countTeams(players);
@@ -38,8 +47,3 @@ export function teamForNewcomer(players: Iterable<{ team?: Team }>, scores?: Tea
   return scores && scores.orange < scores.blue ? 'orange' : 'blue';
 }
 
-/** The leading team, or null for a draw. */
-export function leadingTeam(scores: TeamScores): Team | null {
-  if (scores.blue === scores.orange) return null;
-  return scores.blue > scores.orange ? 'blue' : 'orange';
-}
