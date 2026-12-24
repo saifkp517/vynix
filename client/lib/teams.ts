@@ -5,7 +5,7 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { sameTeam, type Team } from '../../shared/teams';
 
-/** Teammates' names and health bars. */
+/** Teammates' names. */
 export const TEAMMATE_COLOR = '#22e06b';
 
 const teamOf = (players: { socketId: string; team?: Team }[], id: string | null) =>

@@ -1,5 +1,6 @@
 // The orbs circling a player's ball, readable from far away. Two things at once:
-//   how many: the lives they have stacked, one per hundred health (livesOf in shared/healthBar.ts)
+//   how many: the lives they have stacked, one per hundred health (livesOf in shared/healthBar.ts).
+//     The last one shrinks and dims as its hundred runs out: 130 health is a full orb and a small one
 //   colour: their streak level. 1 dim blue, 2 yellow, 3 blazing white with sparks
 // Unlit and fog-free, so they read through the fog. Two draw calls per ring.
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
@@ -9,6 +10,7 @@ import { AdditiveBlending, Color, Group, IcosahedronGeometry, InstancedMesh, Mes
 import { useLevel } from '@/lib/levels';
 import { GLOW_FRAGMENT, GLOW_VERTEX } from '../player/glowShader';
 import { addOrbLight, removeOrbLight } from '../player/orbLight';
+import { healthBar, livesOf } from '../../../../shared/healthBar';
 import type { StreakLevel } from '../../../../shared/levels';
 
 /** A ring holds this many; past that the next ring starts. Past the last ring no more are drawn. */
@@ -69,9 +71,15 @@ const LOOKS: Record<StreakLevel, LevelLook> = {
 };
 const sparkMat = additive('#ffffff', 1);
 
-const dummy = new Object3D();
+/** Size and brightness of an orb whose hundred is all but gone; a full one is 1. */
+const LOW_SIZE = 0.28;
+const LOW_SHADE = 0.45;
 
-function Ring({ count, radius, tilt, speed, look }: { count: number; radius: number; tilt: number; speed: number; look: OrbLook }) {
+const dummy = new Object3D();
+const shade = new Color();
+
+/** `lastFill`, 0 to 1, is how much is left of the ring's last orb. */
+function Ring({ count, lastFill, radius, tilt, speed, look }: { count: number; lastFill: number; radius: number; tilt: number; speed: number; look: OrbLook }) {
   const ref = useRef<Group>(null);
   const cores = useRef<InstancedMesh>(null);
   const glows = useRef<InstancedMesh>(null);
@@ -80,21 +88,25 @@ function Ring({ count, radius, tilt, speed, look }: { count: number; radius: num
     cores.current.count = glows.current.count = count;
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
+      const fill = i === count - 1 ? lastFill : 1;
+      const size = LOW_SIZE + (1 - LOW_SIZE) * fill;
       dummy.position.set(Math.cos(a) * radius, 0, Math.sin(a) * radius);
       dummy.rotation.set(0, a, Math.PI / 4);
-      dummy.scale.setScalar(1);
+      dummy.scale.setScalar(size);
       dummy.updateMatrix();
       cores.current.setMatrixAt(i, dummy.matrix);
+      cores.current.setColorAt(i, shade.setScalar(LOW_SHADE + (1 - LOW_SHADE) * fill));
       dummy.rotation.set(0, 0, 0);
-      dummy.scale.setScalar(look.glowRadius);
+      dummy.scale.setScalar(look.glowRadius * size);
       dummy.updateMatrix();
       glows.current.setMatrixAt(i, dummy.matrix);
     }
+    if (cores.current.instanceColor) cores.current.instanceColor.needsUpdate = true;
     for (const mesh of [cores.current, glows.current]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
-  }, [count, radius, look]);
+  }, [count, lastFill, radius, look]);
   useFrame((_, dt) => {
     if (ref.current) ref.current.rotation.y += speed * Math.min(dt, 0.1);
   });
@@ -141,9 +153,10 @@ function RingLight({ color, radius, intensity }: { color: string; radius: number
   return <group ref={ref} />;
 }
 
-/** Mount at the ball's centre. `lives` is how many orbs to show. */
-export const RuneAura: React.FC<{ playerId: string; lives: number; hidden?: boolean }> = ({ playerId, lives, hidden }) => {
+/** Mount at the ball's centre. */
+export const RuneAura: React.FC<{ playerId: string; health: number; hidden?: boolean }> = ({ playerId, health, hidden }) => {
   const level = useLevel(playerId);
+  const lives = livesOf(health);
   if (lives < 1 || hidden) return null;
   const { orb, speed, light, aura } = LOOKS[level];
   return (
@@ -151,7 +164,8 @@ export const RuneAura: React.FC<{ playerId: string; lives: number; hidden?: bool
       {light && <RingLight {...light} />}
       {RINGS.map(({ radius, tilt, turn }, i) => {
         const count = Math.min(PER_RING, lives - i * PER_RING);
-        return count > 0 && <Ring key={i} count={count} radius={radius} tilt={tilt} speed={speed * turn} look={orb} />;
+        const last = lives <= (i + 1) * PER_RING;
+        return count > 0 && <Ring key={i} count={count} lastFill={last ? healthBar(health).fill : 1} radius={radius} tilt={tilt} speed={speed * turn} look={orb} />;
       })}
       {aura && <mesh geometry={auraGeo} material={aura.material} scale={aura.scale} />}
       {level === 3 && <Sparks />}

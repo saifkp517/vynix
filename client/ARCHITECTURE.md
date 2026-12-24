@@ -43,7 +43,7 @@ app/forest/[id]/page.tsx (Game)
   |     |     'playerHealthChanged'/'playerRespawned')
   |     `-- Opponent (dead-reckoned, per remote id)
   |           |-- OpGun
-  |           |-- floating health bar (Html overlay, synced via healthEvent emitter; starts from lib/playerHealth, and shows a pip per extra 100 via shared/healthBar.ts)
+  |           |-- circling orbs, one per hundred health (levels/RuneAura; health via healthEvent emitter, starts from lib/playerHealth). No health bar
   |           `-- lib/positionalSound.ts (three.js PositionalAudio: remote walk/shoot)
   |
   |-- GameInfo (HUD) --> reads useGameInfoStore (written by useArenaSocket)
@@ -148,7 +148,7 @@ lib/webrtc.ts (dormant peer-data-channel path; not called from any
 | Change HUD (health, radar, scoreboard, crosshair)                    | `components/game-components/gameInfo/*`, `crosshair/CrossHair.tsx`                                                                                          |
 | Change the tutorial (`/tutorial`, no game server)                    | Lessons are data in `lib/tutorial/lessons.ts` (`runner.ts` steps through them). `lib/tutorial/sim.ts` stands in for the server: `lib/arenaSocket.ts` hands it to `arenaEmit`/`useArenaSocket`, `session.ts` installs and removes it. Screens in `components/tutorial/*`; the scene is the match's (`ArenaScene.tsx`). Tests: `server/src/tutorial/tutorial.spec.ts`. A new event the arena needs from the server must be sent by the sim too |
 | Change the local player's own health HUD (bottom bar; pips for a health stack)              | `components/game-components/gameInfo/GameInfo.tsx` (bar maths in `shared/healthBar.ts`, pips in `game-components/HealthPips.tsx`) reads `useGameInfoStore.health`, written by `useArenaSocket`'s targeted `hit`/`healthRegen` handlers (per-socket, not roomwide)                                  |
-| Change *other* players' floating health bars (above-head bar)        | `components/game-components/opponents/Opponent.tsx` (render), fed by the `healthEvent` prop — sourced from `useArenaSocket`'s `remoteHealthEvent`, which fans out the roomwide `playerHealthChanged`/`playerRespawned` socket events (also remembered in `lib/playerHealth.ts`, so an opponent that mounts late starts right) — see `server/MODULE_MAP.md`'s `CombatService` section for where those are emitted |
+| Change how *other* players' health shows (circling orbs)        | `components/game-components/levels/RuneAura.tsx` (render), mounted by `opponents/Opponent.tsx`, fed by the `healthEvent` prop — sourced from `useArenaSocket`'s `remoteHealthEvent`, which fans out the roomwide `playerHealthChanged`/`playerRespawned` socket events (also remembered in `lib/playerHealth.ts`, so an opponent that mounts late starts right) — see `server/MODULE_MAP.md`'s `CombatService` section for where those are emitted |
 | Change local (non-positional) sound                                  | `lib/sound.ts`                                                                                                                                                |
 | Change remote/positional sound (opponent walk/shoot)                 | `lib/positionalSound.ts`, wiring in `opponents/Opponent.tsx`                                                                                                |
 | Add a new remote-player visual/audio effect keyed off a server event | Add handler in`opponents/RemoteOpponents.tsx` (owns the socket listeners), pass down via `EventEmitter` prop to `opponents/Opponent.tsx`                  |

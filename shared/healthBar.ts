@@ -1,6 +1,7 @@
 // How a health number is drawn: a bar for the current hundred, and one pip for
 // every full hundred above the first. Health boxes take anyone past 100 (see
-// shared/potions.ts), and every bar uses this so enemies can see who is loaded.
+// shared/potions.ts), and our own HUD and replays draw it this way. Over other players in a match
+// there is no bar: the orbs circling them count their hundreds (livesOf).
 //
 //   60 -> 60%, 0 pips     150 -> 50%, 1 pip     200 -> full, 1 pip     600 -> full, 5 pips
 //

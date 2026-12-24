@@ -14,7 +14,7 @@ import { TEAMMATE_COLOR, useMyTeam } from '@/lib/teams';
 
 type Snapshots = RefObject<Record<string, RemotePlayerSnapshot>>;
 
-/** Above the health bar, which sits at the player's position. */
+/** Above the player's position. */
 const NAME_LIFT = 1.2;
 /** How fast a name catches up with its player... */
 const FOLLOW_RATE = 12;

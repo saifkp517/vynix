@@ -15,7 +15,6 @@ import { castShotRay } from '@/lib/shotRay';
 import { castFireball } from './castFireball';
 import { canAffordAttack, myOrbLevel, signalNoMana, spendMana } from '@/lib/mana';
 import { levelOf } from '@/lib/levels';
-import { livesOf } from '../../../../shared/healthBar';
 import { queueStomp } from '@/lib/stomps';
 import { StomperBand } from '../stomper/StomperBand';
 import { PlayerBall, rollBall } from './PlayerBall';
@@ -939,8 +938,8 @@ const Player: React.FC<PlayerProps> = ({
 
 /** Reads our health itself, so the whole player doesn't re-render as it regenerates. */
 function MyRuneAura({ playerId }: { playerId: string }) {
-  const lives = useGameInfoStore((s) => livesOf(s.health));
-  return <RuneAura playerId={playerId} lives={lives} />;
+  const health = useGameInfoStore((s) => s.health);
+  return <RuneAura playerId={playerId} health={health} />;
 }
 
 export default Player;

@@ -20,7 +20,7 @@ import { orbLevelFor } from "@/lib/mana";
 import { poseAt, type Pose, type ReplayPlayer } from "@/lib/replay";
 import { useStatusStore } from "@/lib/status";
 import { PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from "@/types/types";
-import { healthBar, livesOf } from "../../../shared/healthBar";
+import { healthBar } from "../../../shared/healthBar";
 import { TEAM_COLOR } from "../../../shared/teams";
 import { useReplayStore, type ReplayEngine } from "./engine";
 
@@ -63,7 +63,7 @@ export function ReplayWizard({ player, engine, followed }: { player: ReplayPlaye
       {alive && (
         <>
           <PlayerBall ref={body} />
-          <RuneAura playerId={id} lives={livesOf(state.health)} />
+          <RuneAura playerId={id} health={state.health} />
           <PotionAura playerId={id} />
           {healing && <HealGlow radius={PLAYER_RADIUS} />}
           <KingCrown playerId={id} />

@@ -115,7 +115,7 @@ export interface UseArenaSocket {
   remoteAbilityEvent: EventEmitter;
   /** Fired on every server-authoritative health change for any player
    *  ('playerHealthChanged' from a hit/regen tick, or 'playerRespawned'
-   *  resetting to full) — drives each Opponent's floating health bar. */
+   *  resetting to full) — drives how many orbs circle each Opponent. */
   remoteHealthEvent: EventEmitter;
   setRemoteWalkAudioRef: (userId: string, audio: PositionalAudio) => void;
 }
@@ -367,7 +367,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
         useGameInfoStore.getState().setHealth(100);
         useGameInfoStore.getState().setKillerName(null);
       }
-      // Roomwide too — resets that player's health-bar overlay for everyone
+      // Roomwide too — resets that player's circling orbs for everyone
       // else (B5), same fan-out shape as handleShieldChanged below.
       setKnownHealth(id, health ?? 100);
       remoteHealthEvent.emit('healthChanged', { id, health: health ?? 100 });
@@ -375,7 +375,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
 
     // playerHealthChanged — roomwide health sync from a hit or a regen tick
     // (see CombatService.handleShoot/tickRegen on the server). Everyone's
-    // health-bar overlay for that player stays in sync; the local player's
+    // orbs circling that player stay in sync; the local player's
     // own HUD health instead comes from the targeted 'hit'/'healthRegen'
     // above, which is why this one has no local-id branch.
     const handlePlayerHealthChanged = (payload: { id: string; health: number }) => {
@@ -679,7 +679,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  *                     |                                                 |   + remoteHealthEvent (remote half, B5)
  * playerHealthChanged | { id, health }                                  | useArenaSocket → remoteHealthEvent (B5) —
  *                     |                                                 |   roomwide, from a hit or regen tick; drives
- *                     |                                                 |   every Opponent's floating health bar
+ *                     |                                                 |   every Opponent's circling orbs
  * healthRegen         | { health }                                      | useArenaSocket → gameInfoStore.health
  * shieldChanged       | { id, up }                                      | useArenaSocket → remoteAbilityEvent (remote players only)
  * playerJoined        | player                                          | useArenaSocket → useRoomStore.players

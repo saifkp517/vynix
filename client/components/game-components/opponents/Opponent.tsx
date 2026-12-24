@@ -8,7 +8,6 @@ import { RefObject, useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { PositionalAudio, AudioListener, Group, Mesh, Vector3 } from 'three';
 import { EventEmitter } from "events";
-import { Html } from "@react-three/drei";
 
 import { PLAYER_RADIUS } from "@/types/types";
 import { createPositionalSound } from "@/lib/positionalSound";
@@ -20,14 +19,10 @@ import { HealGlow } from "../status/HealGlow";
 import { KingCrown } from "../status/KingCrown";
 import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
-import { TEAMMATE_COLOR, useIsTeammate } from "@/lib/teams";
+import { useIsTeammate } from "@/lib/teams";
 import { knownHealth } from "@/lib/playerHealth";
-import { healthBar, livesOf } from "../../../../shared/healthBar";
-import { HealthPips } from "../HealthPips";
 
 
-// Whatever their health: bodies all look alike, so the bar's colour tells friend from enemy.
-const ENEMY_COLOR = "#ff0000";
 const MOVEMENT_THRESHOLD = 0.001; // Minimum speed to consider as moving
 // How hard we pull the dead-reckoned position back toward the server's
 // authoritative position each second. Motion itself is driven by
@@ -93,8 +88,6 @@ export const Opponent = ({
   // Starts from what we last heard (full for a fresh spawn, which is also what a
   // respawn's re-mount reads), so a late joiner sees a player's stack at once.
   const [health, setHealth] = useState(() => knownHealth(userId));
-  const { fill, pips } = healthBar(health);
-  const barColor = teammate ? TEAMMATE_COLOR : ENEMY_COLOR;
 
   // Shield arc: shows when this player holds their shield up ('shieldChanged'
   // is broadcast roomwide on one shared emitter, so filter by id).
@@ -143,7 +136,7 @@ export const Opponent = ({
     };
   }, [deathEvent, userId]);
 
-  // Keeps the floating health bar in sync with the server's authoritative
+  // Keeps the number of circling orbs in sync with the server's authoritative
   // health for this player (see CombatService's roomwide 'playerHealthChanged').
   useEffect(() => {
     setHealth(knownHealth(userId)); // news that came between rendering and listening
@@ -282,7 +275,7 @@ export const Opponent = ({
     <group ref={group} position={[0, 0, 0]}>
       <PlayerBall ref={sphereRef} y={-1.5} visible={!dead} />
       <group position={[0, -1.5, 0]}>
-        <RuneAura playerId={userId} lives={livesOf(health)} hidden={dead} />
+        <RuneAura playerId={userId} health={health} hidden={dead} />
         <PotionAura playerId={userId} hidden={dead} />
         {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
         {!dead && <KingCrown playerId={userId} />}
@@ -305,40 +298,6 @@ export const Opponent = ({
             <WizardOrb getLevel={() => orbLevelFor(userId)} getStreak={() => levelOf(userId)} />
           </group>
         </group>
-      )}
-      {visible && !dead && (
-        <Html
-          center
-          distanceFactor={50}
-          style={{
-            padding: "2px 6px",
-          }}
-        >
-          <div style={{ position: "relative" }}>
-            {/* Out of the flow, so the bar stays where it is with or without pips. */}
-            <div style={{ position: "absolute", bottom: "100%", left: 0, right: 0, marginBottom: "2px", display: "flex", justifyContent: "center" }}>
-              <HealthPips pips={pips} color={barColor} size={5} />
-            </div>
-            <div
-              style={{
-                width: "48px",
-                height: "5px",
-                borderRadius: "999px",
-                background: "rgba(255,255,255,0.15)",
-                overflow: "hidden",
-              }}
-            >
-              <div
-                style={{
-                  height: "100%",
-                  width: `${fill * 100}%`,
-                  background: barColor,
-                  transition: "width 150ms",
-                }}
-              />
-            </div>
-          </div>
-        </Html>
       )}
     </group>
   );

@@ -11,7 +11,7 @@ import { POISON_NUMBER_MS, usePoisonNumbers } from '@/lib/poisonNumbers';
 
 type Snapshots = RefObject<Record<string, RemotePlayerSnapshot>>;
 
-/** How far a number rises, in pixels, starting just above the name and health bar. */
+/** How far a number rises, in pixels, starting just above the name. */
 const RISE_FROM = 22;
 const RISE_BY = 34;
 

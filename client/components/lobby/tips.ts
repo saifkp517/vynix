@@ -9,6 +9,6 @@ export const LOBBY_TIPS = [
   "Playing a Stomper? Get in close: your slam hits everyone around you, and the nearest take the most.",
   "Stomper: the farther you drop, the harder you hit. Leap off a treetop, hold fire to hang in the air, let go to slam.",
   "Health boxes always add to your health, with no limit. Every extra hundred shows as a dot above your bar.",
-  "Dots over an enemy's bar mean extra health. Take them down and part of it spills for you to grab.",
+  "Count the orbs circling an enemy: one for every hundred health, and a small one is nearly gone. Take them down and part of the extra spills for you to grab.",
   "Watch out for level 3 wizards: their fireballs do three times the damage, so a direct hit takes 300.",
 ];
