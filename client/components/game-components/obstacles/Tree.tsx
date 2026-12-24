@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { ObjectLoader, MaterialLoader } from 'three';
+import { litByOrbs } from '../player/orbLight';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 
@@ -151,17 +152,17 @@ export const TreeVisual: React.FC<{
     // are picked by how they render under Ground's lights and ACES tone mapping,
     // which is not the hex written here.
     const materials = useMemo(() => {
-        const trunkMaterial = new THREE.MeshLambertMaterial({ color: '#6c5346', flatShading: true });
+        const trunkMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#6c5346', flatShading: true }));
 
         // Aerial roots material - slightly lighter
-        const rootMaterial = new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true });
+        const rootMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true }));
 
         // Top canopy (crown cluster) material
-        const canopyBaseMaterial = new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true, vertexColors: true });
+        const canopyBaseMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true, vertexColors: true }));
 
         // Bottom canopy plate, the wide layer: a touch lighter than the crown so
         // the two still read apart. Both get a per-tree tint (canopyTint).
-        const plateMaterial = new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true, vertexColors: true });
+        const plateMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true, vertexColors: true }));
 
         return {
             trunkMaterial,

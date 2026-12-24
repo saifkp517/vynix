@@ -24,6 +24,7 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { Vegetation } from '@/app/types/types';
 import { useRoomStore } from '@/hooks/useRoomStore';
+import { litByOrbs } from '../player/orbLight';
 import { terrainHeight } from '../../../../shared/terrain';
 import {
   CANOPY_PLATE_RADIUS,
@@ -403,7 +404,7 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
   const shadeRef = useRef(treeShade);
 
   const material = useMemo(
-    () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }),
+    () => litByOrbs(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })),
     [],
   );
 

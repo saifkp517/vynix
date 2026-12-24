@@ -1,13 +1,11 @@
-// The sky: a soft gradient, blue overhead through pale peach to the fog colour
-// at the horizon. It is a box pinned to the camera in the shader and drawn at
+// The sky: a soft gradient from overhead down to the fog colour at the horizon,
+// with stars and a moon at night (colours in atmosphere.ts). It is a box pinned to the camera in the shader and drawn at
 // the far plane, so it needs no size, follows every camera without lag, and
 // only shades the pixels nothing else covered.
 import { useEffect, useMemo } from 'react';
-import { BackSide, Color, ShaderMaterial } from 'three';
+import { BackSide, Color, ShaderMaterial, Vector3 } from 'three';
 
-const PEACH = '#EEDDCB';
-const PALE_BLUE = '#CCD9E4';
-const ZENITH = '#8CAEDA';
+import { ATMOSPHERE, KEY_LIGHT_POSITION } from './atmosphere';
 
 const vertexShader = /* glsl */ `
   varying vec3 vDirection;
@@ -20,15 +18,38 @@ const vertexShader = /* glsl */ `
 
 const fragmentShader = /* glsl */ `
   uniform vec3 horizon;
-  uniform vec3 peach;
-  uniform vec3 paleBlue;
+  uniform vec3 low;
+  uniform vec3 mid;
   uniform vec3 zenith;
+  uniform float stars;
+  uniform vec3 moon;
   varying vec3 vDirection;
+
+  float hash(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
   void main() {
-    float height = normalize(vDirection).y;
-    vec3 colour = mix(horizon, peach, smoothstep(0.02, 0.16, height));
-    colour = mix(colour, paleBlue, smoothstep(0.16, 0.34, height));
+    vec3 direction = normalize(vDirection);
+    float height = direction.y;
+    vec3 colour = mix(horizon, low, smoothstep(0.02, 0.16, height));
+    colour = mix(colour, mid, smoothstep(0.16, 0.34, height));
     colour = mix(colour, zenith, smoothstep(0.3, 0.75, height));
+    if (stars > 0.0) {
+      // One possible star per cell of a grid; most cells have none.
+      vec3 grid = direction * 70.0;
+      vec3 cell = floor(grid);
+      float pick = hash(cell);
+      vec3 spot = 0.3 + 0.4 * vec3(hash(cell + 11.0), hash(cell + 23.0), hash(cell + 37.0));
+      float star = step(0.93, pick) * smoothstep(0.16, 0.04, distance(fract(grid), spot));
+      colour += vec3(0.75, 0.85, 1.0) * star * stars * (0.25 + 0.6 * hash(cell + 51.0)) * smoothstep(0.08, 0.4, height);
+
+      float toMoon = max(dot(direction, moon), 0.0);
+      colour += vec3(0.10, 0.14, 0.24) * pow(toMoon, 60.0) * stars;
+      colour = mix(colour, vec3(0.72, 0.78, 0.9), smoothstep(0.99905, 0.99925, toMoon) * stars);
+    }
     gl_FragColor = vec4(colour, 1.0);
     #include <colorspace_fragment>
   }
@@ -41,9 +62,11 @@ export function GradientSky({ horizon }: { horizon: string }) {
       new ShaderMaterial({
         uniforms: {
           horizon: { value: new Color(horizon) },
-          peach: { value: new Color(PEACH) },
-          paleBlue: { value: new Color(PALE_BLUE) },
-          zenith: { value: new Color(ZENITH) },
+          low: { value: new Color(ATMOSPHERE.sky.low) },
+          mid: { value: new Color(ATMOSPHERE.sky.mid) },
+          zenith: { value: new Color(ATMOSPHERE.sky.zenith) },
+          stars: { value: ATMOSPHERE.stars },
+          moon: { value: new Vector3(...KEY_LIGHT_POSITION).normalize() },
         },
         vertexShader,
         fragmentShader,

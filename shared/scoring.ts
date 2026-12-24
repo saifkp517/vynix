@@ -47,7 +47,7 @@ export const SCORE_LABELS: Record<ScoreReason, string> = {
   kingslayer: 'KINGSLAYER',
   level3: 'LEVEL 3 KILL',
   directHit: 'DIRECT HIT!!',
-  groundPounder: 'GROUND POUNDER!!',
+  groundPounder: 'GROUNDED!!',
   skyDrop: 'SKY DROP!!',
   meteor: 'METEOR!!',
   earthshatter: 'EARTHSHATTER!!',

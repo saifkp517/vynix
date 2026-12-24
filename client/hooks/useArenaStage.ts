@@ -1,6 +1,6 @@
 // What an arena page (a match or the tutorial) holds around the scene: the refs
 // the scene shares with the HUD, the forest's data, the loading state, kill
-// toasts, the breeze and desktop fullscreen.
+// toasts, the night ambience and desktop fullscreen.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioListener, Mesh, Vector3 } from 'three';
 
@@ -69,7 +69,7 @@ export function useArenaStage() {
   }, [isTouch]);
 
   useEffect(() => {
-    const sound = getLoopingSound('breeze');
+    const sound = getLoopingSound('ambience');
     sound.volume(1);
     sound.play();
     return () => {

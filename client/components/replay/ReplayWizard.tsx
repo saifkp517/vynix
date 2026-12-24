@@ -15,11 +15,12 @@ import { aimShield, ShieldArc } from "@/components/game-components/shield/Shield
 import { HealGlow } from "@/components/game-components/status/HealGlow";
 import { KingCrown } from "@/components/game-components/status/KingCrown";
 import { HealthPips } from "@/components/game-components/HealthPips";
+import { levelOf } from "@/lib/levels";
 import { orbLevelFor } from "@/lib/mana";
 import { poseAt, type Pose, type ReplayPlayer } from "@/lib/replay";
 import { useStatusStore } from "@/lib/status";
 import { PLAYER_HITBOX_Y_OFFSET, PLAYER_RADIUS } from "@/types/types";
-import { healthBar } from "../../../shared/healthBar";
+import { healthBar, livesOf } from "../../../shared/healthBar";
 import { TEAM_COLOR } from "../../../shared/teams";
 import { useReplayStore, type ReplayEngine } from "./engine";
 
@@ -62,7 +63,7 @@ export function ReplayWizard({ player, engine, followed }: { player: ReplayPlaye
       {alive && (
         <>
           <PlayerBall ref={body} />
-          <RuneAura playerId={id} />
+          <RuneAura playerId={id} lives={livesOf(state.health)} />
           <PotionAura playerId={id} />
           {healing && <HealGlow radius={PLAYER_RADIUS} />}
           <KingCrown playerId={id} />
@@ -71,7 +72,7 @@ export function ReplayWizard({ player, engine, followed }: { player: ReplayPlaye
           ) : (
             <group ref={orb}>
               <group position={[-1.9, 1, 0]}>
-                <WizardOrb getLevel={() => orbLevelFor(id)} />
+                <WizardOrb getLevel={() => orbLevelFor(id)} getStreak={() => levelOf(id)} />
               </group>
             </group>
           )}

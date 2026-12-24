@@ -7,7 +7,7 @@ export const SOUND_PATHS = {
   explosion: '/sounds/explosion.mp3',
   walk: '/sounds/walk.mp3',
   hitWood: '/sounds/hitwood.mp3',
-  breeze: '/sounds/breeze.mp3',
+  ambience: '/sounds/night.mp3', // loops for the whole match
 } as const;
 
 export type SoundName = keyof typeof SOUND_PATHS;

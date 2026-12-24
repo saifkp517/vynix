@@ -15,6 +15,7 @@ import { castShotRay } from '@/lib/shotRay';
 import { castFireball } from './castFireball';
 import { canAffordAttack, myOrbLevel, signalNoMana, spendMana } from '@/lib/mana';
 import { levelOf } from '@/lib/levels';
+import { livesOf } from '../../../../shared/healthBar';
 import { queueStomp } from '@/lib/stomps';
 import { StomperBand } from '../stomper/StomperBand';
 import { PlayerBall, rollBall } from './PlayerBall';
@@ -56,6 +57,9 @@ import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
 const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
+// Our position goes to the server at most this often, whatever the frame rate:
+// it passes every one on to each player nearby. Others glide in between (Opponent.tsx).
+const POSITION_SEND_MS = 50;
 // Movement is simulated in steps no longer than this (see the movement useFrame).
 const MAX_STEP = 1 / 30;
 const MAX_SUBSTEPS = 8;
@@ -845,18 +849,21 @@ const Player: React.FC<PlayerProps> = ({
 
         const cameraDirection = new Vector3();
 
+        camera.getWorldDirection(cameraDirection);
+        handlePlayerCenterUpdate(playerPosition.current.clone(), cameraDirection.clone());
+
+        // A slam's start and landing always send: the server measures the drop
+        // and the landing from the position it has.
         const networkUpdateTime = performance.now();
-        if (networkUpdateTime - lastUpdateTime.current >= 0) {
-
-            camera.getWorldDirection(cameraDirection);
-
+        const sinceSend = networkUpdateTime - lastUpdateTime.current;
+        if (sinceSend >= POSITION_SEND_MS || slamStarted || slamPower !== null) {
             handlePositionAndCameraChange(playerPosition.current.clone(), playerVelocity.current.clone(), cameraDirection);
-            handlePlayerCenterUpdate(playerPosition.current.clone(), cameraDirection.clone());
-
-            lastUpdateTime.current = networkUpdateTime;
+            // Carry over what this frame ran past the mark, or the rate would
+            // drop to a whole number of frames (15 a second at 60 fps).
+            lastUpdateTime.current = networkUpdateTime - (sinceSend >= POSITION_SEND_MS ? sinceSend % POSITION_SEND_MS : 0);
         }
 
-        // After the position above: the server measures the drop and the landing from it.
+        // After the position above.
         if (slamStarted) emitSlam();
         if (slamPower !== null) {
             const { x, y, z } = playerPosition.current;
@@ -909,9 +916,9 @@ const Player: React.FC<PlayerProps> = ({
         <>
             <group ref={playerRef} position={playerPosition.current}>
                 <PlayerBall ref={ballRef} y={-1.5} deadRef={playerDeadRef} />
-                {/* Streak level runes; outside the ball so they don't roll with it. */}
+                {/* Lives and streak level; outside the ball so they don't roll with it. */}
                 <group position={[0, -1.5, 0]}>
-                    <RuneAura playerId={userId ?? ''} />
+                    <MyRuneAura playerId={userId ?? ''} />
                     <PotionAura playerId={userId ?? ''} />
                     <KingCrown playerId={userId ?? ''} />
                     {stomper && <StomperBand />}
@@ -920,7 +927,7 @@ const Player: React.FC<PlayerProps> = ({
             {/* The wizard's orb (world space; the frame loop places it). Fireballs launch from here; stompers have none. */}
             {!stomper && (
                 <group ref={orbRef}>
-                    <WizardOrb getLevel={myOrbLevel} />
+                    <WizardOrb getLevel={myOrbLevel} getStreak={() => levelOf(userId ?? '')} />
                 </group>
             )}
             <group ref={shieldGroupRef}>
@@ -929,5 +936,11 @@ const Player: React.FC<PlayerProps> = ({
         </>
     );
 };
+
+/** Reads our health itself, so the whole player doesn't re-render as it regenerates. */
+function MyRuneAura({ playerId }: { playerId: string }) {
+  const lives = useGameInfoStore((s) => livesOf(s.health));
+  return <RuneAura playerId={playerId} lives={lives} />;
+}
 
 export default Player;

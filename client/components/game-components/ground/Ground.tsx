@@ -1,12 +1,14 @@
 // Terrain, forest, sky and lights; no socket import.
 // The ground itself is the faceted low-poly chunk mesh in TerrainMesh.tsx,
 // built from the height function shared with the server (shared/terrain.ts).
-import { useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Forest } from "../forest/ForestGenerator";
 import { GradientSky } from "../elements/Sky";
+import { ATMOSPHERE, KEY_LIGHT_POSITION } from "../elements/atmosphere";
+import { clearOrbLights, updateOrbLights } from "../player/orbLight";
 import { Mountains } from "../elements/Mountains";
 import { BlobShadows } from "../player/BlobShadows";
 import { getGraphicsLevel, getDistanceScale, getFogDensityScale } from "@/lib/graphicsSettings";
@@ -170,12 +172,18 @@ const EnhancedSky = memo((props: { horizon: string }) => {
   );
 });
 
+function OrbLights() {
+  useFrame(({ camera }) => updateOrbLights(camera));
+  useEffect(() => clearOrbLights, []);
+  return null;
+}
+
 // Main Ground component implementation
 const GroundBase: React.FC<GroundProps> = ({
   children,
   fogDistance = 25,
   vegetationPositions,
-  fogColor = "#B5CFCB", // soft blue-green haze; the sky's horizon takes it too
+  fogColor = ATMOSPHERE.fog, // the sky's horizon takes it too
   addObstacleRef,
   removeObstacleRef,
   playerCenterRef,
@@ -294,8 +302,6 @@ const GroundBase: React.FC<GroundProps> = ({
   }, []);
 
   const sunMeshRef = useRef<THREE.Mesh>(null);
-  // Late afternoon: low enough to light the trunks' sides.
-  const sunPosition = useMemo(() => new THREE.Vector3(310, 310, 240), []);
 
   // Forest props
   const forestProps = useMemo(() => ({
@@ -345,18 +351,20 @@ const GroundBase: React.FC<GroundProps> = ({
 
       <BlobShadows />
 
-      {/* Lighting: a warm low sun, cool fill from above */}
+      {/* Lighting (elements/atmosphere.ts), plus what the orbs give off */}
+      <OrbLights />
+      <ambientLight color={ATMOSPHERE.ambient.color} intensity={ATMOSPHERE.ambient.intensity} />
       <directionalLight
-        position={sunPosition}
-        intensity={2.8}
+        position={KEY_LIGHT_POSITION}
+        intensity={ATMOSPHERE.key.intensity}
         castShadow
-        color="#ffd9a8"
+        color={ATMOSPHERE.key.color}
       >
         <orthographicCamera attach="shadow-camera" args={[-100, 100, 100, -100, 0.1, 200]} />
       </directionalLight>
 
       <hemisphereLight
-        args={["#bcd4f5", "#c2cda4", 2.2]}
+        args={[ATMOSPHERE.hemisphere.sky, ATMOSPHERE.hemisphere.ground, ATMOSPHERE.hemisphere.intensity]}
         position={[0, 200, 0]}
       />
 

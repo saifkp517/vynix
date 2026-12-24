@@ -1,5 +1,6 @@
 import { orbLevelFor } from '@/lib/mana';
 import { flashBall, PlayerBall, rollBall } from '../player/PlayerBall';
+import { levelOf } from '@/lib/levels';
 import { WizardOrb } from '../player/WizardOrb';
 import { StomperBand } from '../stomper/StomperBand';
 import { useRoomStore } from '@/hooks/useRoomStore';
@@ -21,7 +22,7 @@ import { useStatusStore } from "@/lib/status";
 import { aimTargets } from "@/lib/aimAssist";
 import { TEAMMATE_COLOR, useIsTeammate } from "@/lib/teams";
 import { knownHealth } from "@/lib/playerHealth";
-import { healthBar } from "../../../../shared/healthBar";
+import { healthBar, livesOf } from "../../../../shared/healthBar";
 import { HealthPips } from "../HealthPips";
 
 
@@ -281,7 +282,7 @@ export const Opponent = ({
     <group ref={group} position={[0, 0, 0]}>
       <PlayerBall ref={sphereRef} y={-1.5} visible={!dead} />
       <group position={[0, -1.5, 0]}>
-        <RuneAura playerId={userId} hidden={dead} />
+        <RuneAura playerId={userId} lives={livesOf(health)} hidden={dead} />
         <PotionAura playerId={userId} hidden={dead} />
         {healing && !dead && <HealGlow radius={PLAYER_RADIUS} />}
         {!dead && <KingCrown playerId={userId} />}
@@ -301,7 +302,7 @@ export const Opponent = ({
       {!dead && !stomper && (
         <group ref={orbGroupRef}>
           <group position={[-1.9, -0.5, 0]}>
-            <WizardOrb getLevel={() => orbLevelFor(userId)} />
+            <WizardOrb getLevel={() => orbLevelFor(userId)} getStreak={() => levelOf(userId)} />
           </group>
         </group>
       )}

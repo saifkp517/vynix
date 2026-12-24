@@ -12,6 +12,7 @@ import { arenaSocket } from '@/lib/arenaSocket';
 import { getAntialias, getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
 
 import Player from './player/TPP';
+import { ATMOSPHERE } from './elements/atmosphere';
 import Ground, { useGroundHeight } from './ground/Ground';
 import RemoteOpponents from './opponents/RemoteOpponents';
 import HitImpact from './player/HitImpact';
@@ -122,10 +123,9 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
           }}
           dpr={dpr}
           frameloop={paused ? 'demand' : 'always'}
-          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: antialias ? 'auto' : 'pixelated' }}
+          style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: antialias ? 'auto' : 'pixelated', background: ATMOSPHERE.fog }}
           camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
         >
-          <ambientLight intensity={0.5} />
           <Ground {...groundProps}>
             {captureMouse && !isTouch && <PointerLockControls ref={controlsRef} />}
             <PlayerWithGroundHeight

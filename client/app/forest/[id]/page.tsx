@@ -61,7 +61,7 @@ const Game: React.FC = () => {
   // Effects
   // Covers leaving the game by any path other than the handleGameOver flow
   // (closing the tab, in-app route change, back button) — stops looping
-  // local sounds (walk, breeze) and, critically, disconnects the socket so
+  // local sounds (walk, ambience) and, critically, disconnects the socket so
   // the server's handleDisconnect fires. The socket is a singleton reused
   // across the app (see lib/socket.ts), so without this a client-side route
   // change (e.g. router.push('/')) leaves it connected — the server never

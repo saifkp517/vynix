@@ -84,7 +84,7 @@ function Character({ role, selected, still }: { role: Role; selected: boolean; s
       </group>
       {role === "wizard" && (
         <group position={[1.4, -0.35, 0.6]} scale={0.75}>
-          <WizardOrb getLevel={() => 3} />
+          <WizardOrb getLevel={() => 3} getStreak={() => 1} />
         </group>
       )}
     </group>

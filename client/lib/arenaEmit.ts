@@ -1,7 +1,7 @@
 // Every outbound in-match message (client -> server). Inbound: hooks/useArenaSocket.ts.
 // Lobby traffic: hooks/useMatchmaking.ts. roomId is read from useRoomStore, never passed.
 //
-//   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, roomId }  -- per frame, keep allocation-free
+//   updatePositionAndCamera  TPP       { position, velocity, cameraDirection, roomId }  -- at most 20 a second (POSITION_SEND_MS), plus slam start/landing
 //   playerWalking            TPP       { userId }
 //   playerStopped            TPP       { userId }
 //   castFireball             TPP       { roomId, origin, direction, clientId }  -- direction is the unit launch

@@ -1,13 +1,18 @@
 // The one body every player has, yours and everyone else's: a faceted
 // blue ball (ballGeometry.ts). The two dark straps are what make its roll visible.
-import type { RefObject } from 'react';
-import { Vector3, type Mesh, type MeshLambertMaterial } from 'three';
+import { useEffect, useMemo, type RefObject } from 'react';
+import { MeshLambertMaterial, Vector3, type Mesh } from 'three';
 import { PLAYER_RADIUS } from '@/types/types';
 import { buildBallGeometry, CLASSIC } from './ballGeometry';
 import { trackBlobShadow } from './BlobShadows';
+import { litByOrbs } from './orbLight';
 
 // One shape shared by every body; each has its own material, so each can flash.
 const CLASSIC_BALL = buildBallGeometry(CLASSIC);
+/** Faint edge light, so a ball with no orb lit can still be made out up close at night. */
+const RIM = '#3d5c96';
+/** Its own orb is right beside it: at full strength the blue would turn gold. */
+const ORB_SHARE = 0.1;
 const Y_AXIS = new Vector3(0, 1, 0);
 const axis = new Vector3();
 
@@ -31,10 +36,11 @@ export function PlayerBall({ ref, y = 0, visible = true, deadRef }: {
   /** For a body that stays visible when dead: no ground shadow while true. */
   deadRef?: RefObject<boolean>;
 }) {
+  const material = useMemo(() => litByOrbs(new MeshLambertMaterial({ vertexColors: true }), ORB_SHARE, RIM), []);
+  useEffect(() => () => material.dispose(), [material]);
   return (
-    <mesh ref={ref} position={[0, y, 0]} visible={visible}>
+    <mesh ref={ref} material={material} position={[0, y, 0]} visible={visible}>
       <primitive object={CLASSIC_BALL} attach="geometry" />
-      <meshLambertMaterial vertexColors />
       <object3D ref={trackBlobShadow} userData={{ deadRef }} />
     </mesh>
   );

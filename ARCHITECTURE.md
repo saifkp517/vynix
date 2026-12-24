@@ -257,7 +257,7 @@ router.push('/forest/[roomId]')
 Every other player in room       ◄────── 'playerJoined' (spawn position, not (0,0,0))
 ```
 
-### 5b. Movement tick (every frame the position changes meaningfully)
+### 5b. Movement tick (at most 20 a second per player, plus slam start and landing: `POSITION_SEND_MS` in TPP.tsx)
 
 ```
 TPP.tsx (client player controller)
@@ -397,7 +397,7 @@ No names, addresses or socket ids are stored in these tables (replays, §5f, do 
 - **Match duration:** real time from start to removal of the room, including matches that ended early because
   everyone left (`full_time = 0`). A waiting room that never starts is not a match.
 - **Bandwidth:** bytes over real players' sockets during their stays, read from counters at join and at
-  leave/end, so the 60 Hz movement path pays nothing. WebSocket: Node's `bytesRead`/`bytesWritten` on the TCP
+  leave/end, so the movement path pays nothing. WebSocket: Node's `bytesRead`/`bytesWritten` on the TCP
   socket (frame headers included). Polling: request and response headers plus bodies, once per HTTP request. A
   player who upgrades is counted on both. Not counted: TLS and TCP/IP overhead (the real figure is a few percent
   higher behind nginx), the WebSocket upgrade handshake, a poll still pending at leave. If the counters can't be

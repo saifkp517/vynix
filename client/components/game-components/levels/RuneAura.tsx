@@ -1,50 +1,108 @@
-// Shows a player's streak level on their ball, readable from far away:
-//   level 1: nothing
-//   level 2: one slow ring of orange runes and a faint glow
-//   level 3: two fast counter-rotating red rings, a red aura and rising sparks
-// Unlit, additive and fog-free, so it reads through the fog. A handful of
-// small meshes per levelled player; nothing is mounted at level 1.
-import React, { useMemo, useRef } from 'react';
+// The orbs circling a player's ball, readable from far away. Two things at once:
+//   how many: the lives they have stacked, one per hundred health (livesOf in shared/healthBar.ts)
+//   colour: their streak level. 1 dim blue, 2 yellow, 3 blazing white with sparks
+// Unlit and fog-free, so they read through the fog. Two draw calls per ring.
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { AdditiveBlending, Group, MeshBasicMaterial, OctahedronGeometry, SphereGeometry } from 'three';
+import { AdditiveBlending, Color, Group, IcosahedronGeometry, InstancedMesh, MeshBasicMaterial, Object3D, OctahedronGeometry, ShaderMaterial, SphereGeometry } from 'three';
 
 import { useLevel } from '@/lib/levels';
-import { LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
+import { GLOW_FRAGMENT, GLOW_VERTEX } from '../player/glowShader';
+import { addOrbLight, removeOrbLight } from '../player/orbLight';
+import type { StreakLevel } from '../../../../shared/levels';
 
-const RING_RADIUS = 1.7;
-const RUNES = 8;
+/** A ring holds this many; past that the next ring starts. Past the last ring no more are drawn. */
+const PER_RING = 10;
+const RINGS = [
+  { radius: 1.95, tilt: 0.3, turn: 1 },
+  { radius: 2.4, tilt: -0.55, turn: -1.2 },
+  { radius: 2.85, tilt: 0.85, turn: 0.8 },
+];
 const SPARKS = 6;
 
-const runeGeo = new OctahedronGeometry(0.16, 0);
+const orbGeo = new IcosahedronGeometry(0.19, 1);
 const sparkGeo = new OctahedronGeometry(0.08, 0);
+const glowGeo = new SphereGeometry(1, 12, 8);
 const auraGeo = new SphereGeometry(1, 16, 12);
 
 const additive = (color: string, opacity: number) =>
   new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: AdditiveBlending, toneMapped: false, fog: false });
 
-const MATS = {
-  2: { rune: additive(LEVEL_FIREBALL_COLOR[2], 0.95), aura: additive(LEVEL_FIREBALL_COLOR[2], 0.12) },
-  3: { rune: additive(LEVEL_FIREBALL_COLOR[3], 1), aura: additive(LEVEL_FIREBALL_COLOR[3], 0.22), spark: additive('#ffb070', 1) },
-};
+/** An orb's core. */
+const hot = (color: string) => new MeshBasicMaterial({ color, toneMapped: false, fog: false });
+const glow = (color: string, strength: number) =>
+  new ShaderMaterial({
+    uniforms: { color: { value: new Color(color) }, strength: { value: strength } },
+    vertexShader: GLOW_VERTEX,
+    fragmentShader: GLOW_FRAGMENT,
+    blending: AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
 
-function Ring({ count, radius, tilt, speed, mat }: { count: number; radius: number; tilt: number; speed: number; mat: MeshBasicMaterial }) {
+/** Keep glowRadius under about 0.6: past that a full ring's glows merge and can't be counted. */
+interface OrbLook { core: MeshBasicMaterial; glow: ShaderMaterial; glowRadius: number }
+
+interface LevelLook {
+  orb: OrbLook;
+  /** Radians per second. */
+  speed: number;
+  /** What the orbs throw on the ground and trees; none at level 1. */
+  light?: { color: string; radius: number; intensity: number };
+  aura?: { material: MeshBasicMaterial; scale: number };
+}
+
+const LOOKS: Record<StreakLevel, LevelLook> = {
+  1: { orb: { core: hot('#4673c4'), glow: glow('#2f66e0', 0.4), glowRadius: 0.4 }, speed: 0.8 },
+  2: {
+    orb: { core: hot('#ffe04a'), glow: glow('#ffb800', 0.7), glowRadius: 0.45 },
+    speed: 1.4,
+    light: { color: '#ffc400', radius: 9, intensity: 0.9 },
+    aura: { material: additive('#ffc400', 0.1), scale: 1.35 },
+  },
+  3: {
+    orb: { core: hot('#ffffff'), glow: glow('#cfdcff', 0.85), glowRadius: 0.58 },
+    speed: 3.2,
+    light: { color: '#e6eeff', radius: 16, intensity: 1.8 },
+    aura: { material: additive('#dfe9ff', 0.1), scale: 1.6 },
+  },
+};
+const sparkMat = additive('#ffffff', 1);
+
+const dummy = new Object3D();
+
+function Ring({ count, radius, tilt, speed, look }: { count: number; radius: number; tilt: number; speed: number; look: OrbLook }) {
   const ref = useRef<Group>(null);
-  const positions = useMemo(
-    () => Array.from({ length: count }, (_, i) => {
+  const cores = useRef<InstancedMesh>(null);
+  const glows = useRef<InstancedMesh>(null);
+  useLayoutEffect(() => {
+    if (!cores.current || !glows.current) return;
+    cores.current.count = glows.current.count = count;
+    for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2;
-      return [Math.cos(a) * radius, 0, Math.sin(a) * radius] as [number, number, number];
-    }),
-    [count, radius],
-  );
+      dummy.position.set(Math.cos(a) * radius, 0, Math.sin(a) * radius);
+      dummy.rotation.set(0, a, Math.PI / 4);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      cores.current.setMatrixAt(i, dummy.matrix);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(look.glowRadius);
+      dummy.updateMatrix();
+      glows.current.setMatrixAt(i, dummy.matrix);
+    }
+    for (const mesh of [cores.current, glows.current]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+  }, [count, radius, look]);
   useFrame((_, dt) => {
     if (ref.current) ref.current.rotation.y += speed * Math.min(dt, 0.1);
   });
   return (
     <group rotation={[tilt, 0, 0]}>
       <group ref={ref}>
-        {positions.map((p, i) => (
-          <mesh key={i} geometry={runeGeo} material={mat} position={p} rotation={[0, (i / count) * Math.PI * 2, Math.PI / 4]} />
-        ))}
+        <instancedMesh ref={cores} args={[orbGeo, look.core, PER_RING]} />
+        <instancedMesh ref={glows} args={[glowGeo, look.glow, PER_RING]} />
       </group>
     </group>
   );
@@ -66,30 +124,37 @@ function Sparks() {
   return (
     <group ref={ref}>
       {Array.from({ length: SPARKS }, (_, i) => (
-        <mesh key={i} geometry={sparkGeo} material={MATS[3].spark} />
+        <mesh key={i} geometry={sparkGeo} material={sparkMat} />
       ))}
     </group>
   );
 }
 
-/** Mount at the ball's centre. */
-export const RuneAura: React.FC<{ playerId: string; hidden?: boolean }> = ({ playerId, hidden }) => {
+/** The orbs' own light on the ground, so a levelled stomper (no wizard's orb) shows too. */
+function RingLight({ color, radius, intensity }: { color: string; radius: number; intensity: number }) {
+  const ref = useRef<Group>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    const light = addOrbLight(ref.current, color, radius, intensity);
+    return () => removeOrbLight(light);
+  }, [color, radius, intensity]);
+  return <group ref={ref} />;
+}
+
+/** Mount at the ball's centre. `lives` is how many orbs to show. */
+export const RuneAura: React.FC<{ playerId: string; lives: number; hidden?: boolean }> = ({ playerId, lives, hidden }) => {
   const level = useLevel(playerId);
-  if (level < 2 || hidden) return null;
-  if (level === 2) {
-    return (
-      <group>
-        <Ring count={RUNES} radius={RING_RADIUS} tilt={0.25} speed={1.2} mat={MATS[2].rune} />
-        <mesh geometry={auraGeo} material={MATS[2].aura} scale={1.35} />
-      </group>
-    );
-  }
+  if (lives < 1 || hidden) return null;
+  const { orb, speed, light, aura } = LOOKS[level];
   return (
     <group>
-      <Ring count={RUNES + 2} radius={RING_RADIUS} tilt={0.35} speed={3.2} mat={MATS[3].rune} />
-      <Ring count={RUNES} radius={RING_RADIUS * 0.8} tilt={-0.6} speed={-4.2} mat={MATS[3].rune} />
-      <mesh geometry={auraGeo} material={MATS[3].aura} scale={1.6} />
-      <Sparks />
+      {light && <RingLight {...light} />}
+      {RINGS.map(({ radius, tilt, turn }, i) => {
+        const count = Math.min(PER_RING, lives - i * PER_RING);
+        return count > 0 && <Ring key={i} count={count} radius={radius} tilt={tilt} speed={speed * turn} look={orb} />;
+      })}
+      {aura && <mesh geometry={auraGeo} material={aura.material} scale={aura.scale} />}
+      {level === 3 && <Sparks />}
     </group>
   );
 };

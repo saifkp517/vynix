@@ -22,3 +22,6 @@ export function healthBar(health: number): HealthBar {
   const pips = Math.ceil(health / 100) - 1;
   return { fill: (health - pips * 100) / 100, pips };
 }
+
+/** Lives stacked, counting the one in use: 100 -> 1, 130 -> 2, 1000 -> 10, 0 when dead. */
+export const livesOf = (health: number): number => (health > 0 ? healthBar(health).pips + 1 : 0);

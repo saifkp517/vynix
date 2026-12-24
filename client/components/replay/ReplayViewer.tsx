@@ -116,7 +116,6 @@ function Playback({ engine, trees }: { engine: ReplayEngine; trees: Vegetation[]
         camera={{ position: start.toArray(), fov: 75, near: 0.1, far: getViewDistance(getGraphicsLevel()) }}
       >
         <Clock engine={engine} />
-        <ambientLight intensity={0.5} />
         <Ground playerCenterRef={focusRef} vegetationPositions={trees} addObstacleRef={ignore} removeObstacleRef={ignore}>
           {players.map((p) => (
             <ReplayWizard key={p.id} player={p} engine={engine} followed={mode !== "free" && p.id === targetId} />
