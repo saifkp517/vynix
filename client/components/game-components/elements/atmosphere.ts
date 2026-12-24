@@ -28,9 +28,9 @@ export const NIGHT: Atmosphere = {
   fog: '#2a3c60',
   sky: { low: '#223259', mid: '#162247', zenith: '#0a1130' },
   stars: 1,
-  key: { color: '#b4c8ff', intensity: 0.5 },
-  hemisphere: { sky: '#8ea8ea', ground: '#5a6a94', intensity: 0.55 },
-  ambient: { color: '#8ea4e0', intensity: 0.25 },
+  key: { color: '#b4c8ff', intensity: 0.85 },
+  hemisphere: { sky: '#8ea8ea', ground: '#5a6a94', intensity: 0.95 },
+  ambient: { color: '#8ea4e0', intensity: 0.45 },
 };
 
 export const ATMOSPHERE: Atmosphere = NIGHT;
