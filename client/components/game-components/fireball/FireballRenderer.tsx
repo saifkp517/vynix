@@ -1,8 +1,8 @@
 // Draws every fireball, its trail, and the explosions. Phone-cheap by design:
 //   - no lights (adding or removing one recompiles every lit shader): fireballs,
 //     flashes and sparks are unlit additive materials;
-//   - five InstancedMeshes in total (cores, glows, particles, flashes, scorch
-//     marks), all allocated once and never resized;
+//   - four InstancedMeshes in total (cores, glows, particles, flashes), all
+//     allocated once and never resized;
 //   - nothing is allocated in the frame loop (module scratch objects only).
 // State lives in lib/fireballs.ts; this component only reads it.
 import React, { useEffect, useMemo } from 'react';
@@ -10,7 +10,6 @@ import { SHIELD_COLOR } from '../shield/ShieldArc';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
   AdditiveBlending,
-  CircleGeometry,
   Color,
   DynamicDrawUsage,
   IcosahedronGeometry,
@@ -18,7 +17,6 @@ import {
   InstancedMesh,
   Matrix4,
   MeshBasicMaterial,
-  MultiplyBlending,
   Quaternion,
   Vector3,
 } from 'three';
@@ -45,22 +43,16 @@ const BLOCKED_LOOK = LEVEL_FIREBALL_COLOR.length;
 const LEVEL_COLORS = [...LEVEL_FIREBALL_COLOR, SHIELD_COLOR].map((c) => new Color(c));
 const LEVEL_DARK = LEVEL_COLORS.map((c) => c.clone().multiplyScalar(0.6));
 const LEVEL_CORE = LEVEL_COLORS.map((c) => c.clone().lerp(new Color(1, 1, 0.9), 0.6));
-import { terrainGradient, terrainHeight } from '../../../../shared/terrain';
 
 // ── Pool sizes ───────────────────────────────────────────────────────────────
 const MAX_PARTICLES = 220;
 const MAX_FLASHES = 6;
-const MAX_SCORCH = 8;
 
 // ── Look ─────────────────────────────────────────────────────────────────────
 const TRAIL_INTERVAL_S = 0.018;
 const TRAIL_LIFE_S = 0.4;
 const FLASH_LIFE_S = 0.4;
 const BURST_PARTICLES = 26;
-const SCORCH_LIFE_S = 14;
-const SCORCH_FADE_START_S = 7;
-const SCORCH_RADIUS = EXPLOSION_RADIUS * 0.55;
-const SCORCH_MAX_DARKNESS = 0.3; // multiply colour at full strength (lower = darker)
 /** Shake at the blast centre, before MAX_SHAKE caps it; falls off to nothing at SHAKE_RANGE. */
 const SHAKE_AT_CENTRE = 0.9;
 const SHAKE_RANGE = 45;
@@ -104,19 +96,11 @@ interface Flash { active: boolean; x: number; y: number; z: number; age: number;
 const flashes: Flash[] = Array.from({ length: MAX_FLASHES }, () => ({ active: false, x: 0, y: 0, z: 0, age: 0, level: 1, scale: 1 }));
 let nextFlash = 0;
 
-interface Scorch { active: boolean; x: number; y: number; z: number; nx: number; ny: number; nz: number; age: number; size: number; }
-const scorches: Scorch[] = Array.from({ length: MAX_SCORCH }, () => ({ active: false, x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, age: 0, size: 1 }));
-let nextScorch = 0;
-
 const _m = new Matrix4();
-const _q = new Quaternion();
 const _qId = new Quaternion();
 const _pos = new Vector3();
 const _scale = new Vector3();
 const _color = new Color();
-const _up = new Vector3(0, 1, 0);
-const _normal = new Vector3();
-const _grad = { x: 0, z: 0 };
 const ZERO_SCALE = new Matrix4().makeScale(0, 0, 0);
 
 function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number, level: number, blastScale: number) {
@@ -153,20 +137,6 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
 
   if (fizzled) return;
 
-  // Scorch mark, only if the blast is near the ground.
-  const ground = terrainHeight(x, z);
-  if (y - ground < 2.2) {
-    const s = scorches[nextScorch];
-    nextScorch = (nextScorch + 1) % MAX_SCORCH;
-    terrainGradient(x, z, _grad, 0.75);
-    _normal.set(-_grad.x, 1, -_grad.z).normalize();
-    s.active = true;
-    s.x = x; s.y = ground + 0.12; s.z = z;
-    s.nx = _normal.x; s.ny = _normal.y; s.nz = _normal.z;
-    s.age = 0;
-    s.size = SCORCH_RADIUS * blastScale * (0.85 + Math.random() * 0.3);
-  }
-
   // Camera shake, scaled by distance (the cap is MAX_SHAKE in lib/fireballs).
   const d = Math.hypot(x - cx, y - cy, z - cz);
   if (d < SHAKE_RANGE) {
@@ -189,23 +159,13 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
     const additive = { blending: AdditiveBlending, transparent: true, depthWrite: false };
 
     const sphere = new IcosahedronGeometry(1, 2);
-    const disc = new CircleGeometry(1, 24);
-    disc.rotateX(-Math.PI / 2); // lie flat (+y normal)
 
     const coreMat = unlit('#ffffff');
     const glowMat = unlit('#ffffff', { ...additive, opacity: 0.55 });
     const particleMat = unlit('#ffffff', additive);
     const flashMat = unlit('#ffffff', additive);
-    const scorchMat = unlit('#ffffff', {
-      blending: MultiplyBlending,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
 
-    const make = (geo: IcosahedronGeometry | CircleGeometry, mat: MeshBasicMaterial, count: number, colored: boolean) => {
+    const make = (geo: IcosahedronGeometry, mat: MeshBasicMaterial, count: number, colored: boolean) => {
       const mesh = new InstancedMesh(geo, mat, count);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -223,20 +183,18 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
       glows: make(sphere, glowMat, MAX_FIREBALLS, true),
       particles: make(sphere, particleMat, MAX_PARTICLES, true),
       flashes: make(sphere, flashMat, MAX_FLASHES, true),
-      scorch: make(disc, scorchMat, MAX_SCORCH, true),
       dispose: () => {
         sphere.dispose();
-        disc.dispose();
-        [coreMat, glowMat, particleMat, flashMat, scorchMat].forEach((m) => m.dispose());
+        [coreMat, glowMat, particleMat, flashMat].forEach((m) => m.dispose());
       },
     };
   }, []);
 
   useEffect(() => {
-    const { cores, glows, particles: pm, flashes: fm, scorch } = meshes;
-    scene.add(cores, glows, pm, fm, scorch);
+    const { cores, glows, particles: pm, flashes: fm } = meshes;
+    scene.add(cores, glows, pm, fm);
     return () => {
-      scene.remove(cores, glows, pm, fm, scorch);
+      scene.remove(cores, glows, pm, fm);
       meshes.dispose();
     };
   }, [scene, meshes]);
@@ -256,7 +214,7 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
       }
     }
 
-    const { cores, glows, particles: pm, flashes: fm, scorch } = meshes;
+    const { cores, glows, particles: pm, flashes: fm } = meshes;
     const time = state.clock.elapsedTime;
 
     // Fireballs: bright core + a larger additive glow, with a trail emitter each.
@@ -349,34 +307,6 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
     }
     fm.instanceMatrix.needsUpdate = true;
     if (fm.instanceColor) fm.instanceColor.needsUpdate = true;
-
-    // Scorch marks: flat dark discs on the ground that fade back to nothing.
-    for (let i = 0; i < MAX_SCORCH; i++) {
-      const s = scorches[i];
-      if (!s.active) {
-        scorch.setMatrixAt(i, ZERO_SCALE);
-        continue;
-      }
-      s.age += dt;
-      if (s.age >= SCORCH_LIFE_S) {
-        s.active = false;
-        scorch.setMatrixAt(i, ZERO_SCALE);
-        continue;
-      }
-      _normal.set(s.nx, s.ny, s.nz);
-      _q.setFromUnitVectors(_up, _normal);
-      _pos.set(s.x, s.y, s.z);
-      const grow = Math.min(1, s.age / 0.25);
-      _scale.setScalar(s.size * (0.6 + 0.4 * grow));
-      scorch.setMatrixAt(i, _m.compose(_pos, _q, _scale));
-      // Multiply blend: 1 = invisible, SCORCH_MAX_DARKNESS = darkest.
-      const fade = s.age < SCORCH_FADE_START_S ? 0 : (s.age - SCORCH_FADE_START_S) / (SCORCH_LIFE_S - SCORCH_FADE_START_S);
-      const c = SCORCH_MAX_DARKNESS + (1 - SCORCH_MAX_DARKNESS) * fade;
-      _color.setRGB(c, c, c);
-      scorch.setColorAt(i, _color);
-    }
-    scorch.instanceMatrix.needsUpdate = true;
-    if (scorch.instanceColor) scorch.instanceColor.needsUpdate = true;
   });
 
   return null;

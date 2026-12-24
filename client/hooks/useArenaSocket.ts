@@ -692,7 +692,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  *                     |   age, t }  (age = seconds already flown)       |   drawn by FireballRenderer); our own cast is
  *                     |                                                 |   matched to its predicted copy by clientId
  * fireballExploded    | { id, point, hits: [{id, damage}], reach, fizzled?, | useArenaSocket → lib/fireballs explosion queue
- *                     |   blocked? }  (blocked = drawn blue)            |   (flash, sparks, scorch, shake, sound)
+ *                     |   blocked? }  (blocked = drawn blue)            |   (flash, sparks, shake, sound)
  * stomped             | { id, point, radius, power }                    | useArenaSocket → lib/stomps → StompRenderer
  * knockback           | { impulse: {x, y, z} }                          | useArenaSocket → lib/fireballs → TPP velocity
  * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash)
