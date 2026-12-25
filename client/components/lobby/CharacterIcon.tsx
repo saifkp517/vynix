@@ -21,8 +21,7 @@ export function CharacterIcon({ className }: { className?: string }) {
       <g clipPath={`url(#${clip})`}>
         <path d="M50 14 30 44h40Z" fill="#7fd0f0" />
         <path d="M30 44 50 78 14 66Z M70 44 88 68 50 78Z" fill="#3c9bcb" />
-        <path d="M14 14 86 86 M86 14 14 86" stroke="#5b5f68" strokeWidth="16" />
-        <path d="M50 32 68 50 50 68 32 50Z" fill="#7d818b" />
+        <path d="M14 14 86 86 M86 14 14 86" stroke="#4a4e56" strokeWidth="22" />
       </g>
       <path d="m101 42 8 11-8 15-8-15Z" fill="#ffd257" />
     </svg>

@@ -1,0 +1,97 @@
+/*
+ * Moonlight design tokens: the only place colours, radius and motion are defined.
+ * Everything is prefixed `moon` so nothing else in the app changes.
+ */
+@theme static {
+  --color-moon-night: #0a0c10;
+  /* One step above night: panels and dialogs. */
+  --color-moon-raised: #10141b;
+  --color-moon-white: #e2e8f0;
+  /* Small secondary text: 7.6:1 on night. */
+  --color-moon-mute: #94a3b8;
+  /* Secondary text straight on the game scene, where `mute` gets lost. */
+  --color-moon-haze: #cbd5e1;
+  /* Lines, icons, bars and control borders. Too dim for small text. */
+  --color-moon-slate: #64748b;
+  --color-moon-line: rgb(100 116 139 / 0.28);
+  /* Rewards, first place and the main button. Nothing else. */
+  --color-moon-green: #2fa37c;
+  --color-moon-green-hover: #38b189;
+  /* Low health only. */
+  --color-moon-red: #d4777b;
+
+  --radius-moon: 6px;
+
+  /* `backwards`, not `both`: a held transform would trap fixed children. */
+  --animate-moon-in: moon-in 180ms ease-out backwards;
+  --animate-moon-pulse: moon-pulse 1.4s ease-in-out infinite;
+
+  @keyframes moon-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+  @keyframes moon-pulse {
+    50% {
+      opacity: 0.55;
+    }
+  }
+}
+
+/* Keeps text readable over the game scene. */
+@utility moon-shadow {
+  text-shadow:
+    0 0 2px rgb(4 6 9),
+    0 1px 3px rgb(4 6 9 / 0.95),
+    0 0 8px rgb(4 6 9 / 0.85);
+}
+
+/* The same for thin line icons and ornaments. */
+@utility moon-icon-shadow {
+  filter: drop-shadow(0 1px 1px rgb(4 6 9 / 0.9));
+}
+
+/* A slim scrollbar, for lists inside panels. */
+@utility moon-scroll {
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-moon-slate) transparent;
+}
+
+@utility moon-focus {
+  &:focus-visible {
+    outline: 2px solid var(--color-moon-white);
+    outline-offset: 2px;
+  }
+}
+
+/* The slider's native range input: only the thumb is drawn, the track is two plain divs behind it. */
+@layer components {
+  .moon-range {
+    appearance: none;
+    background: transparent;
+  }
+  .moon-range::-webkit-slider-runnable-track {
+    height: 16px;
+    background: transparent;
+  }
+  .moon-range::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-moon-white);
+  }
+  .moon-range::-moz-range-track {
+    background: transparent;
+  }
+  .moon-range::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-moon-white);
+  }
+}

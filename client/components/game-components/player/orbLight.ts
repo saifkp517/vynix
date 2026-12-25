@@ -72,7 +72,7 @@ const VERTEX_HEAD = /* glsl */ `
   uniform vec3 orbColors[${MAX_LIGHTS}];
   varying vec3 vOrbLight;
 `;
-const vertexBody = (facing: boolean) => /* glsl */ `
+const VERTEX_BODY = /* glsl */ `
   vec4 orbWorld = vec4(transformed, 1.0);
   #ifdef USE_INSTANCING
     orbWorld = instanceMatrix * orbWorld;
@@ -83,30 +83,29 @@ const vertexBody = (facing: boolean) => /* glsl */ `
     if (orbLights[i].w <= 0.0) continue;
     vec3 toOrb = (orbLights[i].xyz - orbWorld.xyz) / orbLights[i].w;
     float fade = max(1.0 - dot(toOrb, toOrb), 0.0);
-    ${facing ? 'fade *= max(dot(normalize(mat3(modelMatrix) * objectNormal), normalize(toOrb)), 0.0);' : ''}
     vOrbLight += orbColors[i] * fade * fade * fade;
   }
 `;
 
 /**
- * Lets the orbs light a MeshLambertMaterial. `share` scales how strongly; `fill` is
- * for the balls: it adds a soft light of their own from above the camera,
- * and orbs light only the side facing them.
+ * Lets the orbs light a MeshLambertMaterial. `share` scales how strongly;
+ * `rim` brightens the edges by that much of the body's own colour, so a ball can be
+ * made out in the dark.
  */
-export function litByOrbs<T extends Material>(material: T, share = 1, fill = 0): T {
+export function litByOrbs<T extends Material>(material: T, share = 1, rim = 0): T {
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms, { orbFill: { value: fill } });
+    Object.assign(shader.uniforms, uniforms, { orbRim: { value: rim } });
     shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace(
-      '#include <project_vertex>', `#include <project_vertex>\n${vertexBody(!!fill)}`,
+      '#include <project_vertex>', `#include <project_vertex>\n${VERTEX_BODY}`,
     );
-    shader.fragmentShader = `varying vec3 vOrbLight;\nuniform float orbFill;\n${shader.fragmentShader.replace(
+    shader.fragmentShader = `varying vec3 vOrbLight;\nuniform float orbRim;\n${shader.fragmentShader.replace(
       '#include <emissivemap_fragment>',
       `#include <emissivemap_fragment>
       totalEmissiveRadiance += diffuseColor.rgb * vOrbLight * ${share.toFixed(3)};
-      ${fill ? 'totalEmissiveRadiance += diffuseColor.rgb * orbFill * (vec3(0.06, 0.07, 0.095) + max(dot(normal, normalize(vec3(0.05, 0.75, 0.65))), 0.0));' : ''}`,
+      ${rim ? 'totalEmissiveRadiance += diffuseColor.rgb * orbRim * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);' : ''}`,
     )}`;
   };
   // Materials with the same key share a program, so the key covers what differs in the code.
-  material.customProgramCacheKey = () => `orbs-${share}-${!!fill}`;
+  material.customProgramCacheKey = () => `orbs-${share}-${!!rim}`;
   return material;
 }

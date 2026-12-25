@@ -37,7 +37,7 @@ class CanvasBoundary extends Component<{ onError: () => void; children: ReactNod
 }
 
 // The canvas places the ball by the same measure: see CharacterPreview.
-const RADIUS = "[--r:min(38cqh,22cqw)]";
+const RADIUS = "[--r:min(41cqh,22cqw)]";
 
 export function CharacterStage() {
   // Null until known, on the client.
@@ -49,13 +49,12 @@ export function CharacterStage() {
     <div className="mx-auto flex h-full w-full max-w-[716px] flex-col justify-center sm:pt-6 sm:short:pt-0">
       <div aria-hidden className="relative max-h-[min(330px,60vw)] min-h-[104px] flex-1 [container-type:size]">
         <div className={`absolute inset-0 ${RADIUS}`}>
-          <span className="absolute left-1/2 h-[calc(var(--r)*0.63)] w-[calc(var(--r)*2.45)] -translate-x-1/2 rounded-[50%] border-[length:calc(var(--r)*0.08)] border-emerald-400 shadow-[0_0_24px_2px_rgba(52,211,153,0.55),inset_0_0_18px_rgba(52,211,153,0.45)] [bottom:calc(var(--r)*0.045)]" />
           {webgl === false && (
             <CharacterIcon className="absolute left-1/2 h-[calc(var(--r)*2.5)] -translate-x-1/2 [bottom:calc(var(--r)*0.11)]" />
           )}
         </div>
         {webgl && (
-          <div className="pointer-events-none absolute inset-0 z-10">
+          <div className={`pointer-events-none absolute inset-0 z-10 ${RADIUS}`}>
             <CanvasBoundary onError={() => setWebgl(false)}>
               <CharacterPreview still={still} />
             </CanvasBoundary>

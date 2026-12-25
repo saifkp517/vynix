@@ -1,35 +1,26 @@
-// The shape and colours of a player's ball: a faceted ball in three iron bands,
-// with a square plate where they cross, merged into one mesh so a whole body is
-// one draw call. The colours are baked into the triangles; there are no textures.
-// 428 triangles; every player on screen draws one, so keep it under 600.
+// The shape and colours of a player's ball: a faceted ball with two flat straps
+// crossed around it, merged into one mesh so a whole body is one draw call. The
+// colours are baked into the triangles; there are no textures.
 import { BufferGeometry, Color, Float32BufferAttribute, IcosahedronGeometry, Vector3 } from 'three';
 import { PLAYER_RADIUS } from '@/types/types';
 
 export interface BallSkin {
   ball: string;
   band: string;
-  plate: string;
 }
 
-export const CLASSIC: BallSkin = { ball: '#4f8fc2', band: '#747572', plate: '#7c7d7a' };
+// Darker than they look in the game: the arena's lights add up to well over 1.
+export const CLASSIC: BallSkin = { ball: '#62a3c9', band: '#43474e' };
 
 /** How far a facet's brightness strays from the skin's colour, either way. */
 const FACET_SPREAD = 0.2;
-const BAND_SPREAD = 0.09;
+const BAND_SPREAD = 0.18;
 /** Nudges the ball's corners along its surface so the facets aren't all alike. */
 const CORNER_JITTER = 0.09;
-export const BAND_HALF_WIDTH = 0.17;
-const BAND_SEGMENTS = 16;
-const BAND_RADIUS = 1.08;
-/** Wide and high enough to cover the bands' crossing, where their faces overlap. */
-export const PLATE = { half: 0.225, baseHalf: 0.24, top: 1.14, base: 0.92 };
-
-/** Turns coordinates made for the z axis to face another one; keeps the winding. */
-const AXES = [
-  (x: number, y: number, z: number) => new Vector3(x, y, z),
-  (x: number, y: number, z: number) => new Vector3(y, z, x),
-  (x: number, y: number, z: number) => new Vector3(z, x, y),
-];
+const BAND_HALF_WIDTH = 0.32;
+const BAND_SEGMENTS = 20;
+/** Outer radius of each strap. Different, so they don't flicker where they cross. */
+const BAND_RADII = [1.07, 1.1];
 
 /** 0-1, always the same for the same input. */
 function hash(x: number, y: number, z: number): number {
@@ -51,7 +42,7 @@ export function buildBallGeometry(skin: BallSkin): BufferGeometry {
   };
 
   // Ball. Rounded before hashing, so triangles sharing a corner move it alike.
-  const source = new IcosahedronGeometry(1, 1);
+  const source = new IcosahedronGeometry(1, 2);
   const corners = source.getAttribute('position');
   const corner = (i: number) => {
     const v = new Vector3().fromBufferAttribute(corners, i);
@@ -66,40 +57,26 @@ export function buildBallGeometry(skin: BallSkin): BufferGeometry {
   }
   source.dispose();
 
-  const quad = ([a, b, c, d]: Vector3[], color: string, shade: number) => {
-    triangle(a, b, c, color, shade);
-    triangle(a, c, d, color, shade);
-  };
-
-  AXES.forEach((turn, axis) => {
-    // Band around this axis: an outer face and two sides; the inside is buried in the ball.
+  // Straps: an outer face and two sides; the inside is buried in the ball.
+  BAND_RADII.forEach((outer, band) => {
     const at = (segment: number, radius: number, side: number) => {
       const angle = (segment / BAND_SEGMENTS) * Math.PI * 2;
-      return turn(Math.cos(angle) * radius, Math.sin(angle) * radius, side);
+      const u = Math.cos(angle) * radius;
+      const v = Math.sin(angle) * radius;
+      return band === 0 ? new Vector3(v, side, u) : new Vector3(u, v, side);
     };
     const w = BAND_HALF_WIDTH;
-    const outer = BAND_RADIUS;
     const inner = 0.9;
     for (let s = 0; s < BAND_SEGMENTS; s++) {
-      const shade = 1 + (hash(s, axis, 5) - 0.5) * 2 * BAND_SPREAD;
-      quad([at(s, outer, w), at(s, outer, -w), at(s + 1, outer, -w), at(s + 1, outer, w)], skin.band, shade);
-      quad([at(s, inner, w), at(s, outer, w), at(s + 1, outer, w), at(s + 1, inner, w)], skin.band, shade);
-      quad([at(s, outer, -w), at(s, inner, -w), at(s + 1, inner, -w), at(s + 1, outer, -w)], skin.band, shade);
-    }
-
-    // A plate at each end of the axis: a flat top and four sides.
-    for (const end of [1, -1]) {
-      const corner = (i: number, half: number, height: number) => {
-        const x = i === 0 || i === 3 ? -half : half;
-        const y = i < 2 ? -half : half;
-        return turn(x, y * end, height * end);
-      };
-      const top = [0, 1, 2, 3].map((i) => corner(i, PLATE.half, PLATE.top));
-      const base = [0, 1, 2, 3].map((i) => corner(i, PLATE.baseHalf, PLATE.base));
-      quad(top, skin.plate, 1);
-      for (let i = 0; i < 4; i++) {
-        const next = (i + 1) % 4;
-        quad([base[i], base[next], top[next], top[i]], skin.plate, 1);
+      const shade = 1 + (hash(s, band, 5) - 0.5) * 2 * BAND_SPREAD;
+      const faces = [
+        [at(s, outer, w), at(s, outer, -w), at(s + 1, outer, -w), at(s + 1, outer, w)],
+        [at(s, inner, w), at(s, outer, w), at(s + 1, outer, w), at(s + 1, inner, w)],
+        [at(s, outer, -w), at(s, inner, -w), at(s + 1, inner, -w), at(s + 1, outer, -w)],
+      ];
+      for (const [a, b, c, d] of faces) {
+        triangle(a, b, c, skin.band, shade);
+        triangle(a, c, d, skin.band, shade);
       }
     }
   });
