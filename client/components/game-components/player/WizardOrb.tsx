@@ -18,7 +18,7 @@ const LOOKS: Record<OrbLevel, { scale: number; core: Color; halo: Color; glow: n
   0: { scale: 0, core: new Color('#6f747d'), halo: new Color('#6f747d'), glow: 0, reach: 0, light: 0 },
   1: { scale: 0.55, core: new Color('#6f747d'), halo: new Color('#6f747d'), glow: 0, reach: 0, light: 0 },
   2: { scale: 0.8, core: new Color('#ff6a00'), halo: new Color('#e04800'), glow: 0.4, reach: 8, light: 1.2 },
-  3: { scale: 1, core: new Color('#fff2b0'), halo: new Color('#ffa51f'), glow: 0.8, reach: 14, light: 2.1 },
+  3: { scale: 1, core: new Color('#fff3c4'), halo: new Color('#ffa51f'), glow: 0.8, reach: 14, light: 2.1 },
 };
 
 // What the streak level multiplies, for a charged orb. `far` widens the halo with
@@ -35,8 +35,8 @@ function buildGem(): BufferGeometry {
   const shades: number[] = [];
   for (let i = 0; i < gem.getAttribute('position').count; i += 3) {
     const n = Math.sin(i * 12.9898) * 43758.5453;
-    const shade = 0.84 + 0.16 * (n - Math.floor(n));
-    for (let k = 0; k < 3; k++) shades.push(1, shade, shade ** 3); // duller facets are warmer
+    const shade = 0.62 + 0.38 * (n - Math.floor(n));
+    for (let k = 0; k < 9; k++) shades.push(shade);
   }
   gem.setAttribute('color', new Float32BufferAttribute(shades, 3));
   return gem;
@@ -89,10 +89,9 @@ export function WizardOrb({ getLevel, getStreak }: { getLevel: () => OrbLevel; g
 
   return (
     <group ref={root}>
-      {/* Drawn after its glow (transparent, so it can be), which would wash its facets out. */}
-      <mesh ref={core} renderOrder={1}>
+      <mesh ref={core}>
         <primitive object={GEM} attach="geometry" />
-        <meshBasicMaterial ref={coreMat} transparent vertexColors color="#fff2b0" toneMapped={false} fog={false} />
+        <meshBasicMaterial ref={coreMat} vertexColors color="#fff3c4" toneMapped={false} fog={false} />
       </mesh>
       <mesh ref={halo}>
         <sphereGeometry args={[1.3, 24, 16]} />
