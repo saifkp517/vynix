@@ -31,6 +31,10 @@ interface GameInfoStateType {
     // GameInfo reads these instead of listening to the socket directly.
     health: number;
     setHealth: (health: number) => void;
+    /** We are dead; `respawnAt` is when we are due back (Date.now()), if known. */
+    dead: boolean;
+    respawnAt: number | null;
+    setDead: (dead: boolean, respawnAt?: number | null) => void;
     killerName: string | null;
     setKillerName: (killerName: string | null) => void;
 
@@ -59,6 +63,9 @@ export const useGameInfoStore = create<GameInfoStateType>((set) => ({
 
   health: 100,
   setHealth: (health) => set({ health }),
+  dead: false,
+  respawnAt: null,
+  setDead: (dead, respawnAt = null) => set({ dead, respawnAt }),
   killerName: null,
   setKillerName: (killerName) => set({ killerName }),
   lastLife: null,

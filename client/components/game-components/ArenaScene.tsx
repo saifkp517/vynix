@@ -30,7 +30,7 @@ interface Props {
   arena: UseArenaSocket;
   roomId: string;
   vegetationPositions: Vegetation[];
-  /** False once there is something to click: PointerLockControls re-captures the mouse on any click. */
+  /** False once there is something to click: PointerLockControls re-captures the mouse on any click on the canvas. */
   captureMouse: boolean;
   /** More things in the scene. */
   children?: React.ReactNode;
@@ -124,7 +124,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
           camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
         >
           <Ground {...groundProps}>
-            {captureMouse && !isTouch && <PointerLockControls ref={controlsRef} />}
+            {captureMouse && !isTouch && <PointerLockControls ref={controlsRef} selector="canvas" />}
             <PlayerWithGroundHeight
               obstacles={stage.obstacles.current}
               listenerRef={listenerRef}

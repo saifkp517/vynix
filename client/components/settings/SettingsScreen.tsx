@@ -4,8 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 
 import { Screen } from "@/components/menu/Frame";
-import { Segmented } from "@/components/menu/Segmented";
-import { PANEL, PRIMARY, RING } from "@/components/menu/theme";
+import { Button, SegmentedControl } from "@/components/ui";
 import { useIsTouch } from "@/hooks/useIsTouch";
 import {
   MIN_GRAPHICS_LEVEL,
@@ -32,7 +31,7 @@ const ON_OFF = [
   { value: 1, label: "On" },
 ] as const;
 
-const TAB = `min-h-11 flex-1 rounded-[10px] text-sm text-neutral-300 hover:text-white data-[state=active]:bg-emerald-400/15 data-[state=active]:font-medium data-[state=active]:text-emerald-300 ${RING}`;
+const TAB = "min-h-11 flex-1 cursor-pointer rounded-[4px] text-sm text-moon-mute moon-focus hover:text-moon-white data-[state=active]:bg-moon-white/10 data-[state=active]:font-medium data-[state=active]:text-moon-white";
 
 export function SettingsScreen({ onDone }: { onDone: () => void }) {
   // Sideways the tabs go down the side, to spare height: up and down arrows then.
@@ -43,13 +42,11 @@ export function SettingsScreen({ onDone }: { onDone: () => void }) {
     <Screen
       title="Settings"
       bar={
-        <button type="button" onClick={onDone} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none sm:short:w-64`}>
-          Done
-        </button>
+        <Button onClick={onDone} className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">Done</Button>
       }
     >
-      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className={`${PANEL} mx-auto w-full max-w-xl p-4 sm:my-auto short:flex short:max-w-3xl short:gap-3 short:p-2`}>
-        <Tabs.List aria-label="Settings" className="flex gap-0.5 rounded-xl border border-white/10 bg-black/35 p-0.5 short:w-24 short:shrink-0 short:flex-col short:self-start">
+      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className="mx-auto w-full max-w-xl rounded-moon border border-moon-line bg-moon-raised/95 p-4 sm:my-auto short:flex short:max-w-3xl short:gap-3 short:p-2">
+        <Tabs.List aria-label="Settings" className="flex gap-0.5 rounded-moon border border-moon-slate bg-moon-night/70 p-0.5 short:w-24 short:shrink-0 short:flex-col short:self-start">
           <Tabs.Trigger value="graphics" className={TAB}>Graphics</Tabs.Trigger>
           <Tabs.Trigger value="controls" className={TAB}>Controls</Tabs.Trigger>
         </Tabs.List>
@@ -67,7 +64,7 @@ export function SettingsScreen({ onDone }: { onDone: () => void }) {
 function Setting({ name, children }: { name: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
-      <p aria-hidden className="w-32 shrink-0 text-sm text-white short:w-24">{name}</p>
+      <p aria-hidden className="w-32 shrink-0 text-sm text-moon-white short:w-24">{name}</p>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   );
@@ -91,9 +88,9 @@ function Graphics() {
   return (
     <div className="mt-4 flex flex-col gap-3 short:mt-0 short:gap-1.5">
       <Setting name="Quality">
-        <Segmented
+        <SegmentedControl
+          hideLabel
           label="Graphics quality"
-          name="quality"
           value={level}
           options={QUALITY}
           onChange={(v) => { setLevel(v); setGraphicsLevel(v); }}
@@ -102,7 +99,7 @@ function Graphics() {
       </Setting>
       {/* Follows from the quality: nothing to pick. */}
       <div className="flex items-center gap-4">
-        <p className="w-32 shrink-0 text-sm text-neutral-400 short:w-24">Draw distance</p>
+        <p className="w-32 shrink-0 text-sm text-moon-mute short:w-24">Draw distance</p>
         <div
           role="meter"
           aria-label="Draw distance"
@@ -110,19 +107,19 @@ function Graphics() {
           aria-valuemax={Math.round(getDistanceScale(MAX_GRAPHICS_LEVEL) * 100)}
           aria-valuenow={Math.round(getDistanceScale(level) * 100)}
           aria-valuetext={distance}
-          className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-white/10"
+          className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-moon-slate/40"
         >
           <div
-            className="h-full rounded-full bg-white/50 transition-[width]"
+            className="h-full rounded-full bg-moon-mute transition-[width]"
             style={{ width: `${(getDistanceScale(level) / getDistanceScale(MAX_GRAPHICS_LEVEL)) * 100}%` }}
           />
         </div>
-        <p className="w-11 shrink-0 text-right text-xs tabular-nums text-neutral-300">{distance}</p>
+        <p className="w-11 shrink-0 text-right text-xs tabular-nums text-moon-mute">{distance}</p>
       </div>
       <Setting name="Resolution">
-        <Segmented
+        <SegmentedControl
+          hideLabel
           label="Render resolution"
-          name="resolution"
           value={resolution}
           options={RESOLUTIONS}
           onChange={(v) => { setResolution(v); setRenderResolution(v); }}
@@ -130,15 +127,15 @@ function Graphics() {
         />
       </Setting>
       <Setting name="Anti-aliasing">
-        <Segmented
+        <SegmentedControl
+          hideLabel
           label="Anti-aliasing"
-          name="antialias"
           value={antialias ? 1 : 0}
           options={ON_OFF}
           onChange={(v) => { setAntialiasOn(v === 1); setAntialias(v === 1); }}
         />
       </Setting>
-      <p className="text-xs text-neutral-400">Lower is faster. Changes apply next match.</p>
+      <p className="text-xs text-moon-mute">Lower is faster. Changes apply next match.</p>
     </div>
   );
 }
@@ -146,8 +143,8 @@ function Graphics() {
 /** Applies at once. */
 function Controls() {
   const isTouch = useIsTouch();
-  const touch = <SensitivitySlider kind="touch" label="Touch look sensitivity" roomy />;
-  const mouse = <SensitivitySlider kind="mouse" label="Mouse look sensitivity" roomy />;
+  const touch = <SensitivitySlider kind="touch" label="Touch look sensitivity" />;
+  const mouse = <SensitivitySlider kind="mouse" label="Mouse look sensitivity" />;
   return (
     <div className="mt-2 short:mt-0 short:grid short:grid-cols-2 short:gap-4">
       {/* This device's own first. */}

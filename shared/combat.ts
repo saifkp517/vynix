@@ -92,3 +92,6 @@ export function shieldBlocks(targetPos: Point, facing: Point, shotOrigin: Point)
   if (fLen < 1e-6 || tLen < 1e-6) return true; // no usable direction — give the shield the benefit
   return (facing.x * tx + facing.y * ty + facing.z * tz) / (fLen * tLen) >= SHIELD_MIN_DOT;
 }
+
+/** From a death until the server brings the player back. */
+export const RESPAWN_DELAY_MS = 5000;

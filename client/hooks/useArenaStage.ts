@@ -4,11 +4,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioListener, Mesh, Vector3 } from 'three';
 
+import type { KillMethod } from '@/components/ui';
 import type { Vegetation } from '@/app/types/types';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import { getLoopingSound } from '@/lib/sound';
 
-type KillToast = { id: number; name: string; streak: number };
+export type KillToast = { id: number; name: string; streak: number; method?: KillMethod };
 
 const TOAST_TIMEOUT = 3000;
 
@@ -28,10 +29,10 @@ export function useArenaStage() {
   const toastIdRef = useRef(0);
   const killStreakRef = useRef(0);
 
-  const showKillToast = useCallback((name: string) => {
+  const showKillToast = useCallback((name: string, method?: KillMethod) => {
     const id = toastIdRef.current++;
     killStreakRef.current++;
-    killFeedRef.current.push({ id, name, streak: killStreakRef.current });
+    killFeedRef.current.push({ id, name, streak: killStreakRef.current, method });
     listenersRef.current.forEach(cb => cb([...killFeedRef.current]));
     setTimeout(() => {
       killFeedRef.current = killFeedRef.current.filter(item => item.id !== id);

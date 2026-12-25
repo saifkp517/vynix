@@ -29,7 +29,7 @@ function emptyArena(): void {
   const room = useRoomStore.getState();
   room.setPlayers([]);
   useRoomStore.setState({ roomId: '', killFeed: [], notices: [], teamScores: null });
-  useGameInfoStore.setState({ health: 100, shieldUp: false, killerName: null, hitSeq: 0, blockSeq: 0, lastHitRayOrigin: null });
+  useGameInfoStore.setState({ health: 100, shieldUp: false, dead: false, respawnAt: null, killerName: null, lastLife: null, hitSeq: 0, blockSeq: 0, lastHitRayOrigin: null });
   usePotionsStore.setState({ boxes: [], effects: {} });
   useLevelsStore.getState().reset();
   useScorePopups.setState({ popups: [] });

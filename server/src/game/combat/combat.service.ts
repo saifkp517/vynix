@@ -21,10 +21,9 @@ import {
   explosionDamage,
   knockbackImpulse,
 } from './explosion';
-import { shieldBlocks } from '../../../../shared/combat';
+import { RESPAWN_DELAY_MS, shieldBlocks } from '../../../../shared/combat';
 import { SPAWN_SHIELD_ENDS_ON_ATTACK, SPAWN_SHIELD_MS, SPAWN_SHIELD_SLACK } from '../../../../shared/spawnShield';
 
-const RESPAWN_DELAY_MS = 5000;
 
 /** A player's health after an explosion, and whether it took them out. */
 export interface ExplosionHit {

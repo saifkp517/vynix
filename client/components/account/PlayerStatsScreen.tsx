@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Screen } from "@/components/menu/Frame";
-import { PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
+import { Button, Panel, Spinner } from "@/components/ui";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { AccountError, fetchMyStats, type VisitRecord, type MyStats } from "@/lib/accounts";
 
@@ -57,17 +57,11 @@ export function PlayerStatsScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
       bar={
         guest ? (
           <>
-            <button type="button" onClick={onPlay} className={SECONDARY}>
-              Back
-            </button>
-            <button type="button" onClick={onLogIn} data-opens="account" className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>
-              Log in
-            </button>
+            <Button variant="secondary" onClick={onPlay}>Back</Button>
+            <Button onClick={onLogIn} data-opens="account" className="flex-1 sm:w-72 sm:flex-none">Log in</Button>
           </>
         ) : (
-          <button type="button" onClick={onPlay} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>
-            Play
-          </button>
+          <Button onClick={onPlay} className="flex-1 sm:w-72 sm:flex-none">Play</Button>
         )
       }
     >
@@ -76,10 +70,10 @@ export function PlayerStatsScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
       ) : error ? (
         <Message>
           <span role="alert">{error}</span>
-          <button type="button" onClick={load} className={SMALL}>Try again</button>
+          <Button size="sm" variant="secondary" onClick={load}>Try again</Button>
         </Message>
       ) : !stats ? (
-        <Message><span role="status">Loading…</span></Message>
+        <Message><Spinner label="Loading…" /></Message>
       ) : (
         <Record stats={stats} />
       )}
@@ -88,7 +82,11 @@ export function PlayerStatsScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
 }
 
 function Message({ children }: { children: React.ReactNode }) {
-  return <div className={`${PANEL} m-auto flex flex-col items-center gap-3 px-8 py-6 text-center text-sm text-neutral-200`}>{children}</div>;
+  return (
+    <Panel className="m-auto px-8 py-6">
+      <div className="flex flex-col items-center gap-3 text-center">{children}</div>
+    </Panel>
+  );
 }
 
 function Record({ stats: { totals, recent } }: { stats: MyStats }) {
@@ -105,14 +103,14 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
     <div className="m-auto flex w-full max-w-4xl flex-col gap-3 short:gap-2">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 short:gap-2">
         {tiles.map(([label, value]) => (
-          <div key={label} className={`${PANEL} flex flex-col-reverse px-4 py-3 short:py-1.5`}>
-            <dt className="text-xs text-neutral-400">{label}</dt>
-            <dd className="font-display text-3xl font-medium tabular-nums short:text-xl">{value}</dd>
+          <div key={label} className={`rounded-moon border border-moon-line bg-moon-raised/95 flex flex-col-reverse px-4 py-3 short:py-1.5`}>
+            <dt className="text-xs text-moon-mute">{label}</dt>
+            <dd className="text-2xl font-medium tabular-nums short:text-xl">{value}</dd>
           </div>
         ))}
       </dl>
       {!played ? (
-        <p className={`${PANEL} px-4 py-8 text-center text-sm text-neutral-300 short:py-4`}>
+        <p className={`rounded-moon border border-moon-line bg-moon-raised/95 px-4 py-8 text-center text-sm text-moon-haze short:py-4`}>
           Nothing here yet. Play, and it shows up here.
         </p>
       ) : (
@@ -130,20 +128,19 @@ function ScoreChart({ visits }: { visits: VisitRecord[] }) {
   const top = Math.max(1, ...visits.map((m) => m.score));
   const title = visits.length === 1 ? "Best life, last visit" : `Best life, last ${visits.length} visits`;
   return (
-    <section className={`${PANEL} flex min-w-0 flex-col p-4 short:p-2.5`}>
-      <h2 className="text-xs text-neutral-400">{title}</h2>
-      <ol aria-label={`${title}, oldest first`} className="mt-3 flex h-40 flex-1 items-stretch gap-1.5 short:mt-1 short:h-24">
+    <Panel title={title}>
+      <ol aria-label={`${title}, oldest first`} className="flex h-40 items-stretch gap-1.5 short:h-24">
         {/* Always ten columns, so one visit isn't one huge bar. */}
         {Array.from({ length: CHART_VISITS }, (_, i) => {
           const visit = visits[i];
-          if (!visit) return <li key={i} aria-hidden className="flex-1 border-b border-white/15" />;
+          if (!visit) return <li key={i} aria-hidden className="flex-1 border-b border-moon-line" />;
           return (
-            <li key={visit.id} title={`${visit.score} points, ${ago(visit.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b border-white/15">
-              <span className="pb-1 text-center text-[10px] tabular-nums text-neutral-300">{visit.score}</span>
+            <li key={visit.id} title={`${visit.score} points, ${ago(visit.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b border-moon-line">
+              <span className="pb-1 text-center text-[10px] tabular-nums text-moon-haze">{visit.score}</span>
               <span className="flex min-h-0 flex-1 items-end justify-center">
                 <span
                   aria-hidden
-                  className="w-full max-w-6 rounded-t bg-white/60 transition-colors group-hover:bg-white"
+                  className="w-full max-w-6 rounded-t bg-moon-slate transition-colors group-hover:bg-moon-white"
                   style={{ height: `${Math.max(1, (visit.score / top) * 100)}%` }}
                 />
               </span>
@@ -151,17 +148,16 @@ function ScoreChart({ visits }: { visits: VisitRecord[] }) {
           );
         })}
       </ol>
-    </section>
+    </Panel>
   );
 }
 
 function Recent({ visits }: { visits: VisitRecord[] }) {
   return (
-    <section className={`${PANEL} flex min-w-0 flex-col p-4 short:p-2.5`}>
-      <h2 className="text-xs text-neutral-400">Recent visits</h2>
-      <div tabIndex={0} aria-label="Recent visits" role="region" className="mt-2 max-h-44 overflow-y-auto rounded short:mt-1 short:max-h-24">
+    <Panel title="Recent visits">
+      <div tabIndex={0} aria-label="Recent visits" role="region" className="max-h-44 overflow-y-auto rounded-moon moon-focus moon-scroll short:max-h-24">
         <table className="w-full text-right text-sm tabular-nums">
-          <thead className="sticky top-0 bg-neutral-950 text-[11px] text-neutral-400">
+          <thead className="sticky top-0 bg-moon-raised text-[11px] text-moon-mute">
             <tr>
               <th scope="col" className="py-1 text-left font-normal">Best life</th>
               <th scope="col" className="font-normal">Kills</th>
@@ -170,19 +166,19 @@ function Recent({ visits }: { visits: VisitRecord[] }) {
               <th scope="col" className="font-normal">When</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-white/[0.06]">
+          <tbody className="divide-y divide-moon-line">
             {visits.map((m) => (
               <tr key={m.id}>
-                <td className="py-1.5 text-left font-semibold">{m.score}</td>
+                <td className="py-1.5 text-left font-medium">{m.score}</td>
                 <td>{m.kills}</td>
                 <td>{m.deaths}</td>
                 <td>{m.assists}</td>
-                <td className="whitespace-nowrap text-xs text-neutral-400">{ago(m.endedAt)}</td>
+                <td className="whitespace-nowrap text-xs text-moon-mute">{ago(m.endedAt)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </section>
+    </Panel>
   );
 }

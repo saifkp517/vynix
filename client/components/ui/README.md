@@ -68,40 +68,16 @@ import { KillFeed, MatchTimer, PlayerHud } from "@/components/ui";
 - **Lifetimes.** Add and remove popups, feed rows, notices and banners yourself. The old ones lasted: popups 1.6s, feed rows 10s, level banner 2.6s.
 - **Order.** `Scoreboard` shows rows as given; sort them first. `rank` defaults to the row's position. Level 1 is not labelled. A column appears only if a row has that value, so a leaderboard needs just `name` and `score`.
 - **Narrow scoreboards** drop assists, then deaths, then the visible "(You)".
-- **Labels.** Pass sentence case. `shared/scoring.ts` `SCORE_LABELS` is upper case ("DIRECT HIT!!"), so map it to "Direct hit" before passing it in. The same goes for level announcements.
+- **Labels.** Pass sentence case. `lib/scorePopups.ts` `SCORE_TEXT` has the wording for every score reason.
 - **Countdowns.** `cooldown`, `secondsLeft`, `ms` and `respawnInSeconds` are values, not clocks. For a smooth cooldown, update about ten times a second.
 - **Clicks.** If your HUD layer has `pointer-events-none`, put `pointer-events-auto` on anything with buttons (`ScoreboardPanel`, `MatchResults`).
-- **Game input.** `Dialog` handles focus and Escape, but releasing pointer lock and blocking game input is still yours. Clicks bubble to `document`, where `PointerLockControls` would re-lock the mouse: stop them on a wrapper.
+- **Game input.** `Dialog` handles focus and Escape, but releasing pointer lock and blocking game input is still yours. Give `PointerLockControls` `selector="canvas"`: by default it re-locks the mouse on any click on `document`, and `stopPropagation` cannot prevent that because React listens there too. Stop `mousedown` on a wrapper, or the press also fires.
 - **Exit on results.** Nothing is focused on `MatchResults`, so a held Space cannot skip it. Do not add autofocus.
 
-## What replaces what
+## Where it is used
 
-Paths are under `client/components/`. Nothing has been wired in yet.
+The match HUD (`game-components/gameInfo`, `toast`, `levels`, `potions`) and every menu screen (`menu`, `lobby`, `account`, `settings`). Not used: `MatchTimer` and `MatchResults`, because arenas have no end, and `Toggle`.
 
-| New | Replaces |
-| --- | --- |
-| `PlayerHud`, `StatBar`, `AbilityIndicator` | Bottom bar in `game-components/gameInfo/GameInfo.tsx`; `game-components/HealthPips.tsx` |
-| `PingIndicator`, `DeathNotice` | Ping pill and death toast in `GameInfo.tsx` |
-| `IconButton`, `Dialog`, `Slider` | Settings gear and panel in `GameInfo.tsx`; `settings/SensitivitySlider.tsx` |
-| `RadarFrame` | The ring and cross hairs in `gameInfo/RadarUI.tsx` (keep its tracking logic) |
-| `KillFeed` | Feed in `gameInfo/Scoreboard.tsx` |
-| `ScoreboardPanel`, `Scoreboard` | Panel in `gameInfo/Scoreboard.tsx`; `gameInfo/TeamHeading.tsx` |
-| `MatchTimer`, `TeamScore` | `MatchTimer` in `gameInfo/GameOverSequence.tsx`; `gameInfo/TeamScore.tsx` |
-| `MatchResults` | `gameInfo/GameOverScreen.tsx` |
-| `Panel`, `Notice`, `Button` (composed) | `gameInfo/MatchLostScreen.tsx` |
-| `RoomNotice` | `gameInfo/RoomNotices.tsx`, `gameInfo/PlayerJoinLeaveFeed.tsx` |
-| `KillMessage` | `toast/KillFeed.tsx` (the on-screen toast only) |
-| `ScorePopups` | `toast/ScorePopups.tsx` |
-| `LevelBanner` | `levels/LevelBanner.tsx` |
-| `EffectStatus` | `potions/PotionStatus.tsx` |
-| `Button`, `IconButton`, `Panel`, `TextField` | `menu/theme.ts` |
-| `SegmentedControl` | `menu/Segmented.tsx` |
-| `PlayerBadge`, `IconButton` | `menu/Header.tsx` |
-| `Notice` | `ErrorNote` in `menu/Frame.tsx` |
-| `Button`, `SegmentedControl`, `Spinner`, `Notice` | `lobby/HomeScreen.tsx` |
-| `Spinner`, `ListRow` | `lobby/SearchingScreen.tsx`, `lobby/WaitingRoomScreen.tsx`, `lobby/PlayerSlot.tsx` |
-| `ListRow`, `TextField`, `Button` | `lobby/FriendsScreen.tsx`, `lobby/PrivateMatchScreen.tsx` |
+Kill and style sounds are in `lib/killSounds.ts`.
 
-Keep the sounds: `toast/KillFeed.tsx` plays the kill beeps and `toast/ScorePopups.tsx` the style ping. Move that code before deleting either file.
-
-Not covered, keep the existing ones: crosshair and hit markers, touch controls, rotate-to-landscape prompt, hit flash and low-health vignette, the "Game over" intro, the menu backdrop and logo, and the character preview.
+Not covered by the kit: crosshair and hit markers, touch controls, rotate-to-landscape prompt, hit flash and low-health vignette, the menu backdrop and logo, the character preview, the tutorial panel, and the `/stats` and replay pages.

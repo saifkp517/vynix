@@ -1,6 +1,6 @@
 // ForestGenerator.tsx
 'use client';
-import React, { useEffect, useRef, useState, useMemo, useTransition, RefObject } from 'react';
+import React, { useEffect, useRef, useState, useMemo, startTransition, RefObject } from 'react';
 import { TreeVisual, TreeColliders } from '../obstacles/Tree';
 import * as THREE from 'three';
 import type { Vegetation } from '@/app/types/types';
@@ -27,7 +27,6 @@ export const Forest: React.FC<ForestProps> = ({
 }) => {
 
   const [visibleVegetation, setVisibleVegetation] = useState<Map<string, Vegetation>>(new Map());
-  const [, startTransition] = useTransition();
   const isTouch = useIsTouch();
   const radius = getTreeRadius(isTouch);
   // Read inside the debounced timeout / frame loop, so keep the latest value
@@ -63,6 +62,8 @@ export const Forest: React.FC<ForestProps> = ({
         return (dx * dx + dy * dy + dz * dz) <= RADIUS_SQUARED;
       });
 
+      // Not useTransition: inside the Canvas that is React Three Fiber's own React,
+      // whose transitions crash Next's react-dom when a page update is waiting.
       startTransition(() => {
         setVisibleVegetation(prevMap => {
           // Create set of currently visible IDs

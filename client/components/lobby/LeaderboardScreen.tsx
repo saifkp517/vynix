@@ -6,8 +6,7 @@
 import { Trophy } from "lucide-react";
 
 import { Screen } from "@/components/menu/Frame";
-import { Segmented } from "@/components/menu/Segmented";
-import { PANEL, PRIMARY, RING, SECONDARY, SMALL } from "@/components/menu/theme";
+import { Button, Panel, Scoreboard, SegmentedControl, Spinner, type ScoreboardPlayer } from "@/components/ui";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { useLeaderboard } from "@/hooks/useLeaderboard";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
@@ -27,19 +26,19 @@ export function BestToday({ mode, onOpen }: { mode: "ffa" | "teams"; onOpen: () 
       type="button"
       onClick={onOpen}
       data-opens="leaderboard"
-      className={`mx-auto mt-2 flex min-h-11 max-w-full shrink-0 items-center gap-2 rounded-xl border border-white/10 bg-black/40 px-4 text-[13px] text-neutral-300 backdrop-blur-md transition-colors hover:bg-white/10 hover:text-white short:mt-1 ${RING}`}
+      className="mx-auto mt-1 flex min-h-11 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-moon px-3 text-[13px] text-moon-haze moon-shadow moon-focus hover:text-moon-white short:mt-0"
     >
-      <Trophy aria-hidden className="h-4 w-4 shrink-0 text-amber-300" />
+      <Trophy aria-hidden strokeWidth={1.5} className="size-4 shrink-0" />
       <span className="truncate">
         {first ? (
-          <>Best today: {first.name} <b className="font-semibold tabular-nums text-white">{first.score}</b></>
+          <>Best today: {first.name} <span className="text-moon-green tabular-nums">{first.score}</span></>
         ) : (
           "Today’s leaderboard"
         )}
       </span>
       {board?.you && (
-        <span className="shrink-0 border-l border-white/15 pl-2">
-          Your best <b className="font-semibold tabular-nums text-white">{board.you.allTime}</b>
+        <span className="shrink-0 border-l border-moon-slate pl-2">
+          Your best <span className="text-moon-white tabular-nums">{board.you.allTime}</span>
         </span>
       )}
     </button>
@@ -57,34 +56,28 @@ export function LeaderboardScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
       title="Today’s leaderboard"
       bar={
         <>
-          <Segmented label="Mode" name="board-mode" value={mode} options={MODES} onChange={setMode} className="w-full sm:w-48" />
-          {!account && (
-            <button type="button" onClick={onLogIn} data-opens="account" className={SECONDARY}>
-              Log in
-            </button>
-          )}
-          <button type="button" onClick={onPlay} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>
-            Play
-          </button>
+          <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full sm:w-56" />
+          {!account && <Button variant="secondary" onClick={onLogIn} data-opens="account">Log in</Button>}
+          <Button onClick={onPlay} className="flex-1 sm:w-72 sm:flex-none">Play</Button>
         </>
       }
     >
-      <section className={`${PANEL} m-auto flex w-full max-w-md flex-col p-4 short:p-2.5`}>
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 className="font-display text-lg font-medium">Best lives today</h2>
-          {board && <p className="text-xs text-neutral-400">Starts over at {timeOf(board.endsAt)}</p>}
-        </div>
+      <Panel
+        title="Best lives today"
+        actions={board && <span className="shrink-0 text-xs text-moon-mute">Starts over at {timeOf(board.endsAt)}</span>}
+        className="m-auto w-full max-w-md"
+      >
         {board ? (
           <Board board={board} guest={!account} />
         ) : failed ? (
-          <div className="flex flex-col items-center gap-3 py-8 text-sm text-neutral-200">
+          <div className="flex flex-col items-center gap-3 py-6">
             <span role="alert">Can’t load the leaderboard.</span>
-            <button type="button" onClick={retry} className={SMALL}>Try again</button>
+            <Button size="sm" variant="secondary" onClick={retry}>Try again</Button>
           </div>
         ) : (
-          <p role="status" className="py-8 text-center text-sm text-neutral-300">Loading…</p>
+          <Spinner label="Loading…" className="mx-auto my-6" />
         )}
-      </section>
+      </Panel>
     </Screen>
   );
 }
@@ -93,46 +86,30 @@ const timeOf = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-di
 
 function Board({ board: { top, yesterday, you }, guest }: { board: Leaderboard; guest: boolean }) {
   const mine = you?.today;
+  const row = (e: LeaderboardEntry): ScoreboardPlayer => ({ id: e.rank, ...e, isYou: e.rank === mine?.rank });
   return (
     <>
       {yesterday && (
-        <p className="mt-1 truncate text-xs text-neutral-300">
-          Yesterday’s winner: <b className="font-semibold text-amber-300">{yesterday.name}</b> with {yesterday.score}
+        <p className="truncate text-xs text-moon-mute">
+          Yesterday’s winner: <span className="text-moon-white">{yesterday.name}</span> with {yesterday.score}
         </p>
       )}
       {top.length ? (
-        <ol
-          tabIndex={0}
-          aria-label="Best lives today"
-          className="mt-3 max-h-[42vh] divide-y divide-white/[0.06] overflow-y-auto rounded text-sm tabular-nums short:mt-1.5 short:max-h-28"
-        >
-          {top.map((e) => <Row key={e.rank} entry={e} mine={e.rank === mine?.rank} />)}
-        </ol>
+        <div tabIndex={0} role="region" aria-label="Best lives today" className="mt-1 max-h-[42vh] overflow-y-auto rounded-moon moon-focus moon-scroll short:max-h-28">
+          <Scoreboard players={top.map(row)} caption="Best lives today" />
+        </div>
       ) : (
-        <p className="py-8 text-center text-sm text-neutral-300 short:py-4">Nobody yet today. The first place is free.</p>
+        <p className="py-8 text-center text-moon-mute short:py-4">Nobody yet today. The first place is free.</p>
       )}
       {mine && mine.rank > LEADERBOARD_SIZE && (
-        <ol className="border-t border-white/15 text-sm tabular-nums" aria-label="Your place">
-          <Row entry={mine} mine />
-        </ol>
+        <p className="mt-2 text-xs">You are in place {mine.rank} with {mine.score}.</p>
       )}
-      <p className="mt-3 text-xs text-neutral-400 short:mt-1.5">
+      <p className="mt-3 text-xs text-moon-mute short:mt-1.5">
         {you
-          ? <>Your all-time best life: <b className="font-semibold tabular-nums text-white">{you.allTime}</b></>
+          ? <>Your all-time best life: <span className="text-moon-white tabular-nums">{you.allTime}</span>.</>
           : guest && "Log in to appear here."}
         {" "}Only public arenas count.
       </p>
     </>
-  );
-}
-
-function Row({ entry: { rank, name, score, kills }, mine }: { entry: LeaderboardEntry; mine: boolean }) {
-  return (
-    <li className={`flex items-baseline gap-3 px-1.5 py-1.5 ${mine ? "bg-emerald-400/10 text-emerald-200" : ""}`}>
-      <span className={`w-6 shrink-0 text-right ${rank === 1 ? "text-amber-300" : "text-neutral-400"}`}>{rank}</span>
-      <span className="min-w-0 flex-1 truncate">{name}{mine && <span className="sr-only"> (you)</span>}</span>
-      <span className="shrink-0 text-xs text-neutral-400">{kills} {kills === 1 ? "kill" : "kills"}</span>
-      <span className="w-14 shrink-0 text-right font-semibold">{score}</span>
-    </li>
   );
 }

@@ -1,289 +1,109 @@
-// Player list + kill feed panel. Reads useRoomStore; no socket import —
-// playerJoined/playerDead are populated by useArenaSocket.
-import React, { RefObject, useEffect } from 'react';
-import { Users, X, Skull, Crosshair } from 'lucide-react';
-import { LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
-import { styleTier } from '../../../../shared/scoring';
-import { Vector3 } from 'three';
+// The kill feed and the standings. Both read useRoomStore, which useArenaSocket fills.
+import React, { useEffect } from 'react';
+import { Users } from 'lucide-react';
 
-import { useRoomStore } from '@/hooks/useRoomStore';
-import { standings } from './sortByScore';
-import { TeamHeading } from './TeamHeading';
-import { useMyTeam } from '@/lib/teams';
+import { IconButton, KillFeed, Scoreboard as Table, ScoreboardPanel, type ScoreboardPlayer } from '@/components/ui';
 import { useIsTouch } from '@/hooks/useIsTouch';
+import { useRoomStore } from '@/hooks/useRoomStore';
+import { useLevelsStore } from '@/lib/levels';
+import { killMethod, SCORE_TEXT } from '@/lib/scorePopups';
+import { useStatusStore } from '@/lib/status';
+import { useMyTeam } from '@/lib/teams';
+import { otherTeam, TEAM_COLOR, TEAM_NAME } from '../../../../shared/teams';
+import { sortByScore } from './sortByScore';
+
+const FEED_MS = 10_000;
 
 interface ScoreboardProps {
-  roomId: string | null;
   currentUserId: string | null;
   isVisible: boolean;
   onToggle: () => void;
   onClose: () => void;
 }
 
-interface Player {
-  playerId: string;
-  room: string;
-  position: Vector3;
-  velocity: Vector3;
-  cameraDirection: Vector3;
-  username: string;
-  isDead: boolean;
-  kills: number;
-  deaths: number;
-  health: number;
-}
-
-const Scoreboard: React.FC<ScoreboardProps> = ({
-  roomId,
-  currentUserId,
-  isVisible,
-  onToggle,
-  onClose,
-}) => {
+function Feed({ currentUserId }: { currentUserId: string | null }) {
   const isTouch = useIsTouch();
-  const killFeed = useRoomStore((s) => s.killFeed);
-  const teamScores = useRoomStore((s) => s.teamScores);
-  const myTeam = useMyTeam();
+  const kills = useRoomStore((s) => s.killFeed);
 
-  const handleToggle = () => {
-    onToggle();
-  };
-
-  const handleClose = () => {
-    onClose();
-  };
-
-  // ========== kill feed housekeeping ============
-  // playerJoined and playerDead (kills/deaths + feed entry) are populated by
-  // useArenaSocket, into useRoomStore; this component just reads from there.
-
-  // Auto-remove old kill feed items after 10 seconds
   useEffect(() => {
-    const interval = setInterval(() => {
-      useRoomStore.getState().pruneKillFeed(10000);
-    }, 1000);
-
+    const interval = setInterval(() => useRoomStore.getState().pruneKillFeed(FEED_MS), 1000);
     return () => clearInterval(interval);
   }, []);
 
-  // ====================================================
+  return (
+    <div
+      className="pointer-events-none fixed z-30 w-56"
+      // Under the ping and settings row; on touch screens beside the radar, clear of the buttons below it.
+      style={isTouch
+        ? { top: 'calc(env(safe-area-inset-top) + 3.5rem)', right: 'calc(env(safe-area-inset-right) + 7.25rem)', width: '9.5rem' }
+        : { top: '4rem', right: '0.75rem' }}
+    >
+      <KillFeed
+        maxRows={isTouch ? 2 : 6}
+        entries={kills.map((k) => ({
+          id: k.id,
+          killer: k.killerName,
+          victim: k.victimName,
+          method: killMethod(k.bonuses),
+          assisters: k.assisterNames,
+          bonuses: k.bonuses?.map((b) => SCORE_TEXT[b]),
+          killerIsYou: k.killerId === currentUserId,
+          victimIsYou: k.victimId === currentUserId,
+        }))}
+      />
+    </div>
+  );
+}
 
-  // Sort players by kills (descending), then by deaths (ascending)
-  const players = useRoomStore.getState().players;
-  const groups = standings(players, myTeam);
+function Standings({ currentUserId, onClose }: { currentUserId: string | null; onClose: () => void }) {
+  const players = useRoomStore((s) => s.players);
+  const teamScores = useRoomStore((s) => s.teamScores);
+  const levels = useLevelsStore((s) => s.levels);
+  const kingId = useStatusStore((s) => s.kingId);
+  const myTeam = useMyTeam();
 
-  // Calculate K/D ratio
-  const getKDRatio = (kills: number, deaths: number): string => {
-    if (deaths === 0) return kills > 0 ? kills.toString() : '0.00';
-    return (kills / deaths).toFixed(2);
-  };
-
-  // Get player status color
-  const getStatusColor = (player: Player): string => {
-    if (player.health <= 0) return 'bg-red-400';
-    if (player.health > 75) return 'bg-green-400';
-    if (player.health > 50) return 'bg-yellow-400';
-    if (player.health > 25) return 'bg-orange-400';
-    return 'bg-red-400';
-  };
+  const rows = sortByScore(players).map((p): ScoreboardPlayer => ({
+    id: p.playerId,
+    name: p.username,
+    score: p.score ?? 0,
+    level: levels[p.playerId],
+    kills: p.kills,
+    assists: p.assists ?? 0,
+    deaths: p.deaths,
+    isDead: p.isDead,
+    isYou: p.playerId === currentUserId,
+    isKing: p.playerId === kingId,
+    teamId: p.team,
+  }));
+  // Ours first.
+  const teams = myTeam && [myTeam, otherTeam(myTeam)].map((team) => ({
+    id: team, name: TEAM_NAME[team], color: TEAM_COLOR[team], score: teamScores?.[team] ?? 0, isYours: team === myTeam,
+  }));
 
   return (
-    <>
-      {/* Toggle Button - Left Side. Above TouchControls (z-32), whose joystick area would take the taps. */}
-      <div className="fixed left-0 top-1/2 transform -translate-y-1/2 z-[33]">
-        <button
-          type="button"
-          aria-label="Scoreboard"
-          onClick={handleToggle}
-          className="bg-black/50 p-2 pointer-coarse:px-3 pointer-coarse:py-3.5 rounded-r-lg border-r border-white/10 hover:bg-black/50 transition-colors"
-        >
-          <Users size={16} className="text-white/70" />
-        </button>
-      </div>
-
-      {/* Kill Feed - Right Side */}
-      <div className={isTouch ? "fixed right-2 top-[150px] z-30 w-44" : "fixed right-4 top-4 z-30 w-64"}>
-        <div className="space-y-1">
-          {(isTouch ? killFeed.slice(0, 2) : killFeed).map((kill, index) => (
-            <div
-              key={kill.id}
-              className={`bg-black/40 rounded-lg border border-red-500/20 ${isTouch ? "px-1.5 py-0.5" : "p-2"} animate-in slide-in-from-right-2 fade-in-0 duration-300`}
-              style={{
-                opacity: Math.max(0.3, 1 - (index * 0.15)), // Fade older items
-              }}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <span className={`font-medium truncate max-w-20 ${kill.killerId === currentUserId ? 'text-blue-300' : 'text-gray-300'}`}>
-                  {kill.killerName}
-                </span>
-                <Skull size={12} className="text-red-400 flex-shrink-0" />
-                <span className={`font-medium truncate max-w-20 ${kill.victimId === currentUserId ? 'text-blue-300' : 'text-gray-300'}`}>
-                  {kill.victimName}
-                </span>
-                {kill.bonuses?.includes('kingslayer') && <span title="Kingslayer">👑</span>}
-                {kill.bonuses?.some((b) => styleTier(b) >= 3) && <Crosshair size={12} className="text-sky-300 flex-shrink-0" aria-label="Direct hit or long drop" />}
-                {kill.bonuses?.includes('level3') && (
-                  <span className="text-[10px] font-bold" style={{ color: LEVEL_FIREBALL_COLOR[3] }} title="Level 3 kill">L3</span>
-                )}
-              </div>
-              {!!kill.assisterNames?.length && (
-                <div className="text-[10px] text-gray-400 truncate">+ {kill.assisterNames.join(', ')}</div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Scoreboard Panel */}
-      {isVisible && (
-        <div className="fixed left-0 top-0 h-full w-80 bg-black/50 border-r border-black/10 z-40">
-          <div className="p-4">
-            {/* Header */}
-            <div className="flex justify-between items-center mb-4">
-              <div className="flex items-center gap-2">
-                <Users size={16} className="text-white/70" />
-                <span className="text-white font-medium">Scoreboard</span>
-                <span className="text-gray-400 text-sm">({players.length})</span>
-              </div>
-              <button
-                type="button"
-                aria-label="Close scoreboard"
-                onClick={handleClose}
-                className="p-3 -m-3 text-gray-500 hover:text-gray-300 transition-colors"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Table Header */}
-            <div className="grid grid-cols-12 gap-2 mb-2 pb-2 border-b border-white/10 text-xs text-gray-400 font-medium">
-              <div className="col-span-1">#</div>
-              <div className="col-span-3">Player</div>
-              <div className="col-span-2 text-center">Score</div>
-              <div className="col-span-2 text-center">K/A/D</div>
-              <div className="col-span-2 text-center">Ratio</div>
-              <div className="col-span-2 text-center">HP</div>
-            </div>
-
-            {/* Player List */}
-            <div className="space-y-1 max-h-[calc(100vh-160px)] overflow-y-auto">
-              {groups.map(({ team, players: ranked }) => (
-              <React.Fragment key={team ?? 'all'}>
-              {team && <TeamHeading team={team} mine={team === myTeam} points={teamScores?.[team] ?? 0} />}
-              {ranked.map((player, index) => {
-                const isCurrentPlayer = player.playerId === currentUserId;
-                const kdRatio = getKDRatio(player.kills, player.deaths);
-
-                return (
-                  <div
-                    key={player.playerId}
-                    className={`grid grid-cols-12 gap-2 items-center p-2 rounded text-xs transition-colors ${isCurrentPlayer
-                      ? 'bg-blue-500/20 border border-blue-500/30'
-                      : 'bg-black/50 hover:bg-black/30'
-                      }`}
-                  >
-                    {/* Rank */}
-                    <div className="col-span-1">
-                      <span className={`font-medium ${index === 0 ? 'text-yellow-400' :
-                        index === 1 ? 'text-gray-300' :
-                          index === 2 ? 'text-amber-600' :
-                            'text-gray-500'
-                        }`}>
-                        {index + 1}
-                      </span>
-                    </div>
-
-                    {/* Player Name & Status */}
-                    <div className="col-span-3 flex items-center gap-2 min-w-0">
-                      <div
-                        className={`w-2 h-2 rounded-full ${getStatusColor(player)}`}
-                        title={player.health <= 0 ? 'Dead' : `Health: ${player.health}%`}
-                      />
-                      <span className={`truncate font-medium ${isCurrentPlayer ? 'text-blue-300' : 'text-gray-300'
-                        }`}>
-                        {player.username}
-                      </span>
-                      {isCurrentPlayer && (
-                        <span className="text-[10px] bg-blue-500/30 text-blue-300 px-1 py-0.5 rounded">
-                          YOU
-                        </span>
-                      )}
-                      {player.health <= 0 && (
-                        <span className="text-[10px] bg-red-500/30 text-red-300 px-1 py-0.5 rounded">
-                          DEAD
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Score */}
-                    <div className="col-span-2 text-center">
-                      <span className="text-white font-semibold tabular-nums">{player.score ?? 0}</span>
-                    </div>
-
-                    {/* Kills/Assists/Deaths */}
-                    <div className="col-span-2 text-center">
-                      <span className="text-green-400 font-medium">{player.kills}</span>
-                      <span className="text-gray-500">/</span>
-                      <span className="text-sky-300 font-medium">{player.assists ?? 0}</span>
-                      <span className="text-gray-500">/</span>
-                      <span className="text-red-400 font-medium">{player.deaths}</span>
-                    </div>
-
-                    {/* K/D Ratio */}
-                    <div className="col-span-2 text-center">
-                      <span className={`font-medium ${parseFloat(kdRatio) >= 2.0 ? 'text-green-400' :
-                        parseFloat(kdRatio) >= 1.0 ? 'text-yellow-400' :
-                          'text-gray-400'
-                        }`}>
-                        {kdRatio}
-                      </span>
-                    </div>
-
-                    {/* Health */}
-                    <div className="col-span-2">
-                      {player.health <= 0 ? (
-                        <span className="text-red-400 text-center block">—</span>
-                      ) : (
-                        <div className="flex items-center gap-1">
-                          <div className="flex-1 bg-black/40 rounded-full h-1.5">
-                            <div
-                              className={`h-1.5 rounded-full transition-all ${player.health > 75 ? 'bg-green-400' :
-                                player.health > 50 ? 'bg-yellow-400' :
-                                  player.health > 25 ? 'bg-orange-400' :
-                                    'bg-red-400'
-                                }`}
-                              style={{ width: `${Math.max(0, Math.min(100, player.health))}%` }} // a stack goes past 100: stay in the box
-                            />
-                          </div>
-                          <span className={`text-[10px] font-medium tabular-nums ${player.health > 50 ? 'text-gray-300' : 'text-red-300'
-                            }`}>
-                            {player.health}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              </React.Fragment>
-              ))}
-            </div>
-
-            {/* Footer Stats */}
-            <div className="mt-4 pt-3 border-t border-white/10 text-xs text-gray-500">
-              <div className="flex justify-between">
-                <span>Alive: {players.filter(p => p.health > 0).length}</span>
-                <span>Dead: {players.filter(p => p.health <= 0).length}</span>
-              </div>
-              <div className="mt-1">
-                <span>Total Kills: {players.reduce((sum, p) => sum + p.kills, 0)}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
+    <div
+      className="fixed inset-y-3 left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex w-[min(26rem,calc(100vw-1.5rem))] items-start"
+      // A press here must not reach usePlayerInput on the window, which would fire.
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <ScoreboardPanel count={players.length} onClose={onClose}>
+        <Table players={rows} teams={teams} />
+      </ScoreboardPanel>
+    </div>
   );
-};
+}
+
+const Scoreboard: React.FC<ScoreboardProps> = ({ currentUserId, isVisible, onToggle, onClose }) => (
+  <>
+    {/* Above TouchControls (z-32), whose joystick area would take the taps. */}
+    {!isVisible && (
+      <div className="fixed top-1/2 left-[max(0.5rem,env(safe-area-inset-left))] z-[33] -translate-y-1/2" onMouseDown={(e) => e.stopPropagation()}>
+        <IconButton label="Scoreboard" icon={Users} onClick={onToggle} />
+      </div>
+    )}
+    <Feed currentUserId={currentUserId} />
+    {isVisible && <Standings currentUserId={currentUserId} onClose={onClose} />}
+  </>
+);
 
 export default Scoreboard;

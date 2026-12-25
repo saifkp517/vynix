@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { BarChart3, GraduationCap, LogOut, Pencil, Settings, User, Users } from "lucide-react";
+import { BarChart3, GraduationCap, LogOut, Settings, Users } from "lucide-react";
 
+import { IconButton, PlayerBadge, TextField } from "@/components/ui";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { Logo } from "./Frame";
-import { RING } from "./theme";
 
 /** Logo, then who you are. */
 export function Identity({ disabled, onHome, onLogIn }: { disabled: boolean; onHome: () => void; onLogIn: () => void }) {
@@ -22,22 +22,15 @@ export function Identity({ disabled, onHome, onLogIn }: { disabled: boolean; onH
   );
 }
 
-const CHIP = `flex min-h-11 items-center gap-2 rounded-lg pr-1 text-sm text-white enabled:hover:text-emerald-300 disabled:opacity-60 ${RING}`;
+const CHIP = "flex min-h-11 cursor-pointer items-center rounded-moon pr-2 text-left moon-focus disabled:cursor-not-allowed disabled:opacity-60";
 
 function AccountChip({ disabled, onLogIn }: { disabled: boolean; onLogIn: () => void }) {
   const { account, logout } = useAccountStore();
 
-  const avatar = (
-    <span aria-hidden className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/15 text-[11px] font-semibold uppercase text-white">
-      {account ? account.username[0] : <User className="h-3.5 w-3.5" />}
-    </span>
-  );
-
   if (!account) {
     return (
       <button type="button" disabled={disabled} onClick={onLogIn} data-opens="account" aria-label="Guest: log in or sign up" className={CHIP}>
-        {avatar}
-        Guest
+        <PlayerBadge name="Guest" detail="Log in" />
       </button>
     );
   }
@@ -45,16 +38,15 @@ function AccountChip({ disabled, onLogIn }: { disabled: boolean; onLogIn: () => 
   return (
     <Menu.Root>
       <Menu.Trigger disabled={disabled} className={CHIP}>
-        {avatar}
-        <span className="max-w-32 truncate">{account.username}</span>
+        <PlayerBadge name={account.username} className="max-w-44" />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align="start" sideOffset={4} className="z-50 min-w-40 rounded-xl border border-white/10 bg-neutral-950/95 p-1 font-sans text-white shadow-2xl">
+        <Menu.Content align="start" sideOffset={4} className="z-50 min-w-40 rounded-moon border border-moon-slate bg-moon-night p-1 font-sans text-moon-white">
           <Menu.Item
             onSelect={() => void logout()}
-            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-3 text-sm outline-none data-[highlighted]:bg-white/10"
+            className="flex min-h-11 cursor-pointer items-center gap-2 rounded-moon px-3 text-sm outline-none data-[highlighted]:bg-moon-white/10"
           >
-            <LogOut aria-hidden className="h-4 w-4" />
+            <LogOut aria-hidden strokeWidth={1.5} className="size-4" />
             Log out
           </Menu.Item>
         </Menu.Content>
@@ -71,19 +63,16 @@ function Callsign() {
   if (account) return null;
 
   return (
-    <label className="flex min-h-11 items-center gap-1.5 border-l border-white/15 pl-2.5 text-neutral-300">
-      <Pencil aria-hidden className="h-3 w-3 shrink-0" />
-      <span className="sr-only">Callsign</span>
-      <input
-        type="text"
-        value={username}
-        onChange={(e) => setUsername(e.target.value)}
-        placeholder="Callsign"
-        autoComplete="off"
-        spellCheck={false}
-        className="min-h-11 w-28 border-b border-transparent bg-transparent text-base text-neutral-200 placeholder:text-neutral-500 hover:border-white/20 focus:border-emerald-400/70 focus:outline-none sm:w-32 sm:text-sm"
-      />
-    </label>
+    <TextField
+      label="Callsign"
+      hideLabel
+      value={username}
+      onChange={(e) => setUsername(e.target.value)}
+      placeholder="Callsign"
+      autoComplete="off"
+      spellCheck={false}
+      className="w-36"
+    />
   );
 }
 
@@ -103,6 +92,7 @@ export function Nav({
   onOpen: (screen: NavScreen) => void;
   onTutorial: () => void;
 }) {
+  const router = useRouter();
   const items = [
     { key: "friends", label: "Friends", Icon: Users, badge: requests },
     { key: "stats", label: "Stats", Icon: BarChart3, badge: 0 },
@@ -112,56 +102,24 @@ export function Nav({
 
   return (
     <nav aria-label="Menu" className="col-start-2 row-start-1 flex shrink-0 gap-1 justify-self-end sm:row-span-2 sm:gap-5 sm:short:col-start-3 sm:short:row-span-1">
-      {items.map(({ key, label, Icon, badge }) => {
-        const selected = current === key;
-        const off = disabled[key];
-        const className = `group flex w-12 max-[359px]:w-11 flex-col items-center gap-2 rounded-xl ${off ? "cursor-not-allowed opacity-40" : ""} ${RING}`;
-        const content = (
-          <>
-            <span
-              className={`relative flex h-11 w-11 items-center justify-center rounded-full border transition-colors sm:h-[47px] sm:w-[47px] sm:short:h-11 sm:short:w-11 ${
-                selected
-                  ? "border-emerald-400 bg-emerald-400/15 text-emerald-300"
-                  : `border-white/15 bg-black/35 text-neutral-200 ${off ? "" : "group-hover:bg-white/10 group-hover:text-white"}`
-              }`}
-            >
-              <Icon aria-hidden className="h-5 w-5" />
-              {badge > 0 && (
-                <span aria-hidden className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-400 px-1 text-[11px] font-semibold text-emerald-950">
-                  {badge}
-                </span>
-              )}
-            </span>
-            <span className={`text-[11px] leading-none short:sr-only max-[359px]:sr-only sm:text-[13px] ${selected ? "text-emerald-300" : "text-neutral-300"}`}>
-              {label}
-            </span>
-          </>
-        );
-        const name = badge > 0 ? `${label}, ${badge} new ${badge === 1 ? "request" : "requests"}` : label;
-
-        if (key === "tutorial" && !off) {
-          return (
-            <Link key={key} href="/tutorial" onClick={onTutorial} aria-label={name} title={label} className={className}>
-              {content}
-            </Link>
-          );
-        }
-        return (
-          <button
-            key={key}
-            type="button"
-            disabled={off}
-            onClick={key === "tutorial" ? undefined : () => onOpen(key)}
-            data-opens={key}
-            aria-current={selected ? "page" : undefined}
-            aria-label={name}
-            title={label}
-            className={className}
-          >
-            {content}
-          </button>
-        );
-      })}
+      {items.map(({ key, label, Icon, badge }) => (
+        <IconButton
+          key={key}
+          label={label}
+          caption={label}
+          icon={Icon}
+          count={badge}
+          disabled={disabled[key]}
+          onClick={() => {
+            if (key !== "tutorial") return onOpen(key);
+            onTutorial();
+            router.push("/tutorial");
+          }}
+          data-opens={key}
+          aria-current={current === key ? "page" : undefined}
+          className="[&>span:last-child]:short:sr-only [&>span:last-child]:max-[359px]:sr-only"
+        />
+      ))}
     </nav>
   );
 }

@@ -3,23 +3,22 @@
 // Player-made rooms: make one, or join one from the public list or by its number.
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Globe, Loader2, Lock, Swords, Users } from "lucide-react";
+import { Globe, Lock, Swords, Users } from "lucide-react";
 
-import { ErrorNote, Screen } from "@/components/menu/Frame";
-import { Segmented } from "@/components/menu/Segmented";
-import { INPUT, PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
+import { Screen } from "@/components/menu/Frame";
+import { Button, ListRow, Notice, Panel, SegmentedControl, Spinner, TextField } from "@/components/ui";
 import { errorText, lobbyRequest, type RoomInfo } from "@/lib/lobby";
 import type { RoomMode } from "../../../shared/teams";
 
 const REFRESH_MS = 3000;
 
 const MODES = [
-  { value: "ffa", label: <><Swords aria-hidden className="h-3.5 w-3.5" />Free for all</> },
-  { value: "teams", label: <><Users aria-hidden className="h-3.5 w-3.5" />Teams</> },
+  { value: "ffa", label: <><Swords aria-hidden strokeWidth={1.5} className="size-3.5" />Free for all</> },
+  { value: "teams", label: <><Users aria-hidden strokeWidth={1.5} className="size-3.5" />Teams</> },
 ] as const;
 const VISIBILITY = [
-  { value: "public", label: <><Globe aria-hidden className="h-3.5 w-3.5" />Public</> },
-  { value: "private", label: <><Lock aria-hidden className="h-3.5 w-3.5" />Private</> },
+  { value: "public", label: <><Globe aria-hidden strokeWidth={1.5} className="size-3.5" />Public</> },
+  { value: "private", label: <><Lock aria-hidden strokeWidth={1.5} className="size-3.5" />Private</> },
 ] as const;
 
 export function PrivateMatchScreen({
@@ -69,28 +68,26 @@ export function PrivateMatchScreen({
   return (
     <Screen
       title="Private room"
-      notice={<ErrorNote>{error}</ErrorNote>}
+      notice={error && <Notice tone="error">{error}</Notice>}
       bar={
         <>
-          <button type="button" onClick={onBack} className={SECONDARY}>
-            Back
-          </button>
-          <button type="button" disabled={creating} onClick={create} data-opens="account" className={`${PRIMARY} flex-1 sm:w-80 sm:flex-none sm:short:w-64`}>
-            {creating && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
-            Create room
-          </button>
+          <Button variant="secondary" onClick={onBack}>Back</Button>
+          <Button disabled={creating} onClick={create} data-opens="account" className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">
+            {creating ? "Creating…" : "Create room"}
+          </Button>
         </>
       }
     >
       <div className="mx-auto grid w-full max-w-3xl gap-3 sm:my-auto sm:grid-cols-2">
-        <section className={`${PANEL} flex min-w-0 flex-col gap-3 p-4 short:gap-1.5 short:p-2.5`}>
-          <h2 className="font-display text-base font-medium short:sr-only">New room</h2>
-          <Segmented label="Mode" name="room-mode" value={mode} options={MODES} onChange={setMode} />
-          <Segmented label="Who can join" name="room-visibility" value={visibility} options={VISIBILITY} onChange={setVisibility} />
-          <p className="text-xs text-neutral-400">
-            {visibility === "public" ? "Anyone can join." : "Only your friends can join."}
-          </p>
-        </section>
+        <Panel title="New room">
+          <div className="flex flex-col gap-3 short:gap-1.5">
+            <SegmentedControl label="Mode" value={mode} options={MODES} onChange={setMode} />
+            <SegmentedControl label="Who can join" value={visibility} options={VISIBILITY} onChange={setVisibility} />
+            <p className="text-xs text-moon-mute">
+              {visibility === "public" ? "Anyone can join." : "Only your friends can join."}
+            </p>
+          </div>
+        </Panel>
 
         <RoomList joining={joining} onJoin={join} />
       </div>
@@ -147,47 +144,38 @@ function RoomList({ joining, onJoin }: { joining: boolean; onJoin: (roomId: stri
   };
 
   return (
-    <section className={`${PANEL} flex min-h-0 min-w-0 flex-col gap-2 p-4 short:gap-1.5 short:p-2.5`}>
-      <h2 className="font-display text-base font-medium short:sr-only">Public rooms</h2>
+    <Panel title="Public rooms">
       <form onSubmit={joinByCode} className="flex gap-2">
-        <label htmlFor="room-code" className="sr-only">Room number</label>
-        <input
-          id="room-code"
+        <TextField
+          label="Room number"
+          hideLabel
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))}
           placeholder="Room number"
           inputMode="numeric"
           autoComplete="off"
-          className={`${INPUT} tabular-nums`}
         />
-        <button type="submit" disabled={joining || code.length !== 4} className={SMALL}>
-          Join
-        </button>
+        <Button type="submit" size="sm" variant="secondary" disabled={joining || code.length !== 4}>Join</Button>
       </form>
-      {error && <p role="alert" className="text-xs text-red-300">{error}</p>}
-      {!rooms && !error && <p className="py-2 text-sm text-neutral-400">Loading…</p>}
-      {rooms?.length === 0 && <p className="py-2 text-sm text-neutral-400">No public rooms right now.</p>}
-      <ul aria-label="Public rooms" className="max-h-56 min-h-0 divide-y divide-white/[0.06] overflow-y-auto short:max-h-28">
+      {error && <Notice tone="error" className="mt-2">{error}</Notice>}
+      {!rooms && !error && <Spinner label="Loading…" className="my-3" />}
+      {rooms?.length === 0 && <p className="py-3 text-moon-mute">No public rooms right now.</p>}
+      <ul aria-label="Public rooms" className="mt-1 max-h-56 min-h-0 overflow-y-auto moon-scroll short:max-h-28">
         {sorted.map((room) => {
           const full = peopleIn(room) >= room.maxPlayers; // bots make room
           return (
-            <li key={room.roomId} className="flex items-center gap-2 py-1.5">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm text-white">
-                  {isQuick(room) ? "Public arena" : room.hostName ? `${room.hostName}’s room` : "Open room"}
-                  <span className="ml-2 text-xs tabular-nums text-neutral-400">{room.roomId}</span>
-                </p>
-                <p className="truncate text-xs text-neutral-400">
-                  {room.mode === "teams" && "Teams · "}{statusOf(room)} · {countOf(room)}
-                </p>
-              </div>
-              <button type="button" disabled={joining || full} onClick={() => onJoin(room.roomId)} className={SMALL}>
+            <ListRow
+              key={room.roomId}
+              name={`${isQuick(room) ? "Public arena" : room.hostName ? `${room.hostName}’s room` : "Open room"} ${room.roomId}`}
+              status={`${room.mode === "teams" ? "Teams · " : ""}${statusOf(room)} · ${countOf(room)}`}
+            >
+              <Button size="sm" variant="secondary" disabled={joining || full} onClick={() => onJoin(room.roomId)}>
                 {full ? "Full" : "Join"}
-              </button>
-            </li>
+              </Button>
+            </ListRow>
           );
         })}
       </ul>
-    </section>
+    </Panel>
   );
 }

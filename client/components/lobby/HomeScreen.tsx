@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Loader2, Swords, X } from "lucide-react";
+import { Swords, X } from "lucide-react";
 
-import { ErrorNote, Screen } from "@/components/menu/Frame";
-import { Segmented } from "@/components/menu/Segmented";
-import { PRIMARY, RING, SECONDARY } from "@/components/menu/theme";
+import { Screen } from "@/components/menu/Frame";
+import { Button, Notice, SegmentedControl, Spinner } from "@/components/ui";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { CharacterStage } from "./CharacterStage";
 import { BestToday } from "./LeaderboardScreen";
@@ -14,6 +13,8 @@ const MODES = [
   { value: "ffa", label: "Free for all" },
   { value: "teams", label: "Teams" },
 ] as const;
+
+const LINK = "relative rounded-moon font-medium underline underline-offset-4 moon-focus before:absolute before:-inset-3";
 
 export function HomeScreen({
   searching,
@@ -48,23 +49,25 @@ export function HomeScreen({
   const setMode = usePlayerStore((s) => s.setMode);
 
   const returnHint = runToReturnTo && !searching && (
-    <div className="flex items-center gap-1 rounded-xl border border-emerald-400/50 bg-black/70 pl-3 text-xs text-neutral-200">
-      <span>Your run is still going.</span>
-      <Link href={`/forest/${runToReturnTo}`} onClick={onReturn} className={`flex min-h-11 items-center rounded-lg px-3 font-semibold text-white underline underline-offset-4 ${RING}`}>
+    <Notice>
+      Your run is still going.{" "}
+      <Link href={`/forest/${runToReturnTo}`} onClick={onReturn} className={LINK}>
         Return
       </Link>
-    </div>
+    </Notice>
   );
   const hint = returnHint || (offerTutorial && !searching && (
-    <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-black/70 pl-3 text-xs text-neutral-200">
-      <span>New here?</span>
-      <Link href="/tutorial" onClick={onPlayTutorial} className={`flex min-h-11 items-center rounded-lg px-2 font-semibold text-white underline underline-offset-4 ${RING}`}>
-        Play tutorial
-      </Link>
-      <button type="button" aria-label="Dismiss" onClick={onDismissTutorial} className={`flex h-11 w-11 items-center justify-center rounded-lg text-neutral-400 hover:text-white ${RING}`}>
-        <X aria-hidden className="h-3.5 w-3.5" />
-      </button>
-    </div>
+    <Notice className="items-center py-0 pr-0">
+      <span className="flex items-center">
+        New here?
+        <Link href="/tutorial" onClick={onPlayTutorial} className={`${LINK} ml-1.5`}>
+          Play tutorial
+        </Link>
+        <button type="button" aria-label="Dismiss" onClick={onDismissTutorial} className="ml-1 flex size-11 cursor-pointer items-center justify-center rounded-moon text-moon-mute moon-focus hover:text-moon-white">
+          <X aria-hidden strokeWidth={1.5} className="size-4" />
+        </button>
+      </span>
+    </Notice>
   ));
 
   return (
@@ -73,31 +76,26 @@ export function HomeScreen({
       notice={
         error || hint ? (
           <>
-            <ErrorNote>{error}</ErrorNote>
+            {error && <Notice tone="error">{error}</Notice>}
             {hint}
           </>
         ) : null
       }
       bar={
         <>
-          <Segmented label="Mode" name="mode" value={mode} options={MODES} onChange={setMode} disabled={searching} className="w-full sm:w-48" />
-          <button
-            type="button"
+          <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} disabled={searching} className="w-full sm:w-56" />
+          <Button
             onClick={searching ? onCancel : onFindMatch}
             aria-label={searching ? `${status} Cancel search` : undefined}
-            className={`${PRIMARY} flex-1 sm:w-80 sm:flex-none sm:short:w-64`}
+            variant={searching ? "secondary" : "primary"}
+            className="flex-1 sm:w-72 sm:flex-none sm:short:w-56"
           >
-            {searching ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <Swords aria-hidden className="h-4 w-4" />}
-            <span aria-live="polite">{searching ? status : "Find Match"}</span>
-          </button>
+            {searching ? <Spinner label={status} /> : <><Swords aria-hidden strokeWidth={1.5} className="size-4" />Find match</>}
+          </Button>
           {searching ? (
-            <button type="button" onClick={onCancel} className={SECONDARY}>
-              Cancel
-            </button>
+            <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           ) : (
-            <button type="button" onClick={onPrivateMatch} data-opens="private" className={`${SECONDARY} !border-emerald-400/50`}>
-              Private Match
-            </button>
+            <Button variant="secondary" onClick={onPrivateMatch} data-opens="private">Private match</Button>
           )}
         </>
       }

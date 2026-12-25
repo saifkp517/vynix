@@ -3,16 +3,17 @@
 // A player-made room before it starts.
 
 import { useState } from "react";
-import { Globe, Loader2, Lock } from "lucide-react";
+import { Globe, Lock } from "lucide-react";
 
-import { ErrorNote, Screen } from "@/components/menu/Frame";
-import { PANEL, PRIMARY, SECONDARY, SMALL } from "@/components/menu/theme";
+import { Screen } from "@/components/menu/Frame";
+import { Button, ListRow, Notice, Panel, Spinner } from "@/components/ui";
 import { errorText, type RoomInfo } from "@/lib/lobby";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { canJoinTeam, countTeams, TEAM_COLOR, TEAM_NAME, TEAM_SIZE, TEAMS, type Team } from "../../../shared/teams";
-import { PlayerSlot, type SlotPlayer } from "./PlayerSlot";
 
-interface RoomPlayer extends SlotPlayer {
+interface RoomPlayer {
+  playerId: string;
+  username: string;
   team?: Team;
 }
 
@@ -55,16 +56,14 @@ export function WaitingRoomScreen({
     }
   };
 
-  const slot = (player: RoomPlayer | undefined, i: number) => (
-    <PlayerSlot
-      key={player?.playerId ?? i}
-      player={player}
-      you={!!player && player.playerId === me}
-      host={!!player && player.playerId === room.hostId}
-    />
+  const seats = (members: RoomPlayer[], size: number, columns = "") => (
+    <ul className={columns}>
+      {members.map((p) => (
+        <ListRow key={p.playerId} name={p.username} status={p.playerId === room.hostId ? "Host" : undefined} isYou={p.playerId === me} />
+      ))}
+      {members.length < size && <ListRow empty name={`${size - members.length} open ${size - members.length === 1 ? "seat" : "seats"}`} />}
+    </ul>
   );
-  const seats = (members: RoomPlayer[], size: number) =>
-    Array.from({ length: Math.max(size, members.length) }, (_, i) => slot(members[i], i));
 
   const VisibilityIcon = room.visibility === "public" ? Globe : Lock;
 
@@ -76,29 +75,25 @@ export function WaitingRoomScreen({
   return (
     <Screen
       title={`Room ${room.roomId}`}
-      notice={<ErrorNote>{error}</ErrorNote>}
+      notice={error && <Notice tone="error">{error}</Notice>}
       bar={
         <>
-          <button type="button" disabled={starting} onClick={onLeave} className={SECONDARY}>
-            Leave room
-          </button>
-          <button
-            type="button"
+          <Button variant="secondary" disabled={starting} onClick={onLeave}>Leave room</Button>
+          <Button
             disabled={starting || !isHost || busy || !enough}
             onClick={() => run(onStart)}
-            className={`${PRIMARY} min-w-0 flex-1 !whitespace-normal sm:w-80 sm:flex-none sm:short:w-64`}
+            className="min-w-0 flex-1 sm:w-72 sm:flex-none sm:short:w-56"
           >
-            {(starting || busy) && <Loader2 aria-hidden className="h-4 w-4 shrink-0 animate-spin" />}
-            <span role="status" className="leading-tight">{status}</span>
-          </button>
+            {starting ? <Spinner label={status} className="text-inherit" /> : <span role="status">{status}</span>}
+          </Button>
         </>
       }
     >
       <div className="m-auto flex w-full max-w-4xl flex-col gap-3 short:gap-1.5">
         <div className="text-center short:flex short:items-baseline short:justify-center short:gap-3">
-          <h2 className="font-display text-3xl font-medium tabular-nums short:text-xl">Room {room.roomId}</h2>
-          <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-neutral-300">
-            <VisibilityIcon aria-hidden className="h-3.5 w-3.5" />
+          <h2 className="text-2xl font-medium tabular-nums moon-shadow short:text-lg">Room {room.roomId}</h2>
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-moon-haze moon-shadow">
+            <VisibilityIcon aria-hidden strokeWidth={1.5} className="size-3.5" />
             <span className="tabular-nums">
               {room.visibility === "public" ? "Public" : "Friends of the host only"}{teams && " · Teams"} · {players.length}/{room.maxPlayers} players
             </span>
@@ -113,28 +108,26 @@ export function WaitingRoomScreen({
               const full = members.length >= TEAM_SIZE;
               const tooFarAhead = !canJoinTeam(team, players.filter((p) => p.playerId !== me));
               return (
-                <section key={team} aria-label={TEAM_NAME[team]} className={`${PANEL} flex min-w-0 flex-col gap-2 p-3 short:gap-1.5 short:p-2`}>
+                <Panel key={team} className="self-start">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold" style={{ color: TEAM_COLOR[team] }}>
-                      {TEAM_NAME[team]} <span className="tabular-nums">{members.length}/{TEAM_SIZE}</span>
+                    <h3 className="font-medium tabular-nums" style={{ color: TEAM_COLOR[team] }}>
+                      {TEAM_NAME[team]} {members.length}/{TEAM_SIZE}
                     </h3>
-                    <button type="button" disabled={busy || starting || mine || full || tooFarAhead} onClick={() => run(() => onSetTeam(team))} className={SMALL}>
+                    <Button size="sm" variant="secondary" disabled={busy || starting || mine || full || tooFarAhead} onClick={() => run(() => onSetTeam(team))}>
                       {mine ? "Your team" : full ? "Full" : tooFarAhead ? "Too far ahead" : `Join ${TEAM_NAME[team]}`}
-                    </button>
+                    </Button>
                   </div>
-                  <ul className="grid grid-cols-5 gap-1.5">{seats(members, TEAM_SIZE)}</ul>
-                </section>
+                  <div className="mt-1">{seats(members, TEAM_SIZE)}</div>
+                </Panel>
               );
             })}
           </div>
         ) : (
-          <div className={`${PANEL} p-3 short:p-2`}>
-            <ul className="grid grid-cols-4 gap-1.5 sm:grid-cols-10 sm:gap-2 short:gap-1.5">{seats(players, room.maxPlayers)}</ul>
-          </div>
+          <Panel>{seats(players, room.maxPlayers, "sm:grid sm:grid-cols-2 sm:gap-x-4")}</Panel>
         )}
 
         {teams && enough && count.blue !== count.orange && (
-          <p className="text-center text-xs text-amber-200">
+          <p className="text-center text-xs text-moon-white moon-shadow">
             Uneven teams: {count.blue} against {count.orange}. You can still play.
           </p>
         )}

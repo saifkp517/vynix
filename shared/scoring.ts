@@ -41,18 +41,6 @@ export function stompStyle(distance: number): KillStyle {
 /** A hit counts toward an assist if the victim dies within this long of it. */
 export const ASSIST_WINDOW_MS = 8_000;
 
-export const SCORE_LABELS: Record<ScoreReason, string> = {
-  kill: 'KILL',
-  assist: 'ASSIST',
-  kingslayer: 'KINGSLAYER',
-  level3: 'LEVEL 3 KILL',
-  directHit: 'DIRECT HIT!!',
-  groundPounder: 'GROUNDED!!',
-  skyDrop: 'SKY DROP!!',
-  meteor: 'METEOR!!',
-  earthshatter: 'EARTHSHATTER!!',
-};
-
 /** Who (besides the killer) hit the victim recently enough to get an assist. */
 export function assistersFor(
   hits: ReadonlyMap<string, number>,

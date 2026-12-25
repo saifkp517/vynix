@@ -11,8 +11,7 @@ import { useArenaStage } from '@/hooks/useArenaStage';
 import { useIsTouch } from '@/hooks/useIsTouch';
 import ArenaScene from '@/components/game-components/ArenaScene';
 import GameInfo from '@/components/game-components/gameInfo/GameInfo';
-import { PotionStatus } from '@/components/game-components/potions/PotionStatus';
-import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
+import { KillToast } from '@/components/game-components/toast/KillToast';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
@@ -77,8 +76,7 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
         </div>
       )}
       <ScorePopups />
-      <PotionStatus />
-      <KillFeedRenderer subscribe={stage.subscribeKillToasts} />
+      <KillToast subscribe={stage.subscribeKillToasts} />
       {vegetationPositions && (
         <>
           <GameInfo
@@ -86,10 +84,7 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
             cameraDirectionRef={cameraDirectionRef}
             playerDataRef={playerDataRef}
             crosshairRef={crosshairRef}
-            explosionTimeout={3000}
-            kills={0}
             pingRef={arena.pingRef}
-            isPlayerDead={arena.isPlayerDeadRef}
             practice
             inputBlocked={ended}
           />

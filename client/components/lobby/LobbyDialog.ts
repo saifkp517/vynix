@@ -1,5 +1,5 @@
 // Button and input styles of the /stats admin pages and the replay viewer. The
-// menu has its own look: components/menu/theme.ts.
+// menu has its own look: components/ui.
 
 export const RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70";
 export const INPUT =

@@ -15,8 +15,7 @@ import MatchLostScreen from '@/components/game-components/gameInfo/MatchLostScre
 
 import ArenaScene from '@/components/game-components/ArenaScene';
 import GameInfo from '@/components/game-components/gameInfo/GameInfo';
-import { PotionStatus } from '@/components/game-components/potions/PotionStatus';
-import { KillFeedRenderer } from '@/components/game-components/toast/KillFeed';
+import { KillToast } from '@/components/game-components/toast/KillToast';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
 import GameLoading from '@/components/game-components/loading-page/loading-page';
@@ -42,7 +41,7 @@ const Game: React.FC = () => {
     crosshairRef,
     onKillCredited: stage.showKillToast,
   });
-  const { pingRef, isPlayerDeadRef: isPlayerDead } = arena;
+  const { pingRef } = arena;
 
   // Gets us in, and back in.
   const { entered, reconnecting, lost: matchLost, findAnother } = useMatchLost(roomId);
@@ -109,8 +108,7 @@ const Game: React.FC = () => {
       )}
       {reconnecting && entered && <Reconnecting onLeave={handleExit} />}
       <ScorePopups />
-      <PotionStatus />
-      <KillFeedRenderer subscribe={stage.subscribeKillToasts} />
+      <KillToast subscribe={stage.subscribeKillToasts} />
       {isReady ? (
         <>
           {process.env.NODE_ENV !== 'production' && <Stats />}
@@ -119,10 +117,7 @@ const Game: React.FC = () => {
             cameraDirectionRef={cameraDirectionRef}
             playerDataRef={playerDataRef}
             crosshairRef={crosshairRef}
-            explosionTimeout={3000}
-            kills={0}
             pingRef={pingRef}
-            isPlayerDead={isPlayerDead}
             onExit={handleExit}
           />
           <ArenaScene

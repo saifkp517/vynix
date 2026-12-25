@@ -1,10 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Loader2 } from "lucide-react";
 
 import { Screen } from "@/components/menu/Frame";
-import { INPUT, PANEL, PRIMARY, RING, SECONDARY } from "@/components/menu/theme";
+import { Button, Notice, Panel, TextField } from "@/components/ui";
 import { useAccountStore } from "@/hooks/useAccountStore";
 
 export type AccountMode = "signup" | "login";
@@ -53,22 +52,18 @@ export function AccountScreen({
       title={title}
       bar={
         <>
-          <button type="button" onClick={onDone} className={SECONDARY}>
-            Back
-          </button>
-          <button type="submit" form="account-form" disabled={busy} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none sm:short:w-64`}>
-            {busy && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
-            {isSignup ? "Sign up" : "Log in"}
-          </button>
+          <Button variant="secondary" onClick={onDone}>Back</Button>
+          <Button type="submit" form="account-form" disabled={busy} className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">
+            {busy ? "One moment…" : isSignup ? "Sign up" : "Log in"}
+          </Button>
         </>
       }
     >
-      <div className={`${PANEL} m-auto w-full max-w-sm p-6 short:max-w-xl short:p-3`}>
-        <h2 className="mb-4 font-display text-xl font-medium short:mb-2 short:text-base">{title}</h2>
+      <Panel title={title} className="m-auto w-full max-w-sm p-5 short:max-w-xl short:p-3">
         <form id="account-form" onSubmit={submit} className="flex flex-col gap-4 short:grid short:grid-cols-2 short:gap-2">
           <div>
-            <label htmlFor="account-username" className="mb-1.5 block text-xs text-neutral-300 short:mb-1">Username</label>
-            <input
+            <TextField
+              label="Username"
               id="account-username"
               name="username"
               autoFocus
@@ -80,18 +75,17 @@ export function AccountScreen({
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               aria-describedby={isSignup ? "account-username-help" : undefined}
-              className={INPUT}
             />
             {isSignup && (
-              <p id="account-username-help" className="mt-1.5 text-[11px] text-neutral-400 short:mt-1">
+              <p id="account-username-help" className="mt-1.5 text-xs text-moon-mute short:mt-1">
                 3–16 letters, numbers or underscores. This is your callsign in matches.
               </p>
             )}
           </div>
 
           <div>
-            <label htmlFor="account-password" className="mb-1.5 block text-xs text-neutral-300 short:mb-1">Password</label>
-            <input
+            <TextField
+              label="Password"
               id="account-password"
               name="password"
               type="password"
@@ -102,25 +96,24 @@ export function AccountScreen({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               aria-describedby={isSignup ? "account-password-help" : undefined}
-              className={INPUT}
             />
             {isSignup && (
-              <p id="account-password-help" className="mt-1.5 text-[11px] text-neutral-400 short:mt-1">
+              <p id="account-password-help" className="mt-1.5 text-xs text-moon-mute short:mt-1">
                 At least 8 characters. There’s no password reset yet, so keep it safe.
               </p>
             )}
           </div>
         </form>
 
-        {error && <p role="alert" className="mt-3 text-xs text-red-300">{error}</p>}
+        {error && <Notice tone="error" className="mt-3">{error}</Notice>}
 
-        <p className="mt-3 text-xs text-neutral-400 short:mt-1">
+        <p className="mt-3 text-xs text-moon-mute short:mt-1">
           {isSignup ? "Already have an account?" : "New here?"}{" "}
-          <button type="button" onClick={switchMode} className={`min-h-11 rounded px-1 text-white underline underline-offset-4 ${RING}`}>
+          <button type="button" onClick={switchMode} className="min-h-11 cursor-pointer rounded-moon px-1 text-moon-white underline underline-offset-4 moon-focus">
             {isSignup ? "Log in" : "Sign up"}
           </button>
         </p>
-      </div>
+      </Panel>
     </Screen>
   );
 }

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+
 import { Backdrop } from "@/components/menu/Frame";
-import { BAR, PANEL, PRIMARY } from "@/components/menu/theme";
+import { Button, Panel } from "@/components/ui";
 import type { MatchLost } from "@/hooks/useMatchLost";
 
 const REDIRECT_SECONDS = 5;
@@ -22,24 +23,22 @@ export default function MatchLostScreen({ lost, onExit }: { lost: MatchLost; onE
   }, [seconds, onExit, lost.stay]);
 
   return (
-    <div className="fixed inset-0 flex flex-col items-center gap-3 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] font-sans text-white sm:pb-[max(1.875rem,env(safe-area-inset-bottom))] sm:short:pb-2">
+    <div className="fixed inset-0 flex items-center justify-center p-3">
       <Backdrop />
-      <div className="relative m-auto max-w-sm">
-        <div role="alert" className={`${PANEL} px-6 py-6 text-center`}>
-          <h1 className="font-display text-2xl font-medium">{lost.title}</h1>
-          <p className="mt-2 text-sm text-neutral-300">{lost.detail}</p>
+      <Panel className="relative w-full max-w-sm p-5">
+        <div role="alert">
+          <h1 className="text-xl font-medium">{lost.title}</h1>
+          <p className="mt-2 text-moon-mute">{lost.detail}</p>
         </div>
+        <Button autoFocus onClick={onExit} className="mt-4 w-full">
+          Back to lobby
+        </Button>
         {!lost.stay && (
-          <p className="mt-4 text-center text-sm tabular-nums text-neutral-300">
+          <p className="mt-3 text-center text-xs text-moon-mute tabular-nums">
             Returning to the lobby{seconds > 0 ? ` in ${seconds}…` : "…"}
           </p>
         )}
-      </div>
-      <div className={`${BAR} relative`}>
-        <button type="button" autoFocus onClick={onExit} className={`${PRIMARY} flex-1 sm:w-72 sm:flex-none`}>
-          Back to lobby
-        </button>
-      </div>
+      </Panel>
     </div>
   );
 }

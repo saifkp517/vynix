@@ -62,8 +62,8 @@ export function CharacterStage() {
         )}
       </div>
 
-      <p className="mx-auto mt-4 flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-white/10 bg-black/40 px-4 text-[13px] text-neutral-400 backdrop-blur-md short:mt-1.5 short:h-8 short:gap-1.5 short:rounded-lg short:px-3 short:text-xs">
-        <Lock aria-hidden className="h-4 w-4 shrink-0 short:h-3 short:w-3" />
+      <p className="mx-auto mt-4 flex h-10 shrink-0 items-center justify-center gap-2 text-[13px] text-moon-haze moon-shadow short:mt-1 short:h-7 short:text-xs">
+        <Lock aria-hidden strokeWidth={1.5} className="h-4 w-4 shrink-0 short:h-3 short:w-3" />
         <span className="whitespace-nowrap">Skins coming soon</span>
       </p>
     </div>

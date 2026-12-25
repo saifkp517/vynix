@@ -1,6 +1,26 @@
-// Queue of "+100 KILL"-style popups for the local player ('scored' event).
+// Queue of "+100 Kill"-style popups for the local player ('scored' event), and
+// how the client words what the server calls a kill's bonuses.
 import { create } from "zustand";
-import type { ScoreReason } from "../../shared/scoring";
+import type { KillMethod } from "@/components/ui";
+import { styleTier, type KillBonus, type ScoreReason } from "../../shared/scoring";
+
+export const SCORE_TEXT: Record<ScoreReason, string> = {
+  kill: "Kill",
+  assist: "Assist",
+  kingslayer: "Kingslayer",
+  level3: "Level 3 kill",
+  directHit: "Direct hit",
+  groundPounder: "Grounded",
+  skyDrop: "Sky drop",
+  meteor: "Meteor",
+  earthshatter: "Earthshatter",
+};
+
+/** What made the kill. Unknown for a fireball's splash and poison, which earn no style. */
+export function killMethod(bonuses: readonly KillBonus[] = []): KillMethod | undefined {
+  if (bonuses.includes("directHit")) return "fireball";
+  return bonuses.some((b) => styleTier(b) > 0) ? "slam" : undefined;
+}
 
 export interface ScorePopup {
   id: number;

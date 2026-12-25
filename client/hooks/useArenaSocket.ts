@@ -24,7 +24,9 @@ import { setKnownHealth } from '@/lib/playerHealth';
 import type { EffectName, PotionBox, PotionType } from '../../shared/potions';
 import type { TeamScores } from '../../shared/teams';
 import { useLevelsStore } from '@/lib/levels';
-import { useScorePopups } from '@/lib/scorePopups';
+import { killMethod, useScorePopups } from '@/lib/scorePopups';
+import type { KillMethod } from '@/components/ui';
+import { RESPAWN_DELAY_MS } from '../../shared/combat';
 import type { KillBonus, ScoreReason } from '../../shared/scoring';
 import type { StreakLevel } from '../../shared/levels';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
@@ -84,7 +86,7 @@ export interface UseArenaSocketOptions {
   crosshairRef?: RefObject<{ triggerHit: (damage?: number, killed?: boolean) => void; triggerBlock: () => void } | null>;
   /** Fires when the local player gets credited with a kill ('playerDead'),
    *  so page.tsx can push it onto its kill-feed toast. */
-  onKillCredited?: (victimName: string) => void;
+  onKillCredited?: (victimName: string, method?: KillMethod) => void;
 }
 
 export interface UseArenaSocket {
@@ -142,7 +144,7 @@ function resetMatchState() {
 }
 
 const PING_CHECK_INTERVAL = 1000;
-// The server brings us back after 5 s ('playerRespawned'). Only if that never
+// The server brings us back after RESPAWN_DELAY_MS ('playerRespawned'). Only if that never
 // comes do we get up by ourselves, where we last spawned.
 const RESPAWN_TIMEOUT = 8000;
 
@@ -238,11 +240,14 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       clearTimeout(respawnFallback);
       isPlayerDeadRef.current = false;
       killerIdRef.current = null;
+      useGameInfoStore.getState().setDead(false);
     };
     const handleYouDied = (life?: LifeResult) => {
       useGameInfoStore.getState().setLastLife(life?.score === undefined ? null : life); // the tutorial sends none
       if (life?.best !== undefined) useRoomStore.getState().updatePlayer(me(), { bestLife: life.best });
       isPlayerDeadRef.current = true;
+      // The tutorial keeps its own time.
+      useGameInfoStore.getState().setDead(true, life ? Date.now() + RESPAWN_DELAY_MS : null);
       onLocalDeathRef.current?.();
       clearTimeout(respawnFallback);
       respawnFallback = setTimeout(comeBack, RESPAWN_TIMEOUT);
@@ -264,6 +269,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       useRoomStore.getState().setSpawnPoint(new Vector3(own.position.x, own.position.y, own.position.z));
       clearTimeout(respawnFallback);
       isPlayerDeadRef.current = own.isDead;
+      useGameInfoStore.getState().setDead(own.isDead, own.isDead ? Date.now() + own.respawnMs : null);
       killerIdRef.current = own.isDead ? (own.killerId ?? null) : null;
       useGameInfoStore.getState().setLastLife(own.lastLife ?? null);
       if (own.isDead) {
@@ -320,7 +326,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       // The score was that life's.
       const victim = room.getPlayer(victimId);
       room.updatePlayer(victimId, {
-        deaths: (victim?.deaths || 0) + 1, score: 0, bestLife: Math.max(victim?.bestLife ?? 0, victim?.score ?? 0),
+        isDead: true, deaths: (victim?.deaths || 0) + 1, score: 0, bestLife: Math.max(victim?.bestLife ?? 0, victim?.score ?? 0),
       });
       room.addKillFeedItem({
         id: `${killerName}-${victimName}-${Date.now()}`,
@@ -337,7 +343,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       // killer), death animation, then delayed removal. The delay must stay
       // above DeathExplosion's LIFETIME or debris pops out early.
       if (killerId === me()) {
-        onKillCreditedRef.current?.(victimName);
+        onKillCreditedRef.current?.(victimName, killMethod(bonuses));
       }
       remoteDeathEvent.emit('playDeathAnimation', { id: victimId });
       deadPlayersRef.current.add(victimId);
@@ -405,6 +411,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       }
       // Roomwide too — resets that player's circling orbs for everyone
       // else (B5), same fan-out shape as handleShieldChanged below.
+      useRoomStore.getState().updatePlayer(id, { isDead: false });
       setKnownHealth(id, health ?? 100);
       remoteHealthEvent.emit('healthChanged', { id, health: health ?? 100 });
     };
@@ -470,7 +477,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       if (level <= before) return;
       const mine = id === me();
       if (level === 3) {
-        levels.announce({ text: mine ? 'You are UNSTOPPABLE' : `${username} is UNSTOPPABLE`, level, at: Date.now() });
+        levels.announce({ text: mine ? 'You are unstoppable' : `${username} is unstoppable`, level, at: Date.now() });
       } else if (mine) {
         levels.announce({ text: 'Level 2: attacks empowered', level, at: Date.now() });
       }
