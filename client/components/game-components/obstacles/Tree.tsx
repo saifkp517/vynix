@@ -110,7 +110,7 @@ export const TreeVisual: React.FC<{
         return Math.sin(dot) * 43758.5453 % 1;
     }
 
-    // Flat-shaded Lambert: the facets are the detail (Ultra adds bark, trunkMaterial.ts). The colours
+    // Flat-shaded Lambert: the facets are the detail (textures add bark, trunkMaterial.ts). The colours
     // are picked by how they render under Ground's lights and ACES tone mapping,
     // which is not the hex written here.
     const materials = useMemo(() => {

@@ -11,7 +11,7 @@ import { ATMOSPHERE, KEY_LIGHT_POSITION } from "../elements/atmosphere";
 import { clearOrbLights, updateOrbLights } from "../player/orbLight";
 import { Mountains } from "../elements/Mountains";
 import { BlobShadows } from "../player/BlobShadows";
-import { getGraphicsLevel, getDistanceScale, getFogDensityScale } from "@/lib/graphicsSettings";
+import { DISTANCE_SCALE, FOG_DENSITY } from "@/lib/graphicsSettings";
 import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
 import { MAP_HALF_EXTENT, terrainHeight } from "../../../../shared/terrain";
 import { CANOPY_PLATE_RADIUS, CANOPY_PLATE_SCALE } from "../../../../shared/treeConstants";
@@ -101,7 +101,6 @@ export const useGroundHeight = () => {
 type GroundProps = {
   children?: React.ReactNode;
   playerCenterRef: React.RefObject<THREE.Vector3>;
-  fogDistance?: number;
   vegetationPositions?: Vegetation[];
   fogColor?: string;
   addObstacleRef: (ref: THREE.Mesh | null) => void;
@@ -188,7 +187,6 @@ function reachesMap({ position: [x, , z], scale }: Vegetation): boolean {
 // Main Ground component implementation
 const GroundBase: React.FC<GroundProps> = ({
   children,
-  fogDistance = 25,
   vegetationPositions,
   fogColor = ATMOSPHERE.fog, // the sky's horizon takes it too
   addObstacleRef,
@@ -263,7 +261,7 @@ const GroundBase: React.FC<GroundProps> = ({
   const initializedRef = useRef(false);
   const isTouch = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
   const terrainQuality = useMemo(
-    () => scaleTerrain(isTouch ? TOUCH_TERRAIN : DESKTOP_TERRAIN, getDistanceScale(getGraphicsLevel())),
+    () => scaleTerrain(isTouch ? TOUCH_TERRAIN : DESKTOP_TERRAIN, DISTANCE_SCALE),
     [isTouch],
   );
 
@@ -284,8 +282,7 @@ const GroundBase: React.FC<GroundProps> = ({
     logger.logStatus('Scene Fog', 'loading');
 
     try {
-      // Light haze: about half faded at ~85 units, nearly gone into fog by ~170.
-      scene.fog = new THREE.FogExp2(fogColor, getFogDensityScale(getGraphicsLevel()) / (fogDistance * 4));
+      scene.fog = new THREE.FogExp2(fogColor, FOG_DENSITY);
       scene.background = new THREE.Color(fogColor);
       logger.logStatus('Scene Fog', 'loaded');
     } catch (error) {
@@ -297,7 +294,7 @@ const GroundBase: React.FC<GroundProps> = ({
       scene.background = null;
       logger.logStatus('Scene Fog', 'unloaded');
     };
-  }, [scene, fogDistance, fogColor]);
+  }, [scene, fogColor]);
 
   // Texture processing with logging
   useEffect(() => {

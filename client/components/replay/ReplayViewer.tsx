@@ -13,7 +13,7 @@ import StompRenderer from "@/components/game-components/stomper/StompRenderer";
 import Ground from "@/components/game-components/ground/Ground";
 import { PotionBoxes } from "@/components/game-components/potions/PotionBoxes";
 import { RING, SMALL } from "@/components/lobby/LobbyDialog";
-import { getGraphicsLevel, getRenderResolution, getViewDistance } from "@/lib/graphicsSettings";
+import { getRenderResolution, VIEW_DISTANCE } from "@/lib/graphicsSettings";
 import { TEAM_COLOR, TEAM_NAME, TEAMS } from "../../../shared/teams";
 import { fetchReplay, ReplayError, type Replay } from "@/lib/replay";
 import { stopAllSounds } from "@/lib/sound";
@@ -113,7 +113,7 @@ function Playback({ engine, trees }: { engine: ReplayEngine; trees: Vegetation[]
       <Canvas
         gl={{ antialias: true, powerPreference: "high-performance" }}
         dpr={getRenderResolution()}
-        camera={{ position: start.toArray(), fov: 75, near: 0.1, far: getViewDistance(getGraphicsLevel()) }}
+        camera={{ position: start.toArray(), fov: 75, near: 0.1, far: VIEW_DISTANCE }}
       >
         <Clock engine={engine} />
         <Ground playerCenterRef={focusRef} vegetationPositions={trees} addObstacleRef={ignore} removeObstacleRef={ignore}>

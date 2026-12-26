@@ -5,8 +5,7 @@ import { TreeVisual, TreeColliders } from '../obstacles/Tree';
 import * as THREE from 'three';
 import type { Vegetation } from '@/app/types/types';
 import { useFrame } from '@react-three/fiber';
-import { useIsTouch } from '@/hooks/useIsTouch';
-import { getTreeRadius, getTreeRefreshDistance } from '@/lib/graphicsSettings';
+import { TREE_RADIUS, getTreeRefreshDistance } from '@/lib/graphicsSettings';
 
 interface ForestProps {
   vegetationPositions: Vegetation[];
@@ -27,8 +26,7 @@ export const Forest: React.FC<ForestProps> = ({
 }) => {
 
   const [visibleVegetation, setVisibleVegetation] = useState<Map<string, Vegetation>>(new Map());
-  const isTouch = useIsTouch();
-  const radius = getTreeRadius(isTouch);
+  const radius = TREE_RADIUS;
   // Read inside the debounced timeout / frame loop, so keep the latest value
   // in a ref instead of closing over a stale one.
   const radiusRef = useRef(radius);

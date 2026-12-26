@@ -1,4 +1,4 @@
-// Fine grain for the ground and the trunks, on Ultra only (hasDetailTextures).
+// Fine grain for the ground and the trunks, only while textures are on (getTextures).
 // The greys only multiply the game's own colours, and each averages 1, so the
 // picture gets no brighter or darker overall.
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, type IUniform } from 'three';

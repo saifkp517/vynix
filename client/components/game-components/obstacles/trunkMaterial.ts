@@ -1,13 +1,13 @@
-// The trunks' and aerial roots' material: plain and flat-shaded, with bark on Ultra.
+// The trunks' and aerial roots' material: plain and flat-shaded, with bark when textures are on.
 import { MeshLambertMaterial } from 'three';
 import { DETAIL_FADE, DETAIL_SCALE, detailUniform } from '@/lib/detailTexture';
-import { getGraphicsLevel, hasDetailTextures } from '@/lib/graphicsSettings';
+import { getTextures } from '@/lib/graphicsSettings';
 import { litByOrbs } from '../player/orbLight';
 
 /** `around` and `along`: how often the bark repeats round the trunk and up it. */
 export function trunkMaterial(colour: string, around: number, along: number): MeshLambertMaterial {
   const material = litByOrbs(new MeshLambertMaterial({ color: colour, flatShading: true }));
-  if (!hasDetailTextures(getGraphicsLevel())) return material;
+  if (!getTextures()) return material;
 
   const detailMap = detailUniform();
   const addOrbs = material.onBeforeCompile;

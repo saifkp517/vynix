@@ -9,7 +9,7 @@ import type { Vegetation } from '@/app/types/types';
 import type { ArenaStage } from '@/hooks/useArenaStage';
 import type { UseArenaSocket } from '@/hooks/useArenaSocket';
 import { usePlayerStore } from '@/hooks/usePlayerStore';
-import { getAntialias, getGraphicsLevel, getRenderResolution, getViewDistance } from '@/lib/graphicsSettings';
+import { getAntialias, getRenderResolution, VIEW_DISTANCE } from '@/lib/graphicsSettings';
 
 import Player from './player/TPP';
 import { ATMOSPHERE } from './elements/atmosphere';
@@ -93,7 +93,6 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
 
   const dpr = useMemo(() => getRenderResolution(), []);
   const antialias = useMemo(() => getAntialias(), []);
-  const viewDistance = useMemo(() => getViewDistance(getGraphicsLevel()), []);
   const groundProps = useMemo(() => ({
     playerCenterRef,
     addObstacleRef,
@@ -121,7 +120,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
           }}
           dpr={dpr}
           style={{ width: `${canvasWidth}px`, height: `${canvasHeight}px`, imageRendering: antialias ? 'auto' : 'pixelated', background: ATMOSPHERE.fog }}
-          camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: viewDistance }}
+          camera={{ position: [0, 0.1, 0], fov: FOV, near: 0.1, far: VIEW_DISTANCE }}
         >
           <Ground {...groundProps}>
             {captureMouse && !isTouch && <PointerLockControls ref={controlsRef} selector="canvas" />}
