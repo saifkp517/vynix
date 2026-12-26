@@ -6,7 +6,6 @@
 import { Component, useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { useReducedMotion } from "framer-motion";
-import { Lock } from "lucide-react";
 
 import { CharacterIcon } from "./CharacterIcon";
 
@@ -36,8 +35,10 @@ class CanvasBoundary extends Component<{ onError: () => void; children: ReactNod
   }
 }
 
-// The canvas places the ball by the same measure: see CharacterPreview.
-const RADIUS = "[--r:min(41cqh,22cqw)]";
+// Placed in the backdrop's picture (menu/scene.css), whose --r is the ball's radius.
+// The box is what CharacterPreview expects: 2.44 radii high, the ball's centre 1.36
+// above the bottom, and wide enough for the orb's glow.
+const BOX = "absolute left-[var(--ball-x)] h-[calc(var(--r)*2.44)] w-[calc(var(--r)*5.2)] -translate-x-1/2 top-[calc(var(--ball-y)-var(--r)*1.08)]";
 
 export function CharacterStage() {
   // Null until known, on the client.
@@ -46,26 +47,15 @@ export function CharacterStage() {
   const still = !!useReducedMotion();
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-[716px] flex-col justify-center sm:pt-6 sm:short:pt-0">
-      <div aria-hidden className="relative max-h-[min(330px,60vw)] min-h-[104px] flex-1 [container-type:size]">
-        <div className={`absolute inset-0 ${RADIUS}`}>
-          {webgl === false && (
-            <CharacterIcon className="absolute left-1/2 h-[calc(var(--r)*2.5)] -translate-x-1/2 [bottom:calc(var(--r)*0.11)]" />
-          )}
-        </div>
-        {webgl && (
-          <div className={`pointer-events-none absolute inset-0 z-10 ${RADIUS}`}>
-            <CanvasBoundary onError={() => setWebgl(false)}>
-              <CharacterPreview still={still} />
-            </CanvasBoundary>
-          </div>
-        )}
-      </div>
-
-      <p className="mx-auto mt-4 flex h-10 shrink-0 items-center justify-center gap-2 text-[13px] text-moon-haze moon-shadow short:mt-1 short:h-7 short:text-xs">
-        <Lock aria-hidden strokeWidth={1.5} className="h-4 w-4 shrink-0 short:h-3 short:w-3" />
-        <span className="whitespace-nowrap">Skins coming soon</span>
-      </p>
+    <div aria-hidden className={`pointer-events-none ${BOX}`}>
+      {webgl === false && (
+        <CharacterIcon className="absolute left-1/2 h-[calc(var(--r)*2.5)] -translate-x-1/2 [bottom:calc(var(--r)*0.11)]" />
+      )}
+      {webgl && (
+        <CanvasBoundary onError={() => setWebgl(false)}>
+          <CharacterPreview still={still} />
+        </CanvasBoundary>
+      )}
     </div>
   );
 }

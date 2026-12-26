@@ -8,11 +8,12 @@ Import everything from `@/components/ui`. Tokens are in `tokens.css`, already im
 
 - Night `#0a0c10`, soft white `#e2e8f0`, slate `#64748b` for lines, icons and bars.
 - Secondary text is `moon-mute` `#94a3b8` on night, or `moon-haze` `#cbd5e1` straight on the game scene.
-- Green `#2fa37c` is only for rewards, first place and the main button.
+- Amber `#ffb930`, the orbs' fire, is for the one main button, the open tab, reached goals and the logo's `.io`.
+- Green `#2fa37c` is only for rewards and first place.
 - Muted red `#d4777b` is only for low health.
 - Text sits straight on the dark. Few panels, hairline dividers, 6px corners, thin line icons.
-- Sentence case. Geist in regular and medium. Tabular numbers.
-- No gradients, backdrop blur, glow, bevels, tilted text or emoji.
+- Sentence case. Changa One (`font-game`) for the logo, main buttons and panel titles; Geist in regular and medium for the rest. Tabular numbers.
+- No gradients (the main button's hard facets excepted), backdrop blur, glow, bevels, tilted text or emoji.
 - Motion is brief, opacity and transform only, and off under reduced motion.
 
 ## Gallery

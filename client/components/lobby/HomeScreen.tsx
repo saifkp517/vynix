@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Swords, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { GraduationCap, X } from "lucide-react";
 
-import { Screen } from "@/components/menu/Frame";
+import { COLUMN, EDGES, FOOT } from "@/components/menu/Frame";
 import { Button, Notice, SegmentedControl, Spinner } from "@/components/ui";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
-import { CharacterStage } from "./CharacterStage";
 import { BestToday } from "./LeaderboardScreen";
 
 const MODES = [
@@ -45,6 +45,7 @@ export function HomeScreen({
   onPrivateMatch: () => void;
   onLeaderboard: () => void;
 }) {
+  const router = useRouter();
   const mode = usePlayerStore((s) => s.mode);
   const setMode = usePlayerStore((s) => s.setMode);
 
@@ -56,56 +57,57 @@ export function HomeScreen({
       </Link>
     </Notice>
   );
-  const hint = returnHint || (offerTutorial && !searching && (
-    <Notice className="items-center py-0 pr-0">
-      <span className="flex items-center">
-        New here?
-        <Link href="/tutorial" onClick={onPlayTutorial} className={`${LINK} ml-1.5`}>
-          Play tutorial
-        </Link>
-        <button type="button" aria-label="Dismiss" onClick={onDismissTutorial} className="ml-1 flex size-11 cursor-pointer items-center justify-center rounded-moon text-moon-mute moon-focus hover:text-moon-white">
-          <X aria-hidden strokeWidth={1.5} className="size-4" />
-        </button>
-      </span>
-    </Notice>
-  ));
+  const showOffer = offerTutorial && !runToReturnTo;
+  const playTutorial = () => {
+    onPlayTutorial();
+    router.push("/tutorial");
+  };
 
   return (
-    <Screen
-      title="Play"
-      notice={
-        error || hint ? (
-          <>
-            {error && <Notice tone="error">{error}</Notice>}
-            {hint}
-          </>
-        ) : null
-      }
-      bar={
-        <>
-          <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} disabled={searching} className="w-full sm:w-56" />
-          <Button
-            onClick={searching ? onCancel : onFindMatch}
-            aria-label={searching ? `${status} Cancel search` : undefined}
-            variant={searching ? "secondary" : "primary"}
-            className="flex-1 sm:w-72 sm:flex-none sm:short:w-56"
-          >
-            {searching ? <Spinner label={status} /> : <><Swords aria-hidden strokeWidth={1.5} className="size-4" />Find match</>}
+    // The ball stands to the right (above, on an upright phone), so everything to press is on the left.
+    <section aria-label="Play" className={`flex min-h-0 flex-1 flex-col justify-end ${EDGES} ${FOOT}`}>
+      <div className={`pointer-events-auto flex flex-col gap-2.5 short:gap-2 ${COLUMN}`}>
+        {error && <Notice tone="error">{error}</Notice>}
+        {returnHint}
+        {showOffer && !searching && (
+          // One row on an upright phone, to leave the ball in view.
+          <section aria-label="Tutorial" className="relative rounded-moon border border-moon-ember bg-moon-night/85 p-4 short:p-2.5 portrait:max-sm:flex portrait:max-sm:items-center portrait:max-sm:gap-3 portrait:max-sm:py-2 portrait:max-sm:pr-12">
+            <h2 className="pr-9 font-game text-xl leading-tight short:text-lg portrait:max-sm:shrink-0 portrait:max-sm:pr-0 portrait:max-sm:text-lg">New here?</h2>
+            <p className="mt-1 pr-9 text-sm text-moon-haze short:mt-0 short:text-xs portrait:max-sm:sr-only">Learn to move, shoot, shield and slam first.</p>
+            <Button
+              variant="secondary"
+              onClick={playTutorial}
+              className="mt-3 w-full border-moon-ember font-game text-lg text-moon-ember enabled:hover:border-moon-ember enabled:hover:bg-moon-ember/15 short:mt-1.5 portrait:max-sm:mt-0 portrait:max-sm:min-w-0 portrait:max-sm:flex-1 portrait:max-sm:px-2 portrait:max-sm:whitespace-nowrap"
+            >
+              <GraduationCap aria-hidden strokeWidth={1.75} className="size-5 shrink-0 max-[359px]:hidden" />
+              Play tutorial
+            </Button>
+            <button type="button" aria-label="Dismiss" onClick={onDismissTutorial} className="absolute top-0.5 right-0.5 portrait:max-sm:top-2 flex size-11 cursor-pointer items-center justify-center rounded-moon text-moon-mute moon-focus hover:text-moon-white">
+              <X aria-hidden strokeWidth={1.5} className="size-4" />
+            </button>
+          </section>
+        )}
+        <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} disabled={searching} />
+        {searching ? (
+          <Button size="lg" onClick={onCancel} aria-label={`${status} Cancel search`} className="text-xl short:text-lg">
+            <Spinner label={status} className="font-game text-xl text-inherit [text-shadow:none]! short:text-lg" />
           </Button>
+        ) : (
+          <Button size="lg" onClick={onFindMatch}>Find match</Button>
+        )}
+        {/* With the offer up, the tutorial has its button there; without it, here. Same rows while searching, so nothing moves. */}
+        <div className={showOffer ? "flex items-center justify-between gap-2" : "contents"}>
           {searching ? (
             <Button variant="secondary" onClick={onCancel}>Cancel</Button>
           ) : (
-            <Button variant="secondary" onClick={onPrivateMatch} data-opens="private">Private match</Button>
+            <div className="flex shrink-0 gap-2.5 short:gap-2">
+              <Button variant="secondary" onClick={onPrivateMatch} data-opens="private" className="flex-1 whitespace-nowrap max-[359px]:px-3">Private match</Button>
+              {!showOffer && <Button variant="secondary" onClick={playTutorial} className="flex-1">Tutorial</Button>}
+            </div>
           )}
-        </>
-      }
-    >
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1">
-          <CharacterStage />
+          <BestToday mode={mode} onOpen={onLeaderboard} />
         </div>
-        <BestToday mode={mode} onOpen={onLeaderboard} />
       </div>
-    </Screen>
+    </section>
   );
 }

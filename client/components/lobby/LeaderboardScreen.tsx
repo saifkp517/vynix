@@ -26,21 +26,24 @@ export function BestToday({ mode, onOpen }: { mode: "ffa" | "teams"; onOpen: () 
       type="button"
       onClick={onOpen}
       data-opens="leaderboard"
-      className="mx-auto mt-1 flex min-h-11 max-w-full shrink-0 cursor-pointer items-center gap-2 rounded-moon px-3 text-[13px] text-moon-haze moon-shadow moon-focus hover:text-moon-white short:mt-0"
+      className="flex min-h-11 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-moon px-3 text-[13px] text-moon-haze moon-shadow moon-focus hover:text-moon-white"
     >
       <Trophy aria-hidden strokeWidth={1.5} className="size-4 shrink-0" />
-      <span className="truncate">
+      <span className="min-w-0 text-left leading-snug">
         {first ? (
-          <>Best today: {first.name} <span className="text-moon-green tabular-nums">{first.score}</span></>
+          <span className="flex gap-1">
+            <span className="truncate">Best today: {first.name}</span>
+            <span className="shrink-0 text-moon-green tabular-nums">{first.score}</span>
+          </span>
         ) : (
           "Today’s leaderboard"
         )}
+        {board?.you && (
+          <span className="block">
+            Your best <span className="text-moon-white tabular-nums">{board.you.allTime}</span>
+          </span>
+        )}
       </span>
-      {board?.you && (
-        <span className="shrink-0 border-l border-moon-slate pl-2">
-          Your best <span className="text-moon-white tabular-nums">{board.you.allTime}</span>
-        </span>
-      )}
     </button>
   );
 }
@@ -56,16 +59,16 @@ export function LeaderboardScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
       title="Today’s leaderboard"
       bar={
         <>
-          <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full sm:w-56" />
+          <SegmentedControl hideLabel label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
           {!account && <Button variant="secondary" onClick={onLogIn} data-opens="account">Log in</Button>}
-          <Button onClick={onPlay} className="flex-1 sm:w-72 sm:flex-none">Play</Button>
+          <Button onClick={onPlay} className="flex-1">Play</Button>
         </>
       }
     >
       <Panel
         title="Best lives today"
         actions={board && <span className="shrink-0 text-xs text-moon-mute">Starts over at {timeOf(board.endsAt)}</span>}
-        className="m-auto w-full max-w-md"
+        className="w-full max-w-md p-5 landscape:max-w-sm short:p-3"
       >
         {board ? (
           <Board board={board} guest={!account} />

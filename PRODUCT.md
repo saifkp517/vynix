@@ -47,6 +47,16 @@ FSM as real players) is a supporting differentiator.
   right-click for the red-dot / ADS scope, canopy-jumping for ambushes, health
   regen when out of combat.
 
+### Game home screen (`/`)
+
+The surface Impeccable is used for, and the goal there is how it looks: it should sell the same mood as the
+arena, a moonlit forest with fireballs and slams. The other menu screens
+and the tutorial panels share its look. Leave the match and `/stats` alone unless asked.
+
+- **Keep:** Find match, the mode choice, private match, the draggable ball, the daily leaderboard line, callsign and
+  login, the tutorial offer, returning to a run, and the searching and error states.
+- **Code:** `client/components/lobby/HomeScreen.tsx`, `client/components/menu/`, `client/app/page.tsx`.
+
 ## Capabilities and Constraints
 
 - Existing stack: Next.js 15 (canary) App Router, React 19, React Three Fiber / drei / rapier,
@@ -80,10 +90,10 @@ FSM as real players) is a supporting differentiator.
 
 ## Brand Commitments
 
-- Player-facing name is **Zentra**, styled **Zentra.io** (the `.io` set in the accent gradient).
+- Player-facing name is **Zentra**, styled **Zentra.io** (the `.io` in the orbs' amber).
   "Vynix" is the internal repo name / codename only and must not appear in player-facing UI.
-- `client/public/images/background.png` — the forest key art — is a fixed reference point for the
-  lobby visual world and should be preserved as the anchor of that surface.
+- The menu's backdrop is the arena itself at night, rendered by the game (`client/public/images/arena-night.webp`,
+  and `arena-night-tall.webp` for upright phones), with the live ball standing in its orb's light.
 - The forest map itself (baked vegetation in `client/public/POS.json`, canopy/terrain geometry
   in `shared/treeConstants.ts`) is the established in-game visual world.
 - Voice in existing copy is terse and game-native ("Enter the arena", "Choose a callsign...",

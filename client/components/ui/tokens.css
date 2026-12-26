@@ -14,9 +14,10 @@
   /* Lines, icons, bars and control borders. Too dim for small text. */
   --color-moon-slate: #64748b;
   --color-moon-line: rgb(100 116 139 / 0.28);
-  /* Rewards, first place and the main button. Nothing else. */
+  /* Rewards and first place. Nothing else. */
   --color-moon-green: #2fa37c;
-  --color-moon-green-hover: #38b189;
+  /* The orbs' fire: the main button, the logo's .io, the open tab, a reached goal. */
+  --color-moon-ember: #ffb930;
   /* Low health only. */
   --color-moon-red: #d4777b;
 
@@ -63,6 +64,19 @@
   &:focus-visible {
     outline: 2px solid var(--color-moon-white);
     outline-offset: 2px;
+  }
+}
+
+/* The main button: cut like the orb, each facet its own shade of the same fire. */
+@utility moon-ember-button {
+  background: linear-gradient(112deg, #ffcb5c 0 31%, #ffb930 31.2% 68%, #f9a31f 68.2%);
+  box-shadow: 0 12px 28px -14px rgb(255 140 20 / 0.6);
+  transition: filter 160ms ease-out;
+  &:enabled:hover {
+    filter: brightness(1.08);
+  }
+  &:disabled {
+    box-shadow: none;
   }
 }
 

@@ -71,14 +71,13 @@ export function FriendsScreen({ onJoin, onBack }: { onJoin: (roomId: string) => 
               autoCapitalize="none"
               autoComplete="off"
               spellCheck={false}
-              className="sm:w-64"
             />
             <Button type="submit" disabled={busy || !name.trim()}>Add</Button>
           </form>
         </>
       }
     >
-      <div className="mx-auto flex w-full max-w-lg flex-col gap-3 sm:my-auto short:gap-2">
+      <div className="flex w-full max-w-md flex-col gap-3 landscape:max-w-sm short:gap-2">
         {incoming.length > 0 && (
           <Section title="Requests">
             {incoming.map((p) => (

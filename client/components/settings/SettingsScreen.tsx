@@ -44,10 +44,11 @@ export function SettingsScreen({ onDone }: { onDone: () => void }) {
     <Screen
       title="Settings"
       bar={
-        <Button onClick={onDone} className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">Done</Button>
+        <Button onClick={onDone} className="flex-1">Done</Button>
       }
     >
-      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className="mx-auto w-full max-w-xl rounded-moon border border-moon-line bg-moon-raised/95 p-4 sm:my-auto short:flex short:max-w-3xl short:gap-3 short:p-2">
+      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className="w-full max-w-xl rounded-moon border border-moon-line bg-moon-raised/95 p-5 short:flex short:max-w-3xl short:gap-3 short:p-2">
+        <h2 className="mb-3 font-game text-lg leading-tight short:hidden">Settings</h2>
         <Tabs.List aria-label="Settings" className="flex gap-0.5 rounded-moon border border-moon-slate bg-moon-night/70 p-0.5 short:w-24 short:shrink-0 short:flex-col short:self-start">
           <Tabs.Trigger value="graphics" className={TAB}>Graphics</Tabs.Trigger>
           <Tabs.Trigger value="controls" className={TAB}>Controls</Tabs.Trigger>

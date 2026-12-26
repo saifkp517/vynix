@@ -12,7 +12,7 @@ const DISABLED = "disabled:cursor-not-allowed disabled:opacity-40";
 export interface ButtonProps extends ComponentProps<"button"> {
   /** Primary is the screen's one main action. */
   variant?: "primary" | "secondary";
-  size?: "md" | "sm";
+  size?: "lg" | "md" | "sm";
 }
 
 export function Button({ variant = "primary", size = "md", type = "button", className, ...props }: ButtonProps) {
@@ -20,11 +20,13 @@ export function Button({ variant = "primary", size = "md", type = "button", clas
     <button
       type={type}
       className={cn(
-        "inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-moon border font-sans font-medium transition-[background-color,border-color] moon-focus",
-        size === "sm" ? "px-3 text-xs" : "px-5 text-sm",
+        "inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-moon leading-none transition-[background-color,border-color] moon-focus",
+        size === "sm" ? "px-3" : "px-5",
+        size === "lg" && "h-16 short:h-14",
         variant === "primary"
-          ? "border-moon-green bg-moon-green text-moon-night enabled:hover:border-moon-green-hover enabled:hover:bg-moon-green-hover"
-          : "border-moon-slate bg-moon-night/70 text-moon-white enabled:hover:border-moon-white enabled:hover:bg-moon-raised",
+          ? cn("moon-ember-button font-game text-moon-night", size === "lg" ? "text-[1.75rem] short:text-2xl" : size === "md" ? "text-lg" : "text-sm")
+          : cn("border font-sans font-medium", size === "lg" ? "text-base" : size === "md" ? "text-sm" : "text-xs"),
+        variant === "secondary" && "border-moon-slate bg-moon-night/70 text-moon-white enabled:hover:border-moon-white enabled:hover:bg-moon-raised",
         DISABLED,
         className,
       )}
@@ -42,9 +44,11 @@ export interface IconButtonProps extends Omit<ComponentProps<"button">, "childre
   caption?: string;
   /** A small number on the corner, e.g. friend requests. Hidden at 0. */
   count?: number;
+  /** No box, for icons on the open sky. The current one lights up instead. */
+  quiet?: boolean;
 }
 
-export function IconButton({ label, icon: Icon, caption, count = 0, type = "button", className, ...props }: IconButtonProps) {
+export function IconButton({ label, icon: Icon, caption, count = 0, quiet = false, type = "button", className, ...props }: IconButtonProps) {
   return (
     <button
       type={type}
@@ -53,7 +57,14 @@ export function IconButton({ label, icon: Icon, caption, count = 0, type = "butt
       className={cn("group inline-flex min-w-11 cursor-pointer flex-col items-center gap-1.5 rounded-moon font-sans text-moon-white moon-focus", DISABLED, className)}
       {...props}
     >
-      <span className="relative flex size-11 items-center justify-center rounded-moon border border-moon-slate bg-moon-night/70 group-enabled:group-hover:border-moon-white group-aria-[current=page]:border-moon-white group-aria-[current=page]:bg-moon-white/10">
+      <span
+        className={cn(
+          "relative flex size-11 items-center justify-center rounded-moon",
+          quiet
+            ? "moon-icon-shadow group-enabled:group-hover:bg-moon-white/10 group-aria-[current=page]:text-moon-ember"
+            : "border border-moon-slate bg-moon-night/70 group-enabled:group-hover:border-moon-white group-aria-[current=page]:border-moon-white group-aria-[current=page]:bg-moon-white/10",
+        )}
+      >
         <Icon {...LINE} className="size-5" />
         {count > 0 && (
           <span aria-hidden className="absolute -top-1.5 -right-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-moon-white px-1 text-[11px] font-medium text-moon-night tabular-nums">
@@ -61,7 +72,7 @@ export function IconButton({ label, icon: Icon, caption, count = 0, type = "butt
           </span>
         )}
       </span>
-      {caption && <span className="text-xs text-moon-mute moon-shadow">{caption}</span>}
+      {caption && <span className={cn("text-xs moon-shadow", quiet ? "text-moon-haze group-aria-[current=page]:text-moon-ember" : "text-moon-mute")}>{caption}</span>}
     </button>
   );
 }
@@ -230,7 +241,7 @@ export function Panel({ title, actions, children, className }: PanelProps) {
     <section className={cn("min-w-0 rounded-moon border border-moon-line bg-moon-raised/95 px-3 py-2.5 font-sans text-sm text-moon-white", className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-3">
-          <h2 className="truncate">{title}</h2>
+          <h2 className="truncate font-game text-lg leading-tight">{title}</h2>
           {actions}
         </header>
       )}
@@ -316,8 +327,8 @@ export function Spinner({ label = "Searching", className }: SpinnerProps) {
   return (
     <div role="status" className={cn("flex w-fit items-center gap-2.5 font-sans text-sm text-moon-white tabular-nums moon-shadow", className)}>
       <svg aria-hidden viewBox="0 0 16 16" fill="none" strokeWidth="1.5" strokeLinecap="round" className="size-4 shrink-0 animate-spin motion-reduce:animate-none">
-        <circle cx="8" cy="8" r="6.5" className="stroke-moon-slate/50" />
-        <path d="M8 1.5A6.5 6.5 0 0 1 14.5 8" className="stroke-moon-white" />
+        <circle cx="8" cy="8" r="6.5" className="stroke-current opacity-30" />
+        <path d="M8 1.5A6.5 6.5 0 0 1 14.5 8" className="stroke-current" />
       </svg>
       {label}
     </div>

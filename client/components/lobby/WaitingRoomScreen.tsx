@@ -82,17 +82,17 @@ export function WaitingRoomScreen({
           <Button
             disabled={starting || !isHost || busy || !enough}
             onClick={() => run(onStart)}
-            className="min-w-0 flex-1 sm:w-72 sm:flex-none sm:short:w-56"
+            className="min-w-0 flex-1"
           >
-            {starting ? <Spinner label={status} className="text-inherit" /> : <span role="status">{status}</span>}
+            {starting ? <Spinner label={status} className="font-game text-lg text-inherit [text-shadow:none]!" /> : <span role="status">{status}</span>}
           </Button>
         </>
       }
     >
-      <div className="m-auto flex w-full max-w-4xl flex-col gap-3 short:gap-1.5">
-        <div className="text-center short:flex short:items-baseline short:justify-center short:gap-3">
-          <h2 className="text-2xl font-medium tabular-nums moon-shadow short:text-lg">Room {room.roomId}</h2>
-          <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-moon-haze moon-shadow">
+      <div className="flex w-full max-w-3xl flex-col gap-3 short:gap-1.5">
+        <div className="short:flex short:items-baseline short:gap-3">
+          <h2 className="font-game text-3xl leading-none tabular-nums moon-shadow short:text-lg">Room {room.roomId}</h2>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-moon-haze moon-shadow">
             <VisibilityIcon aria-hidden strokeWidth={1.5} className="size-3.5" />
             <span className="tabular-nums">
               {room.visibility === "public" ? "Public" : "Friends of the host only"}{teams && " · Teams"} · {players.length}/{room.maxPlayers} players
@@ -127,7 +127,7 @@ export function WaitingRoomScreen({
         )}
 
         {teams && enough && count.blue !== count.orange && (
-          <p className="text-center text-xs text-moon-white moon-shadow">
+          <p className="text-xs text-moon-white moon-shadow">
             Uneven teams: {count.blue} against {count.orange}. You can still play.
           </p>
         )}

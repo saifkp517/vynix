@@ -72,13 +72,13 @@ export function PrivateMatchScreen({
       bar={
         <>
           <Button variant="secondary" onClick={onBack}>Back</Button>
-          <Button disabled={creating} onClick={create} data-opens="account" className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">
+          <Button disabled={creating} onClick={create} data-opens="account" className="flex-1">
             {creating ? "Creating…" : "Create room"}
           </Button>
         </>
       }
     >
-      <div className="mx-auto grid w-full max-w-3xl gap-3 sm:my-auto sm:grid-cols-2">
+      <div className="grid w-full max-w-3xl gap-3 sm:grid-cols-2">
         <Panel title="New room">
           <div className="flex flex-col gap-3 short:gap-1.5">
             <SegmentedControl label="Mode" value={mode} options={MODES} onChange={setMode} />

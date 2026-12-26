@@ -27,7 +27,7 @@ export default function MatchLostScreen({ lost, onExit }: { lost: MatchLost; onE
       <Backdrop />
       <Panel className="relative w-full max-w-sm p-5">
         <div role="alert">
-          <h1 className="text-xl font-medium">{lost.title}</h1>
+          <h1 className="font-game text-2xl leading-tight">{lost.title}</h1>
           <p className="mt-2 text-moon-mute">{lost.detail}</p>
         </div>
         <Button autoFocus onClick={onExit} className="mt-4 w-full">

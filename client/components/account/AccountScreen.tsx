@@ -53,13 +53,13 @@ export function AccountScreen({
       bar={
         <>
           <Button variant="secondary" onClick={onDone}>Back</Button>
-          <Button type="submit" form="account-form" disabled={busy} className="flex-1 sm:w-72 sm:flex-none sm:short:w-56">
+          <Button type="submit" form="account-form" disabled={busy} className="flex-1">
             {busy ? "One moment…" : isSignup ? "Sign up" : "Log in"}
           </Button>
         </>
       }
     >
-      <Panel title={title} className="m-auto w-full max-w-sm p-5 short:max-w-xl short:p-3">
+      <Panel title={title} className="w-full max-w-md p-5 landscape:max-w-sm short:landscape:max-w-xl short:p-3">
         <form id="account-form" onSubmit={submit} className="flex flex-col gap-4 short:grid short:grid-cols-2 short:gap-2">
           <div>
             <TextField

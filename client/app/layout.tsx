@@ -23,6 +23,13 @@ const geistMono = localFont({
   weight: "100 900",
 });
 
+// The logo and Find match: chunky, with angled cuts like the forest's own facets.
+const changaOne = localFont({
+  src: "./fonts/ChangaOne.woff2",
+  variable: "--font-game",
+  weight: "400",
+});
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -44,7 +51,7 @@ export default function RootLayout({
     <html lang="en">
 
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${interTight.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${interTight.variable} ${changaOne.variable} antialiased`}
       >
         {children}
 

@@ -6,16 +6,34 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 
-/** The bottom action bar. */
-const BAR = "flex w-full flex-wrap items-center justify-center gap-2 sm:w-auto sm:flex-nowrap sm:gap-3";
+/** Keeps every screen's edges where the header's are. */
+export const EDGES = "pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))] sm:pr-[max(2.25rem,env(safe-area-inset-right))] sm:pl-[max(2.25rem,env(safe-area-inset-left))] sm:short:pr-[max(1rem,env(safe-area-inset-right))] sm:short:pl-[max(1rem,env(safe-area-inset-left))]";
+export const FOOT = "pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-[max(2.25rem,env(safe-area-inset-bottom))] sm:short:pb-[max(0.75rem,env(safe-area-inset-bottom))]";
+/** Buttons and what they act on, in one column: left of the ball, or across an upright phone. */
+export const COLUMN = "mx-auto w-full max-w-md landscape:mx-0 landscape:max-w-sm short:landscape:max-w-xs";
 
-export function Backdrop() {
+export function Backdrop({ lit = false, dim = true, children }: {
+  /** The light around the ball flares up. */
+  lit?: boolean;
+  /** Darker, for the panels over it. */
+  dim?: boolean;
+  /** What stands in the clearing. */
+  children?: ReactNode;
+}) {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* Zoomed enough to leave the corners of the shot, which was taken with the HUD up, off screen. */}
-      <div className="absolute inset-0 scale-[1.18] bg-cover bg-center" style={{ backgroundImage: "url('/images/background.png')" }} />
-      <div className="absolute inset-0 bg-[#020a05]/35" />
-      <div className="absolute inset-0 bg-gradient-to-b from-black/60 via-black/35 to-black/80" />
+    <div className="absolute inset-0 overflow-hidden bg-moon-night">
+      <div className="scene">
+        <div aria-hidden className="scene-wide absolute inset-0 bg-cover" style={{ backgroundImage: "url('/images/arena-night.webp')" }} />
+        <div aria-hidden className="scene-tall absolute inset-0 bg-cover" style={{ backgroundImage: "url('/images/arena-night-tall.webp')" }} />
+        {children && (
+          <>
+            <div aria-hidden className="scene-light" data-lit={lit} />
+            <div aria-hidden className="scene-shadow" />
+            {children}
+          </>
+        )}
+      </div>
+      <div aria-hidden className={`pointer-events-none absolute inset-0 bg-moon-night transition-opacity duration-300 ${dim ? "opacity-45" : "opacity-0"}`} />
     </div>
   );
 }
@@ -23,11 +41,11 @@ export function Backdrop() {
 export function Logo({ onClick }: { onClick?: () => void }) {
   const name = (
     <>
-      Zentra<span className="bg-gradient-to-r from-emerald-400 to-teal-300 bg-clip-text text-transparent">.io</span>
+      Zentra<span className="text-moon-ember">.io</span>
     </>
   );
   return (
-    <h1 className="font-display text-3xl font-medium leading-none tracking-[-0.04em] text-white short:text-2xl sm:text-5xl sm:short:text-2xl">
+    <h1 className="font-game text-[2.125rem] leading-none text-moon-white moon-shadow max-[359px]:text-[1.75rem] sm:text-6xl lg:text-7xl short:text-3xl sm:short:text-3xl">
       {onClick ? (
         <button type="button" onClick={onClick} className={"cursor-pointer rounded-moon moon-focus short:min-h-11"}>
           {name}
@@ -42,11 +60,17 @@ export function Logo({ onClick }: { onClick?: () => void }) {
 export function Frame({
   screenKey,
   header,
+  lit,
+  standing,
   children,
 }: {
   /** Which screen `children` is; changing it animates the new one in. */
   screenKey: string;
   header: ReactNode;
+  /** See `Backdrop`. */
+  lit?: boolean;
+  /** What stands in the clearing. */
+  standing?: ReactNode;
   /** A `Screen`. */
   children: ReactNode;
 }) {
@@ -70,12 +94,13 @@ export function Frame({
   return (
     <MotionConfig reducedMotion="user">
       <div className="fixed inset-0 flex flex-col overflow-hidden font-sans text-moon-white [color-scheme:dark]">
-        <Backdrop />
+        <Backdrop lit={lit} dim={screenKey !== "home"}>{standing}</Backdrop>
         {/* Narrow: logo and menu, who you are underneath. Sideways: all in one row. */}
-        <header className="relative z-20 grid grid-cols-[auto_1fr] grid-rows-[auto_auto] items-start gap-x-2 gap-y-0.5 sm:short:grid-cols-[auto_auto_1fr] sm:short:grid-rows-1 sm:short:items-center sm:short:gap-x-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:pl-[max(2.25rem,env(safe-area-inset-left))] sm:pr-[max(2.25rem,env(safe-area-inset-right))] sm:pt-[max(2.25rem,env(safe-area-inset-top))] sm:short:pl-[max(1rem,env(safe-area-inset-left))] sm:short:pr-[max(1rem,env(safe-area-inset-right))] sm:short:pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <header className="pointer-events-none relative z-20 grid *:pointer-events-auto grid-cols-[auto_1fr] grid-rows-[auto_auto] items-start gap-x-2 gap-y-0.5 sm:short:grid-cols-[auto_auto_1fr] sm:short:grid-rows-1 sm:short:items-center sm:short:gap-x-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:pl-[max(2.25rem,env(safe-area-inset-left))] sm:pr-[max(2.25rem,env(safe-area-inset-right))] sm:pt-[max(2.25rem,env(safe-area-inset-top))] sm:short:pl-[max(1rem,env(safe-area-inset-left))] sm:short:pr-[max(1rem,env(safe-area-inset-right))] sm:short:pt-[max(0.5rem,env(safe-area-inset-top))]">
           {header}
         </header>
-        <main className="relative z-10 min-h-0 flex-1">
+        {/* Home leaves the ball behind it within reach. */}
+        <main className={`relative z-10 min-h-0 flex-1 ${screenKey === "home" ? "pointer-events-none" : ""}`}>
           <AnimatePresence initial={false}>
             <motion.div
               key={screenKey}
@@ -83,8 +108,9 @@ export function Frame({
               tabIndex={-1}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10, pointerEvents: "none" }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
+              // Out before the next comes in: both stand in the same place.
+              exit={{ opacity: 0, pointerEvents: "none", transition: { duration: 0.07 } }}
+              transition={{ duration: 0.2, ease: "easeOut", delay: 0.07 }}
               className="absolute inset-0 flex flex-col outline-none"
             >
               {children}
@@ -96,7 +122,10 @@ export function Frame({
   );
 }
 
-/** A screen's two halves: its content, and the action bar under it. */
+/**
+ * A screen's two halves: its content, and the action bar right under it. Both start at
+ * the left edge like the home screen's buttons, so the main button never moves far.
+ */
 export function Screen({
   title,
   notice,
@@ -112,13 +141,15 @@ export function Screen({
 }) {
   return (
     <section aria-label={title} className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2 sm:px-9 sm:short:px-4 sm:short:py-1.5">
-        {/* min-h-full + m-auto: centred when it fits, scrolls from the top when not. */}
-        <div className="flex h-full min-h-fit flex-col">{children}</div>
+      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain py-2 moon-scroll sm:py-3 sm:short:py-1.5 ${EDGES}`}>
+        {/* min-h-full + mt-auto: rests on the bar when it fits, scrolls from the top when not. */}
+        <div className="flex min-h-full flex-col *:mx-auto *:mt-auto *:mb-0 landscape:*:mx-0">{children}</div>
       </div>
-      <div className="flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-[max(1.875rem,env(safe-area-inset-bottom))] sm:short:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {notice}
-        <div className={BAR}>{bar}</div>
+      <div className={`${EDGES} ${FOOT}`}>
+        <div className={`flex flex-col gap-2.5 short:gap-2 ${COLUMN}`}>
+          {notice}
+          <div className="flex flex-wrap items-center gap-2.5 short:gap-2">{bar}</div>
+        </div>
       </div>
     </section>
   );

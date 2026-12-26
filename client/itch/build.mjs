@@ -85,7 +85,7 @@ const tailwind = require("@tailwindcss/postcss");
 const cssFile = path.join(client, "app/globals.css");
 const css = (await postcss([tailwind({ base: client, optimize: true })])
   .process(readFileSync(cssFile, "utf8"), { from: cssFile })).css;
-const fonts = [["Geist", "--font-geist-sans"], ["InterTight", "--font-display"], ["GeistMono", "--font-geist-mono"]];
+const fonts = [["Geist", "--font-geist-sans"], ["InterTight", "--font-display"], ["GeistMono", "--font-geist-mono"], ["ChangaOne", "--font-game"]];
 const fontCss = fonts.map(([name]) =>
   `@font-face{font-family:${name};font-weight:100 900;font-display:swap;src:url(${dataUri(path.join(client, `app/fonts/${name}.woff2`))}) format("woff2")}`).join("")
   + `body{${fonts.map(([name, variable]) => `${variable}:${name},Arial,sans-serif`).join(";")}}`;

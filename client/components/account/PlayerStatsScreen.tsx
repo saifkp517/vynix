@@ -58,10 +58,10 @@ export function PlayerStatsScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
         guest ? (
           <>
             <Button variant="secondary" onClick={onPlay}>Back</Button>
-            <Button onClick={onLogIn} data-opens="account" className="flex-1 sm:w-72 sm:flex-none">Log in</Button>
+            <Button onClick={onLogIn} data-opens="account" className="flex-1">Log in</Button>
           </>
         ) : (
-          <Button onClick={onPlay} className="flex-1 sm:w-72 sm:flex-none">Play</Button>
+          <Button onClick={onPlay} className="flex-1">Play</Button>
         )
       }
     >
@@ -83,8 +83,8 @@ export function PlayerStatsScreen({ onPlay, onLogIn }: { onPlay: () => void; onL
 
 function Message({ children }: { children: React.ReactNode }) {
   return (
-    <Panel className="m-auto px-8 py-6">
-      <div className="flex flex-col items-center gap-3 text-center">{children}</div>
+    <Panel title="Your stats" className="w-full max-w-md p-5 landscape:max-w-sm short:p-3">
+      <div className="flex flex-col items-start gap-3 text-moon-haze">{children}</div>
     </Panel>
   );
 }
@@ -100,7 +100,7 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
   ] as const;
 
   return (
-    <div className="m-auto flex w-full max-w-4xl flex-col gap-3 short:gap-2">
+    <div className="flex w-full max-w-3xl flex-col gap-3 short:gap-2">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 short:gap-2">
         {tiles.map(([label, value]) => (
           <div key={label} className={`rounded-moon border border-moon-line bg-moon-raised/95 flex flex-col-reverse px-4 py-3 short:py-1.5`}>

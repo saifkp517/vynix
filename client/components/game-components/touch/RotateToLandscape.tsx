@@ -17,8 +17,8 @@ const RotateToLandscape: React.FC = () => {
   if (!portrait) return null;
 
   return (
-    <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center gap-4 bg-black text-white">
-      <RotateCw size={48} className="text-emerald-400" />
+    <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center gap-4 bg-moon-night font-sans text-moon-white">
+      <RotateCw size={48} className="text-moon-ember" />
       <p className="text-lg font-medium">Rotate your device to landscape</p>
     </div>
   );

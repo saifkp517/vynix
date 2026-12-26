@@ -1,0 +1,85 @@
+/*
+ * The menu's backdrop: a clearing in the arena, rendered by the game itself, with
+ * a pool of orb light where the ball stands. Whatever stands in the scene is
+ * placed in the picture's own coordinates, so it stays on its spot however
+ * the picture is cropped. Two pictures: wide, and tall for a phone held upright.
+ */
+.scene {
+  --h: max(100svh, 56.25vw);
+  /* The ball's centre in the picture, and its radius, as rendered. */
+  --ball-x: 65.4%;
+  --ball-y: 75.6%;
+  --r: calc(var(--h) * 0.1428);
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: calc(var(--h) * 16 / 9);
+  height: var(--h);
+  transform: translateX(-50%);
+}
+.scene-tall {
+  display: none;
+}
+@media (max-aspect-ratio: 1/1) {
+  .scene {
+    --h: max(100svh, 177.78vw);
+    --ball-x: 50%;
+    /* A little smaller and further back than the pool was rendered for: clear of the buttons. */
+    --ball-y: 58%;
+    --r: calc(var(--h) * 0.093);
+    width: calc(var(--h) * 9 / 16);
+  }
+  .scene-tall {
+    display: block;
+  }
+  .scene-wide {
+    display: none;
+  }
+}
+
+@media (max-aspect-ratio: 1/1) and (max-height: 640px) {
+  .scene {
+    --ball-y: 51%;
+    --r: calc(var(--h) * 0.075);
+  }
+}
+
+/* The orb's light on the ground, breathing; it flares up while looking for a match. */
+.scene-light {
+  position: absolute;
+  left: var(--ball-x);
+  top: calc(var(--ball-y) + var(--r) * 0.95);
+  width: calc(var(--r) * 9);
+  height: calc(var(--r) * 2.6);
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgb(255 176 46 / 0.5), rgb(255 150 30 / 0.16) 55%, transparent);
+  mix-blend-mode: screen;
+  opacity: 0.35;
+  animation: scene-breathe 5s ease-in-out infinite;
+}
+.scene-light[data-lit="true"] {
+  animation-duration: 1.3s;
+  --bright: 1;
+}
+.scene-shadow {
+  position: absolute;
+  left: var(--ball-x);
+  top: calc(var(--ball-y) + var(--r) * 0.96);
+  width: calc(var(--r) * 2.3);
+  height: calc(var(--r) * 0.42);
+  transform: translate(-50%, -50%);
+  background: radial-gradient(closest-side, rgb(8 10 4 / 0.85), rgb(8 10 4 / 0.45) 55%, transparent);
+}
+@keyframes scene-breathe {
+  50% {
+    opacity: var(--bright, 0.7);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scene-light {
+    animation: none;
+  }
+  .scene-light[data-lit="true"] {
+    opacity: 0.9;
+  }
+}

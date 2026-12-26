@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AccountScreen, type AccountMode } from "@/components/account/AccountScreen";
 import { PlayerStatsScreen } from "@/components/account/PlayerStatsScreen";
+import { CharacterStage } from "@/components/lobby/CharacterStage";
 import { FriendsScreen } from "@/components/lobby/FriendsScreen";
 import { HomeScreen } from "@/components/lobby/HomeScreen";
 import { LeaderboardScreen } from "@/components/lobby/LeaderboardScreen";
@@ -190,6 +191,8 @@ export default function Menu() {
   return (
     <Frame
       screenKey={view}
+      lit={isMatchmaking}
+      standing={<CharacterStage />}
       header={
         <>
           <Identity disabled={isMatchmaking || inRoom} onHome={goHome} onLogIn={() => openAccount("login")} />
@@ -197,12 +200,11 @@ export default function Menu() {
             current={view}
             requests={friendRequests}
             // In a room there is only the room; while searching, nothing that leads out of the search.
-            disabled={{ friends: inRoom || isMatchmaking, stats: inRoom, tutorial: inRoom || isMatchmaking, settings: inRoom }}
+            disabled={{ friends: inRoom || isMatchmaking, stats: inRoom, settings: inRoom }}
             onOpen={(next) => {
               if (next === "friends" && !account) openAccount("signup");
               else setScreen(screen === next ? "home" : next);
             }}
-            onTutorial={enterFullscreenOnTouch}
           />
         </>
       }
