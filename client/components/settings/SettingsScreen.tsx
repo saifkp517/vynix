@@ -33,7 +33,7 @@ const ON_OFF = [
   { value: 1, label: "On" },
 ] as const;
 
-const TAB = "min-h-11 flex-1 cursor-pointer rounded-[4px] text-sm text-moon-mute moon-focus hover:text-moon-white data-[state=active]:bg-moon-white/10 data-[state=active]:font-medium data-[state=active]:text-moon-white";
+const TAB = "min-h-11 flex-1 cursor-pointer rounded-[4px] font-game text-base text-moon-mute moon-focus hover:text-moon-white data-[state=active]:moon-ember-tint data-[state=active]:text-moon-ember";
 
 export function SettingsScreen({ onDone }: { onDone: () => void }) {
   // Sideways the tabs go down the side, to spare height: up and down arrows then.
@@ -47,9 +47,9 @@ export function SettingsScreen({ onDone }: { onDone: () => void }) {
         <Button onClick={onDone} className="flex-1">Done</Button>
       }
     >
-      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className="w-full max-w-xl rounded-moon border border-moon-line bg-moon-raised/95 p-5 short:flex short:max-w-3xl short:gap-3 short:p-2">
+      <Tabs.Root defaultValue="graphics" orientation={sideways ? "vertical" : "horizontal"} className="w-full max-w-xl rounded-moon bg-moon-raised/95 p-5 short:flex short:max-w-3xl short:gap-3 short:p-2">
         <h2 className="mb-3 font-game text-lg leading-tight short:hidden">Settings</h2>
-        <Tabs.List aria-label="Settings" className="flex gap-0.5 rounded-moon border border-moon-slate bg-moon-night/70 p-0.5 short:w-24 short:shrink-0 short:flex-col short:self-start">
+        <Tabs.List aria-label="Settings" className="flex gap-0.5 rounded-moon bg-moon-well/85 p-1 short:w-24 short:shrink-0 short:flex-col short:self-start">
           <Tabs.Trigger value="graphics" className={TAB}>Graphics</Tabs.Trigger>
           <Tabs.Trigger value="controls" className={TAB}>Controls</Tabs.Trigger>
         </Tabs.List>
@@ -111,10 +111,10 @@ function Graphics() {
           aria-valuemax={Math.round(getDistanceScale(MAX_GRAPHICS_LEVEL) * 100)}
           aria-valuenow={Math.round(getDistanceScale(level) * 100)}
           aria-valuetext={distance}
-          className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-moon-slate/40"
+          className="h-1 min-w-0 flex-1 overflow-hidden rounded-[2px] bg-moon-slate/40"
         >
           <div
-            className="h-full rounded-full bg-moon-mute transition-[width]"
+            className="h-full rounded-[2px] bg-moon-ember transition-[width]"
             style={{ width: `${(getDistanceScale(level) / getDistanceScale(MAX_GRAPHICS_LEVEL)) * 100}%` }}
           />
         </div>

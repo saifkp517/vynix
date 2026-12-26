@@ -71,13 +71,13 @@ export function HomeScreen({
         {returnHint}
         {showOffer && !searching && (
           // One row on an upright phone, to leave the ball in view.
-          <section aria-label="Tutorial" className="relative rounded-moon border border-moon-ember bg-moon-night/85 p-4 short:p-2.5 portrait:max-sm:flex portrait:max-sm:items-center portrait:max-sm:gap-3 portrait:max-sm:py-2 portrait:max-sm:pr-12">
+          <section aria-label="Tutorial" className="relative rounded-moon bg-moon-night/90 moon-ember-tint p-4 short:p-2.5 portrait:max-sm:flex portrait:max-sm:items-center portrait:max-sm:gap-3 portrait:max-sm:py-2 portrait:max-sm:pr-12">
             <h2 className="pr-9 font-game text-xl leading-tight short:text-lg portrait:max-sm:shrink-0 portrait:max-sm:pr-0 portrait:max-sm:text-lg">New here?</h2>
             <p className="mt-1 pr-9 text-sm text-moon-haze short:mt-0 short:text-xs portrait:max-sm:sr-only">Learn to move, shoot, shield and slam first.</p>
             <Button
               variant="secondary"
               onClick={playTutorial}
-              className="mt-3 w-full border-moon-ember font-game text-lg text-moon-ember enabled:hover:border-moon-ember enabled:hover:bg-moon-ember/15 short:mt-1.5 portrait:max-sm:mt-0 portrait:max-sm:min-w-0 portrait:max-sm:flex-1 portrait:max-sm:px-2 portrait:max-sm:whitespace-nowrap"
+              className="mt-3 w-full text-lg text-moon-ember short:mt-1.5 portrait:max-sm:mt-0 portrait:max-sm:min-w-0 portrait:max-sm:flex-1 portrait:max-sm:px-2 portrait:max-sm:whitespace-nowrap"
             >
               <GraduationCap aria-hidden strokeWidth={1.75} className="size-5 shrink-0 max-[359px]:hidden" />
               Play tutorial

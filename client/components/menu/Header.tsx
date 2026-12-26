@@ -3,7 +3,7 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { BarChart3, ChevronDown, LogOut, Pencil, Settings, Users } from "lucide-react";
 
-import { IconButton } from "@/components/ui";
+import { IconButton, Orb } from "@/components/ui";
 import { useAccountStore } from "@/hooks/useAccountStore";
 import { usePlayerStore } from "@/hooks/usePlayerStore";
 import { Logo } from "./Frame";
@@ -25,12 +25,7 @@ export function Identity({ disabled, onHome, onLogIn }: { disabled: boolean; onH
 function OrbBadge({ name }: { name: string }) {
   return (
     <span aria-hidden className="relative flex size-11 shrink-0 items-center justify-center">
-      <svg viewBox="0 0 44 44" className="absolute inset-0 size-full">
-        <path d="M14 3h16l11 11-19 8z" fill="#ffdc8a" />
-        <path d="M14 3 3 14v16l19-8z" fill="#ffcb5c" />
-        <path d="M41 14v16L30 41l-8-19z" fill="#ffb930" />
-        <path d="M3 30l11 11h16l-8-19z" fill="#f29417" />
-      </svg>
+      <Orb className="absolute inset-0 size-full" />
       <span className="relative font-game text-xl leading-none text-moon-night">{name.trim().charAt(0).toUpperCase() || "?"}</span>
     </span>
   );
@@ -46,7 +41,7 @@ function Account({ name, disabled }: { name: string; disabled: boolean }) {
         <ChevronDown aria-hidden strokeWidth={2} className="size-4 shrink-0 text-moon-haze transition-transform group-data-[state=open]:rotate-180" />
       </Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align="start" sideOffset={4} className="z-50 min-w-40 rounded-moon border border-moon-line bg-moon-raised p-1 font-sans text-moon-white">
+        <Menu.Content align="start" sideOffset={4} className="z-50 min-w-40 rounded-moon bg-moon-raised p-1 font-sans text-moon-white">
           <Menu.Item
             onSelect={() => void logout()}
             className="flex min-h-11 cursor-pointer items-center gap-2 rounded-moon px-3 text-sm outline-none data-[highlighted]:bg-moon-white/10"
@@ -69,7 +64,7 @@ function Guest({ disabled, onLogIn }: { disabled: boolean; onLogIn: () => void }
     <div className="flex items-center gap-2.5">
       <OrbBadge name={username} />
       <div>
-        <label className="group flex cursor-text items-center gap-1.5 border-b border-moon-slate/70 focus-within:border-moon-ember hover:border-moon-white focus-within:hover:border-moon-ember">
+        <label className="group flex cursor-text items-center gap-1.5 border-b-2 border-moon-white/20 focus-within:border-moon-ember hover:border-moon-white focus-within:hover:border-moon-ember">
           <span className="sr-only">Callsign</span>
           <input
             value={username}

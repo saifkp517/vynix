@@ -54,13 +54,13 @@ export function Dialog({ open, onClose, title, children, actions, className }: D
         if (pressedOutside.current && e.target === e.currentTarget) onClose();
       }}
       className={cn(
-        "m-auto max-h-[calc(100dvh-2rem)] w-[min(24rem,calc(100vw-2rem))] animate-moon-in rounded-moon border border-moon-slate bg-moon-night p-0 font-sans text-moon-white moon-scroll backdrop:bg-black/70 motion-reduce:animate-none",
+        "m-auto max-h-[calc(100dvh-2rem)] w-[min(24rem,calc(100vw-2rem))] animate-moon-in rounded-moon border-0 bg-moon-raised p-0 font-sans text-moon-white moon-scroll backdrop:bg-black/70 motion-reduce:animate-none",
         className,
       )}
     >
       <div className="p-4">
         <header className="flex items-center justify-between gap-3">
-          <h2 id={titleId} className="text-base font-medium">
+          <h2 id={titleId} className="font-game text-xl leading-tight">
             {title}
           </h2>
           <button type="button" aria-label="Close" onClick={onClose} className="-mr-2 flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-moon text-moon-mute moon-focus hover:text-moon-white">

@@ -106,7 +106,7 @@ const SWATCHES = [
   ["#0a0c10", "bg-moon-night"],
   ["#e2e8f0", "bg-moon-white"],
   ["#64748b", "bg-moon-slate"],
-  ["#2fa37c", "bg-moon-green"],
+  ["#ffb930", "bg-moon-ember"],
   ["#94a3b8", "bg-moon-mute"],
   ["#d4777b", "bg-moon-red"],
 ] as const;
@@ -186,7 +186,7 @@ export function Gallery() {
           <ul className="grid grid-cols-6 gap-2 lg:grid-cols-4 lg:gap-3">
             {SWATCHES.map(([hex, bg]) => (
               <li key={hex} className="text-[11px] text-moon-mute tabular-nums">
-                <span className={`mb-1 block aspect-square rounded-moon border border-moon-line ${bg}`} />
+                <span className={`mb-1 block aspect-square rounded-moon ${bg}`} />
                 {hex}
               </li>
             ))}
@@ -245,7 +245,7 @@ export function Gallery() {
           <Scoreboard caption="Daily leaderboard" players={PLAYERS.slice(0, 5).map(({ id, name, score, isYou }) => ({ id, name, score, isYou }))} />
         </Piece>
         <Piece title="Results with standings">
-          <MatchResults title="Your team won" placing={{ rank: 3, of: 8 }} top={PLAYERS} standings={{ players: PLAYERS }} onPlayAgain={noop} onExit={noop} className="max-h-128 border border-moon-line" />
+          <MatchResults title="Your team won" placing={{ rank: 3, of: 8 }} top={PLAYERS} standings={{ players: PLAYERS }} onPlayAgain={noop} onExit={noop} className="max-h-128" />
         </Piece>
 
         <Piece title="Settings controls">

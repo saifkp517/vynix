@@ -5,8 +5,8 @@ import { DeathNotice, Notice } from '@/components/ui';
 import { useGameInfoStore, type LifeResult } from '@/hooks/useGameInfoStore';
 
 function resultOf({ score, best, record }: LifeResult) {
-  if (record) return <span className="text-moon-green">New all-time best!</span>;
-  if (score > 0 && score >= best) return <span className="text-moon-green">Your best this visit</span>;
+  if (record) return <span className="font-medium text-moon-ember">New all-time best!</span>;
+  if (score > 0 && score >= best) return <span className="font-medium text-moon-ember">Your best this visit</span>;
   return <>Best {best}</>;
 }
 

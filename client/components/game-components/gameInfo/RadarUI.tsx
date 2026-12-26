@@ -166,7 +166,7 @@ export const RadarUI: React.FC<RadarUIProps> = ({
 
 
   const colorOf = (playerId: string): string | undefined => {
-    if (playerId === kingId) return 'var(--color-moon-green)';
+    if (playerId === kingId) return 'var(--color-moon-ember)';
     const team = roster.find((p) => p.playerId === playerId)?.team;
     return myTeam && team ? TEAM_COLOR[team] : 'var(--color-moon-white)';
   };
@@ -188,7 +188,8 @@ export const RadarUI: React.FC<RadarUIProps> = ({
           return (
             <span
               key={playerId}
-              className={`absolute rounded-full ${playerId === kingId ? 'z-10' : ''}`}
+              // The king is a cut stone, not a dot: amber alone is too close to the orange team.
+              className={`absolute ${playerId === kingId ? 'z-10 scale-125 rotate-45 rounded-[1px] outline outline-moon-night' : 'rounded-full'}`}
               style={{
                 width: size,
                 height: size,

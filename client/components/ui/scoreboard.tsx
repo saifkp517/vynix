@@ -5,7 +5,7 @@
 import { useId, type ReactNode } from "react";
 import { Crown, Skull, X } from "lucide-react";
 
-import { cn, LINE } from "./base";
+import { BOLD, cn, LINE } from "./base";
 import { Button } from "./menu";
 
 export interface ScoreboardPlayer {
@@ -52,8 +52,7 @@ const STATS = [
   { key: "deaths", short: "D", long: "Deaths", show: "hidden @min-[15rem]:table-cell" },
 ] as const;
 
-const CELL = "border-y border-transparent border-b-moon-line px-1 py-[7px]";
-const YOU = "border-y-moon-slate! bg-moon-white/5 first:rounded-l-moon first:border-l first:border-l-moon-slate last:rounded-r-moon last:border-r last:border-r-moon-slate";
+const CELL = "px-1 py-2 first:rounded-l-moon last:rounded-r-moon";
 
 export function Scoreboard({ players, teams, caption = "Scoreboard", className }: ScoreboardProps) {
   const stats = STATS.filter((s) => players.some((p) => p[s.key] !== undefined));
@@ -64,11 +63,10 @@ export function Scoreboard({ players, teams, caption = "Scoreboard", className }
   const row = (p: ScoreboardPlayer, i: number) => {
     const rank = p.rank ?? i + 1;
     const first = rank === 1;
-    const cell = cn(CELL, p.isYou && YOU);
+    const cell = cn(CELL, p.isYou ? "bg-moon-ember/15" : i % 2 === 0 && "bg-moon-white/4");
     return (
-      // The row above yours gives up its divider to your outline.
-      <tr key={p.id} data-you={p.isYou || undefined} className="[&:has(+[data-you])>*]:border-b-transparent">
-        <td className={cn(cell, "pl-2", first ? "text-moon-green" : "text-moon-mute")}>{rank}.</td>
+      <tr key={p.id}>
+        <td className={cn(cell, "pl-2", first ? "text-moon-ember" : "text-moon-mute")}>{rank}.</td>
         <th scope="row" className={cn(cell, "text-left font-normal")}>
           <span className={cn("flex min-w-0 items-center gap-1.5", p.isDead && "text-moon-mute")}>
             <span className="truncate" title={p.name}>
@@ -77,12 +75,12 @@ export function Scoreboard({ players, teams, caption = "Scoreboard", className }
             {/* In a narrow table the outline says it, and the name gets the room. */}
             {p.isYou && <span className="sr-only shrink-0 text-moon-mute @min-[17rem]:not-sr-only">(You)</span>}
             {p.isKing && (
-              <span className="shrink-0 text-moon-green">
-                <Crown {...LINE} className="size-3.5" />
+              <span className="shrink-0 text-moon-ember">
+                <Crown {...BOLD} className="size-3.5" />
                 <span className="sr-only">King</span>
               </span>
             )}
-            {p.level !== undefined && p.level > 1 && <span className="shrink-0 text-xs text-moon-mute">Lv {p.level}</span>}
+            {p.level !== undefined && p.level > 1 && <span className="shrink-0 text-[13px] text-moon-mute">Lv {p.level}</span>}
             {p.isDead && (
               <span className="shrink-0">
                 <Skull {...LINE} className="size-3.5" />
@@ -96,18 +94,18 @@ export function Scoreboard({ players, teams, caption = "Scoreboard", className }
             {p[s.key] ?? 0}
           </td>
         ))}
-        <td className={cn(cell, "pr-2 text-right", first && "text-moon-green")}>{p.score}</td>
+        <td className={cn(cell, "pr-2 text-right", first && "text-moon-ember")}>{p.score}</td>
       </tr>
     );
   };
 
   return (
-    <div className={cn("@container w-full min-w-0 font-sans text-[13px] text-moon-white tabular-nums moon-shadow", className)}>
+    <div className={cn("@container w-full min-w-0 font-game text-[15px] leading-tight [word-spacing:0.15em] text-moon-white tabular-nums moon-shadow", className)}>
       <table className="w-full table-fixed border-separate border-spacing-0">
         <caption className="sr-only">{caption}</caption>
-        <thead className="text-left text-xs text-moon-mute">
+        <thead className="text-left text-[13px] text-moon-mute">
           <tr>
-            <th scope="col" className={cn(CELL, "w-10 pl-2 font-normal")}>
+            <th scope="col" className={cn(CELL, "w-12 pl-2 font-normal")}>
               Rank
             </th>
             <th scope="col" className={cn(CELL, "font-normal")}>
@@ -129,15 +127,15 @@ export function Scoreboard({ players, teams, caption = "Scoreboard", className }
           <tbody key={team?.id ?? "all"}>
             {team && (
               // One cell per column (no colSpan), so hidden columns stay hidden.
-              <tr className="font-medium">
-                <th scope="rowgroup" colSpan={2} className={cn(CELL, "pt-3 pl-2 text-left font-medium")} style={{ color: team.color }}>
+              <tr>
+                <th scope="rowgroup" colSpan={2} className={cn(CELL, "pt-3 pl-2 text-left text-lg leading-tight font-normal")} style={{ color: team.color }}>
                   {team.name}
-                  {team.isYours && <span className="ml-2 text-xs font-normal text-moon-mute">Your team</span>}
+                  {team.isYours && <span className="ml-2 text-sm text-moon-mute">Your team</span>}
                 </th>
                 {stats.map((s) => (
                   <td key={s.key} className={cn(CELL, s.show)} />
                 ))}
-                <td className={cn(CELL, "pt-3 pr-2 text-right")} style={{ color: team.color }}>
+                <td className={cn(CELL, "pt-3 pr-2 text-right text-lg leading-tight font-normal")} style={{ color: team.color }}>
                   {team.score}
                 </td>
               </tr>
@@ -165,11 +163,11 @@ export interface ScoreboardPanelProps {
 export function ScoreboardPanel({ title = "Scoreboard", count, onClose, children, className }: ScoreboardPanelProps) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className={cn("flex max-h-full w-full max-w-md flex-col rounded-moon bg-moon-night/80 p-3 font-sans text-moon-white", className)}>
+    <section aria-labelledby={titleId} className={cn("flex max-h-full w-full max-w-md flex-col rounded-moon bg-moon-raised/90 p-3 font-game text-moon-white", className)}>
       <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 pl-2">
-        <h2 id={titleId} className="truncate text-sm font-medium">
+        <h2 id={titleId} className="truncate font-game text-xl leading-tight">
           {title}
-          {count !== undefined && <span className="ml-2 font-normal text-moon-mute tabular-nums">{count}</span>}
+          {count !== undefined && <span className="ml-2 text-base text-moon-mute tabular-nums">{count}</span>}
         </h2>
         {onClose && (
           <button type="button" aria-label={`Close ${title.toLowerCase()}`} onClick={onClose} className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-moon text-moon-mute moon-focus hover:text-moon-white">
@@ -215,13 +213,13 @@ function ordinal(n: number): string {
 export function MatchResults({ title = "Match over", placing, top, standings, onPlayAgain, onExit, className }: MatchResultsProps) {
   const titleId = useId();
   return (
-    <section aria-labelledby={titleId} className={cn("flex max-h-full w-full max-w-md animate-moon-in flex-col gap-3 rounded-moon bg-moon-night/85 p-4 font-sans text-moon-white tabular-nums motion-reduce:animate-none", className)}>
+    <section aria-labelledby={titleId} className={cn("flex max-h-full w-full max-w-md animate-moon-in flex-col gap-3 rounded-moon bg-moon-raised/95 p-4 font-game text-moon-white tabular-nums motion-reduce:animate-none", className)}>
       <header>
-        <h2 id={titleId} className="text-xl font-medium">
+        <h2 id={titleId} className="font-game text-2xl leading-tight">
           {title}
         </h2>
         {placing && (
-          <p className="text-[13px] text-moon-mute">
+          <p className="text-sm text-moon-mute">
             You placed {ordinal(placing.rank)} of {placing.of}
           </p>
         )}
@@ -230,7 +228,7 @@ export function MatchResults({ title = "Match over", placing, top, standings, on
         {top.slice(0, 3).map((p, i) => {
           const rank = p.rank ?? i + 1;
           return (
-            <li key={p.id} className={cn("grid grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-2 border-b border-moon-line py-2", rank === 1 && "text-moon-green")}>
+            <li key={p.id} className={cn("grid grid-cols-[5rem_minmax(0,1fr)_auto] items-center gap-2 rounded-moon px-2 py-2 odd:bg-moon-white/4", rank === 1 && "text-moon-ember")}>
               <span className={rank === 1 ? undefined : "text-moon-mute"}>{ordinal(rank)} place</span>
               <span className="truncate">
                 {p.name}

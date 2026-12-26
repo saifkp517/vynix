@@ -33,7 +33,7 @@ export function BestToday({ mode, onOpen }: { mode: "ffa" | "teams"; onOpen: () 
         {first ? (
           <span className="flex gap-1">
             <span className="truncate">Best today: {first.name}</span>
-            <span className="shrink-0 text-moon-green tabular-nums">{first.score}</span>
+            <span className="shrink-0 font-game text-moon-ember tabular-nums">{first.score}</span>
           </span>
         ) : (
           "Today’s leaderboard"

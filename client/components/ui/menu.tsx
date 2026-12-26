@@ -20,13 +20,12 @@ export function Button({ variant = "primary", size = "md", type = "button", clas
     <button
       type={type}
       className={cn(
-        "inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-moon leading-none transition-[background-color,border-color] moon-focus",
+        "inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-moon leading-none moon-focus",
         size === "sm" ? "px-3" : "px-5",
         size === "lg" && "h-16 short:h-14",
         variant === "primary"
           ? cn("moon-ember-button font-game text-moon-night", size === "lg" ? "text-[1.75rem] short:text-2xl" : size === "md" ? "text-lg" : "text-sm")
-          : cn("border font-sans font-medium", size === "lg" ? "text-base" : size === "md" ? "text-sm" : "text-xs"),
-        variant === "secondary" && "border-moon-slate bg-moon-night/70 text-moon-white enabled:hover:border-moon-white enabled:hover:bg-moon-raised",
+          : cn("moon-stone font-game text-moon-white", size === "lg" ? "text-xl" : size === "md" ? "text-base" : "text-sm"),
         DISABLED,
         className,
       )}
@@ -62,7 +61,7 @@ export function IconButton({ label, icon: Icon, caption, count = 0, quiet = fals
           "relative flex size-11 items-center justify-center rounded-moon",
           quiet
             ? "moon-icon-shadow group-enabled:group-hover:bg-moon-white/10 group-aria-[current=page]:text-moon-ember"
-            : "border border-moon-slate bg-moon-night/70 group-enabled:group-hover:border-moon-white group-aria-[current=page]:border-moon-white group-aria-[current=page]:bg-moon-white/10",
+            : "moon-stone group-enabled:group-hover:brightness-120 group-aria-[current=page]:text-moon-ember",
         )}
       >
         <Icon {...LINE} className="size-5" />
@@ -100,8 +99,8 @@ export function Toggle({ label, checked, onChange, hideLabel, disabled, classNam
       className={cn("inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-between gap-3 rounded-moon font-sans text-sm text-moon-white moon-shadow moon-focus", DISABLED, className)}
     >
       <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
-      <span aria-hidden className={cn("flex h-5 w-9 shrink-0 items-center rounded-full border p-0.5", checked ? "border-moon-white bg-moon-white" : "border-moon-slate bg-moon-night/70")}>
-        <span className={cn("size-3.5 rounded-full transition-transform motion-reduce:transition-none", checked ? "translate-x-4 bg-moon-night" : "bg-moon-slate")} />
+      <span aria-hidden className={cn("flex h-5 w-9 shrink-0 items-center rounded-moon p-1", checked ? "bg-moon-ember" : "bg-moon-slate/50")}>
+        <span className={cn("size-3 rounded-[2px] transition-transform motion-reduce:transition-none", checked ? "translate-x-4 bg-moon-night" : "bg-moon-white")} />
       </span>
     </button>
   );
@@ -132,11 +131,11 @@ export function SegmentedControl<T extends string | number>({ label, options, va
   return (
     <fieldset disabled={disabled} className={cn("min-w-0 font-sans disabled:opacity-40", className)}>
       <legend className={hideLabel ? "sr-only" : "mb-1.5 text-xs text-moon-mute moon-shadow"}>{label}</legend>
-      <div className="flex gap-0.5 rounded-moon border border-moon-slate bg-moon-night/70 p-0.5">
+      <div className="flex gap-0.5 rounded-moon bg-moon-well/85 p-1">
         {options.map((o) => (
           <label
             key={o.value}
-            className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-center text-[13px] text-moon-mute hover:text-moon-white has-checked:bg-moon-white/10 has-checked:font-medium has-checked:text-moon-white has-disabled:cursor-not-allowed has-disabled:opacity-40 has-focus-visible:outline-2 has-focus-visible:outline-moon-white"
+            className="flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[4px] px-2 text-center font-game text-[15px] leading-tight text-moon-mute hover:text-moon-white has-checked:moon-ember-tint has-checked:text-moon-ember has-disabled:cursor-not-allowed has-disabled:opacity-40 has-focus-visible:outline-2 has-focus-visible:outline-moon-white"
           >
             <input type="radio" name={name ?? id} checked={value === o.value} disabled={o.disabled} onChange={() => onChange(o.value)} className="sr-only" />
             {o.label}
@@ -167,12 +166,12 @@ export function Slider({ label, value, min, max, step = 1, onChange, format = St
     <div className={cn("w-full font-sans text-moon-white moon-shadow", disabled && "opacity-40", className)}>
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <label htmlFor={id}>{label}</label>
-        <span className="text-moon-mute tabular-nums">{format(value)}</span>
+        <span className="font-game text-base leading-none text-moon-ember tabular-nums">{format(value)}</span>
       </div>
       <div className="relative flex h-11 items-center">
-        <span aria-hidden className="absolute inset-x-0 h-0.5 rounded-full bg-moon-slate" />
+        <span aria-hidden className="absolute inset-x-0 h-1 rounded-[2px] bg-moon-slate/60" />
         {/* Ends under the middle of the 16px thumb. */}
-        <span aria-hidden className="absolute left-0 h-0.5 rounded-full bg-moon-white" style={{ width: `calc(8px + (100% - 16px) * ${share})` }} />
+        <span aria-hidden className="absolute left-0 h-1 rounded-[2px] bg-moon-ember" style={{ width: `calc(8px + (100% - 16px) * ${share})` }} />
         <input
           id={id}
           type="range"
@@ -212,8 +211,8 @@ export function TextField({ label, hideLabel, error, id, className, ...props }: 
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
         className={cn(
-          "min-h-11 w-full min-w-0 rounded-moon border bg-moon-night/70 px-3 text-base text-moon-white placeholder:text-moon-mute moon-focus sm:text-sm",
-          error ? "border-moon-white" : "border-moon-slate",
+          "min-h-11 w-full min-w-0 rounded-moon bg-moon-well/85 px-3 text-base text-moon-white placeholder:text-moon-mute moon-focus sm:text-sm",
+          error && "outline-2 outline-moon-white",
           DISABLED,
         )}
         {...props}
@@ -238,7 +237,7 @@ export interface PanelProps {
 
 export function Panel({ title, actions, children, className }: PanelProps) {
   return (
-    <section className={cn("min-w-0 rounded-moon border border-moon-line bg-moon-raised/95 px-3 py-2.5 font-sans text-sm text-moon-white", className)}>
+    <section className={cn("min-w-0 rounded-moon bg-moon-raised/95 px-3 py-2.5 font-sans text-sm text-moon-white", className)}>
       {(title || actions) && (
         <header className="flex items-center justify-between gap-3">
           <h2 className="truncate font-game text-lg leading-tight">{title}</h2>
@@ -251,7 +250,7 @@ export function Panel({ title, actions, children, className }: PanelProps) {
 }
 
 export function Divider({ className }: { className?: string }) {
-  return <hr className={cn("w-full border-0 border-t border-moon-line", className)} />;
+  return <hr className={cn("w-full h-0.5 border-0 bg-moon-white/8", className)} />;
 }
 
 export interface PlayerBadgeProps {
@@ -264,7 +263,7 @@ export interface PlayerBadgeProps {
 export function PlayerBadge({ name, detail, className }: PlayerBadgeProps) {
   return (
     <div className={cn("flex min-w-0 items-center gap-2.5 font-sans text-moon-white moon-shadow", className)}>
-      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full border border-moon-slate bg-moon-night/70 text-[13px] font-medium">
+      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-moon moon-stone text-[13px] font-medium">
         {name.trim().charAt(0).toUpperCase()}
       </span>
       <span className="min-w-0">
@@ -294,14 +293,14 @@ export function ListRow({ name, status, online, isYou, empty, children, classNam
   return (
     <li
       className={cn(
-        "flex min-h-13 min-w-0 items-center gap-2.5 border px-2 py-1 font-sans text-moon-white",
-        isYou ? "rounded-moon border-moon-slate bg-moon-white/5" : "border-transparent border-b-moon-line last:border-b-transparent",
+        "flex min-h-13 min-w-0 items-center gap-2.5 rounded-moon px-2 py-1 font-sans text-moon-white",
+        isYou ? "bg-moon-ember/15" : "odd:bg-moon-white/4",
         className,
       )}
     >
       {online !== undefined && (
         <span className="shrink-0">
-          <span aria-hidden className={cn("block size-2 rounded-full border", online ? "border-moon-white bg-moon-white" : "border-moon-slate")} />
+          <span aria-hidden className={cn("block size-2.5 rotate-45 rounded-[1px]", online ? "bg-moon-ember" : "bg-moon-slate/60")} />
           <span className="sr-only">{online ? "Online" : "Offline"}</span>
         </span>
       )}
@@ -347,7 +346,7 @@ export function Notice({ tone = "info", children, className }: NoticeProps) {
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
-      className={cn("flex w-fit max-w-full items-start gap-2 rounded-moon border bg-moon-night/80 px-3 py-2 font-sans text-[13px] text-moon-white", tone === "error" ? "border-moon-white" : "border-moon-line", className)}
+      className={cn("flex w-fit max-w-full items-start gap-2 rounded-moon bg-moon-night/85 px-3 py-2 font-sans text-[13px] text-moon-white", tone === "error" && "font-medium", className)}
     >
       <Icon {...LINE} className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0">{children}</div>

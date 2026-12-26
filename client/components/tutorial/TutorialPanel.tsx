@@ -25,7 +25,7 @@ export function GoalPanel({ snapshot, isTouch, onSkip, onExit }: {
       aria-label="Tutorial goals"
       aria-live="polite"
       // Above the touch controls; only its buttons take touches, so the stick works underneath.
-      className="pointer-events-none fixed z-40 w-[min(20rem,36vw)] rounded-moon border border-moon-line bg-moon-night/80 p-4 font-sans text-[13px] leading-snug text-moon-white short:p-2.5 short:text-xs"
+      className="pointer-events-none fixed z-40 w-[min(20rem,36vw)] rounded-moon bg-moon-night/80 p-4 font-sans text-[13px] leading-snug text-moon-white short:p-2.5 short:text-xs"
       style={{
         top: 'calc(env(safe-area-inset-top) + 0.5rem)',
         // Touch screens keep their fullscreen button down the left edge.
@@ -45,7 +45,7 @@ export function GoalPanel({ snapshot, isTouch, onSkip, onExit }: {
           const met = o.have >= o.need;
           return (
             <li key={o.key} className={`flex items-center gap-2 ${met ? 'text-moon-mute' : ''}`}>
-              <span className={`flex size-4 shrink-0 items-center justify-center rounded-[3px] border ${met ? 'border-moon-ember bg-moon-ember text-moon-night' : 'border-moon-slate'}`}>
+              <span className={`flex size-4 shrink-0 items-center justify-center rounded-[3px] ${met ? 'bg-moon-ember text-moon-night' : 'bg-moon-slate/60'}`}>
                 {met && <Check aria-hidden size={12} strokeWidth={3} />}
               </span>
               {o.label}
@@ -81,7 +81,7 @@ export function EndScreen({ onFindMatch, onReplay, onExit }: { onFindMatch: () =
       <div
         role="dialog"
         aria-label="Tutorial complete"
-        className="m-auto w-full max-w-sm rounded-moon border border-moon-line bg-moon-raised/95 p-5 text-moon-white"
+        className="m-auto w-full max-w-sm rounded-moon bg-moon-raised/95 p-5 text-moon-white"
       >
         <h2 className="font-game text-3xl leading-tight">You&apos;re ready</h2>
         <p className="mt-1 text-sm text-moon-haze">That&apos;s every move. Time for the real arena.</p>

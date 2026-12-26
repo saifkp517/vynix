@@ -103,14 +103,14 @@ function Record({ stats: { totals, recent } }: { stats: MyStats }) {
     <div className="flex w-full max-w-3xl flex-col gap-3 short:gap-2">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 short:gap-2">
         {tiles.map(([label, value]) => (
-          <div key={label} className={`rounded-moon border border-moon-line bg-moon-raised/95 flex flex-col-reverse px-4 py-3 short:py-1.5`}>
+          <div key={label} className={`rounded-moon bg-moon-raised/95 flex flex-col-reverse px-4 py-3 short:py-1.5`}>
             <dt className="text-xs text-moon-mute">{label}</dt>
-            <dd className="text-2xl font-medium tabular-nums short:text-xl">{value}</dd>
+            <dd className="font-game text-3xl leading-tight tabular-nums short:text-xl">{value}</dd>
           </div>
         ))}
       </dl>
       {!played ? (
-        <p className={`rounded-moon border border-moon-line bg-moon-raised/95 px-4 py-8 text-center text-sm text-moon-haze short:py-4`}>
+        <p className={`rounded-moon bg-moon-raised/95 px-4 py-8 text-center text-sm text-moon-haze short:py-4`}>
           Nothing here yet. Play, and it shows up here.
         </p>
       ) : (
@@ -133,14 +133,14 @@ function ScoreChart({ visits }: { visits: VisitRecord[] }) {
         {/* Always ten columns, so one visit isn't one huge bar. */}
         {Array.from({ length: CHART_VISITS }, (_, i) => {
           const visit = visits[i];
-          if (!visit) return <li key={i} aria-hidden className="flex-1 border-b border-moon-line" />;
+          if (!visit) return <li key={i} aria-hidden className="flex-1 border-b-2 border-moon-white/8" />;
           return (
-            <li key={visit.id} title={`${visit.score} points, ${ago(visit.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b border-moon-line">
+            <li key={visit.id} title={`${visit.score} points, ${ago(visit.endedAt)}`} className="group flex min-w-0 flex-1 flex-col justify-end border-b-2 border-moon-white/8">
               <span className="pb-1 text-center text-[10px] tabular-nums text-moon-haze">{visit.score}</span>
               <span className="flex min-h-0 flex-1 items-end justify-center">
                 <span
                   aria-hidden
-                  className="w-full max-w-6 rounded-t bg-moon-slate transition-colors group-hover:bg-moon-white"
+                  className="w-full max-w-6 rounded-t-[2px] bg-moon-ember moon-cut transition-opacity group-hover:opacity-80"
                   style={{ height: `${Math.max(1, (visit.score / top) * 100)}%` }}
                 />
               </span>
@@ -166,7 +166,7 @@ function Recent({ visits }: { visits: VisitRecord[] }) {
               <th scope="col" className="font-normal">When</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-moon-line">
+          <tbody className="[&>tr:nth-child(odd)]:bg-moon-white/4">
             {visits.map((m) => (
               <tr key={m.id}>
                 <td className="py-1.5 text-left font-medium">{m.score}</td>

@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { Shield, Swords, type LucideIcon } from "lucide-react";
 
-import { clamp01, cn, LINE } from "./base";
+import { BOLD, clamp01, cn } from "./base";
 
 export interface MatchTimerProps {
   ms: number;
@@ -17,7 +17,7 @@ export function MatchTimer({ ms, className }: MatchTimerProps) {
     <p
       role="timer"
       aria-label={`Time left ${text}`}
-      className={cn("w-fit font-sans text-[1.75rem] leading-9 text-moon-white tabular-nums moon-shadow", total > 0 && total <= 10 && "animate-moon-pulse motion-reduce:animate-none", className)}
+      className={cn("w-fit font-game text-[1.75rem] leading-9 text-moon-white tabular-nums moon-shadow", total > 0 && total <= 10 && "animate-moon-pulse motion-reduce:animate-none", className)}
     >
       {text}
     </p>
@@ -36,15 +36,15 @@ export interface TeamScoreProps {
 /** One team's points, to sit beside the clock. */
 export function TeamScore({ name, score, color, isYours, className }: TeamScoreProps) {
   return (
-    <div className={cn("flex min-w-14 flex-col items-center font-sans tabular-nums moon-shadow", className)}>
-      <span className="text-xl leading-7" style={{ color }}>
+    <div className={cn("flex min-w-14 flex-col items-center font-game tabular-nums [word-spacing:0.1em] moon-shadow", className)}>
+      <span className="font-game text-2xl leading-7" style={{ color }}>
         {score}
       </span>
-      <span className="text-xs text-moon-white">
+      <span className="text-[13px] leading-tight text-moon-white">
         {name}
         {isYours && <span className="text-moon-haze"> · you</span>}
       </span>
-      <span aria-hidden className="mt-1 h-px w-full" style={{ background: isYours ? color : "transparent" }} />
+      <span aria-hidden className="mt-1 h-0.5 w-full" style={{ background: isYours ? color : "transparent" }} />
     </div>
   );
 }
@@ -73,14 +73,14 @@ export function StatBar({ label, value, max, tone = "health", stacked, lowAt = 0
   const text = pips ? `${shown}` : `${shown} / ${max}`;
 
   return (
-    <div className={cn("w-full font-sans text-xs tabular-nums", className)}>
+    <div className={cn("w-full font-game text-sm leading-tight tabular-nums", className)}>
       <div className="mb-1 flex items-center justify-between gap-2 moon-shadow">
-        <span className={cn("flex items-center gap-2", low ? "font-medium text-moon-red" : "text-moon-haze")}>
+        <span className={cn("flex items-center gap-2", low ? "text-moon-red" : "text-moon-haze")}>
           {low ? `Low ${label.toLowerCase()}` : label}
           {pips > 0 && (
             <span aria-hidden className="flex items-center gap-1 moon-icon-shadow">
               {Array.from({ length: pips > MAX_PIPS ? 1 : pips }, (_, i) => (
-                <span key={i} className="size-1.5 rounded-full bg-moon-white" />
+                <span key={i} className="size-2 rotate-45 rounded-[1px] bg-moon-white" />
               ))}
               {pips > MAX_PIPS && <span className="text-moon-white">×{pips}</span>}
             </span>
@@ -95,11 +95,11 @@ export function StatBar({ label, value, max, tone = "health", stacked, lowAt = 0
         aria-valuemax={Math.max(max, shown)}
         aria-valuenow={shown}
         aria-valuetext={low ? `${text}, low` : text}
-        className={cn("h-2.5 rounded-full border bg-moon-night/70 p-px", low ? "border-moon-red" : "border-moon-slate")}
+        className={cn("h-3 rounded-[4px] p-0.5", low ? "bg-moon-red/40" : "bg-moon-well/80")}
       >
-        <div className="h-full overflow-hidden rounded-full">
+        <div className="h-full overflow-hidden rounded-[2px]">
           <div
-            className={cn("h-full w-full rounded-full transition-transform [transition-duration:200ms] motion-reduce:transition-none", low ? "animate-moon-pulse bg-moon-red motion-reduce:animate-none" : tone === "mana" ? "bg-moon-mute" : "bg-moon-white")}
+            className={cn("h-full w-full moon-cut transition-transform [transition-duration:200ms] motion-reduce:transition-none", low ? "animate-moon-pulse bg-moon-red motion-reduce:animate-none" : tone === "mana" ? "bg-moon-mute" : "bg-moon-white")}
             style={{ transform: `translateX(${(fill - 1) * 100}%)` }}
           />
         </div>
@@ -131,19 +131,19 @@ export function AbilityIndicator({ name, icon, hint, cooldown = 0, active, unava
   return (
     <div
       className={cn(
-        "relative flex items-center gap-1.5 rounded-moon border px-2 py-1.5 font-sans text-[13px] moon-shadow",
-        active ? "border-moon-white bg-moon-night/70 font-medium" : "border-transparent",
+        "relative flex items-center gap-1.5 rounded-moon px-2 py-1.5 font-game text-[15px] leading-tight moon-shadow",
+        active && "bg-moon-night moon-ember-tint",
         state === "ready" || state === "active" ? "text-moon-white" : "text-moon-mute",
         className,
       )}
     >
-      <Icon {...LINE} className="size-4 shrink-0 moon-icon-shadow" />
+      <Icon {...BOLD} className="size-4 shrink-0 moon-icon-shadow" />
       <span>{name}</span>
-      {hint && <span className="text-xs">{hint}</span>}
+      {hint && <span className="font-sans text-xs text-moon-haze">{hint}</span>}
       <span className="sr-only">, {state}</span>
       {left > 0 && (
-        <span aria-hidden className="absolute inset-x-2 bottom-0 h-0.5 overflow-hidden rounded-full bg-moon-slate/40">
-          <span className="block h-full w-full origin-left bg-moon-white transition-transform [transition-duration:100ms] [transition-timing-function:linear] motion-reduce:transition-none" style={{ transform: `scaleX(${1 - left})` }} />
+        <span aria-hidden className="absolute inset-x-2 bottom-0 h-0.5 overflow-hidden bg-moon-slate/40">
+          <span className="block h-full w-full origin-left bg-moon-ember transition-transform [transition-duration:100ms] [transition-timing-function:linear] motion-reduce:transition-none" style={{ transform: `scaleX(${1 - left})` }} />
         </span>
       )}
     </div>
@@ -201,8 +201,8 @@ export function RadarFrame({ blips, children, size = 128, className }: RadarFram
   return (
     <div role="img" aria-label="Radar" className={cn("relative shrink-0 rounded-full bg-moon-night/60", className)} style={{ width: size, height: size }}>
       <svg aria-hidden viewBox="0 0 100 100" className="absolute inset-0 size-full overflow-visible text-moon-slate" fill="none" stroke="currentColor">
-        <circle cx="50" cy="50" r="50" vectorEffect="non-scaling-stroke" />
-        <path d="M50 0V100M0 50H100" strokeOpacity="0.55" vectorEffect="non-scaling-stroke" />
+        <circle cx="50" cy="50" r="50" stroke="#2f3949" strokeWidth="4" vectorEffect="non-scaling-stroke" />
+        <path d="M50 0V100M0 50H100" strokeOpacity="0.35" vectorEffect="non-scaling-stroke" />
         <path d="M46.5 50H53.5M50 46.5V53.5" className="text-moon-white" stroke="currentColor" vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="absolute inset-0 overflow-hidden rounded-full">

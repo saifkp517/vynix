@@ -82,7 +82,7 @@ function Standings({ currentUserId, onClose }: { currentUserId: string | null; o
 
   return (
     <div
-      className="fixed inset-y-3 left-[max(0.75rem,env(safe-area-inset-left))] z-40 flex w-[min(26rem,calc(100vw-1.5rem))] items-start"
+      className="fixed inset-y-3 left-[max(0.75rem,env(safe-area-inset-left))] z-41 flex w-[min(26rem,calc(100vw-1.5rem))] items-start"
       // A press here must not reach usePlayerInput on the window, which would fire.
       onMouseDown={(e) => e.stopPropagation()}
     >
