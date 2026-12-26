@@ -40,6 +40,8 @@ function Feed({ currentUserId }: { currentUserId: string | null }) {
     >
       <KillFeed
         maxRows={isTouch ? 2 : 6}
+        // Little room here: smaller, so that names stay readable.
+        className={isTouch ? 'px-2 text-xs [&_.grid]:gap-1.5 [&_p]:text-[11px]' : undefined}
         entries={kills.map((k) => ({
           id: k.id,
           killer: k.killerName,

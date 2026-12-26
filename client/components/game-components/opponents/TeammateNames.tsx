@@ -10,7 +10,8 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { playerPosition } from '@/lib/playerPosition';
 import { radarPosition } from '@/lib/radar';
-import { TEAMMATE_COLOR, useMyTeam } from '@/lib/teams';
+import { useMyTeam } from '@/lib/teams';
+import { TEAM_COLOR } from '../../../../shared/teams';
 
 type Snapshots = RefObject<Record<string, RemotePlayerSnapshot>>;
 
@@ -30,10 +31,10 @@ export function TeammateNames({ snapshotRef }: { snapshotRef: Snapshots }) {
   if (!team) return null;
   return players
     .filter((p) => p.team === team && p.playerId !== me)
-    .map((p) => <TeammateName key={p.playerId} id={p.playerId} name={p.username} snapshotRef={snapshotRef} />);
+    .map((p) => <TeammateName key={p.playerId} id={p.playerId} name={p.username} color={TEAM_COLOR[team]} snapshotRef={snapshotRef} />);
 }
 
-function TeammateName({ id, name, snapshotRef }: { id: string; name: string; snapshotRef: Snapshots }) {
+function TeammateName({ id, name, color, snapshotRef }: { id: string; name: string; color: string; snapshotRef: Snapshots }) {
   const group = useRef<Group>(null);
   const label = useRef<HTMLDivElement>(null);
   const shown = useRef(false);
@@ -68,13 +69,12 @@ function TeammateName({ id, name, snapshotRef }: { id: string; name: string; sna
       <Html center zIndexRange={[1, 1]} style={{ pointerEvents: 'none' }}>
         <div
           ref={label}
+          className="font-game moon-shadow"
           style={{
             visibility: 'hidden',
             whiteSpace: 'nowrap',
-            fontSize: '12px',
-            fontWeight: 600,
-            color: TEAMMATE_COLOR,
-            textShadow: '0 1px 3px rgba(0,0,0,0.9)',
+            fontSize: '14px',
+            color,
           }}
         >
           {name}

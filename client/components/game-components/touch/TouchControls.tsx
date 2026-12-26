@@ -34,7 +34,18 @@ const JOYSTICK_DEADZONE = 0.12;
 // thumb at the very edge (1.0) left players crawling most of the time.
 const JOYSTICK_FULL_SPEED_AT = 0.55;
 
-const BTN = 'absolute rounded-full border flex items-center justify-center text-white select-none touch-none';
+// Round, so that the corners outside the shape don't take touches.
+const BTN = 'group absolute rounded-full flex items-center justify-center text-moon-white select-none touch-none';
+
+/** A button's cut-stone shape, behind its icon. Its own element: clipping the button would cut off the recharge ring. */
+const Face = ({ fire, active }: { fire?: boolean; active?: boolean }) => (
+  <span
+    aria-hidden
+    className={`absolute inset-0 moon-octagon group-active:brightness-125 ${fire ? 'moon-ember-button' : 'moon-stone'} ${active ? 'brightness-125' : ''} ${active || fire ? 'opacity-95' : 'opacity-80'}`}
+  />
+);
+const ICON = 'relative moon-icon-shadow';
+const STRIKE = 'absolute h-1 w-[70%] rotate-45 rounded-[1px] bg-moon-white';
 
 type Point = { x: number; y: number };
 
@@ -237,7 +248,7 @@ const TouchControls: React.FC = () => {
       {stick && (
         <>
           <div
-            className="absolute pointer-events-none rounded-full border-2 border-white/30 bg-white/10"
+            className="absolute pointer-events-none moon-octagon bg-moon-white/15"
             style={{
               width: JOYSTICK_RADIUS * 2,
               height: JOYSTICK_RADIUS * 2,
@@ -247,7 +258,7 @@ const TouchControls: React.FC = () => {
           />
           <div
             ref={knobRef}
-            className="absolute pointer-events-none rounded-full bg-white/50"
+            className="absolute pointer-events-none moon-octagon bg-moon-white/60 moon-cut"
             style={{ width: 48, height: 48, left: stick.base.x - 24, top: stick.base.y - 24, willChange: 'transform' }}
           />
         </>
@@ -271,10 +282,11 @@ const TouchControls: React.FC = () => {
             e.stopPropagation();
             toggleGameFullscreen();
           }}
-          className={`${BTN} bg-black/40 border-white/30 active:bg-white/30`}
+          className={BTN}
           style={{ width: 36, height: 36, left: 'calc(env(safe-area-inset-left) + 0.75rem)', top: 'calc(env(safe-area-inset-top) + 4.25rem)' }}
         >
-          {fs ? <Minimize size={18} /> : <Maximize size={18} />}
+          <Face />
+          {fs ? <Minimize size={18} strokeWidth={2.25} className={ICON} /> : <Maximize size={18} strokeWidth={2.25} className={ICON} />}
         </div>
       )}
 
@@ -285,12 +297,13 @@ const TouchControls: React.FC = () => {
         onPointerUp={fireUp}
         onPointerCancel={fireUp}
         aria-label="Fire"
-        className={`${BTN} transition-opacity ${shielding || !canFire ? 'opacity-35 grayscale bg-white/10 border-white/30' : firing ? 'bg-red-500/60 border-red-300' : 'bg-red-500/30 border-red-300/60'}`}
+        className={`${BTN} transition-opacity ${shielding || !canFire ? 'opacity-35 grayscale' : ''}`}
         style={{ width: 84, height: 84, right: edge, bottom }}
       >
-        <Flame size={34} />
+        <Face fire active={firing} />
+        <Flame size={36} strokeWidth={2.25} className="relative text-moon-night" />
         {/* Can't cast while the shield is up: dim the button and strike it through */}
-        {(shielding || !canFire) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
+        {(shielding || !canFire) && <span className={STRIKE} />}
         {/* Recharge ring around the button; empty (hidden) when the fireball is ready */}
         <CastCooldownRing size={96} stroke={4} style={{ position: 'absolute', left: -6, top: -6 }} />
       </div>
@@ -300,10 +313,11 @@ const TouchControls: React.FC = () => {
         onPointerUp={shieldUp}
         onPointerCancel={shieldUp}
         aria-label="Shield"
-        className={`${BTN} ${shielding ? 'bg-sky-400/60 border-sky-200' : 'bg-sky-400/30 border-sky-200/60'}`}
+        className={`${BTN} ${shielding ? 'text-moon-ember!' : ''}`}
         style={{ width: 68, height: 68, right: `calc(${edge} + 96px)`, bottom }}
       >
-        <Shield size={28} />
+        <Face active={shielding} />
+        <Shield size={28} strokeWidth={2.25} className={ICON} />
       </div>
       <div
         onPointerDown={slamDown}
@@ -311,20 +325,22 @@ const TouchControls: React.FC = () => {
         onPointerUp={slamUp}
         onPointerCancel={slamUp}
         aria-label="Slam"
-        className={`${BTN} transition-opacity ${shielding || !canSlam ? 'opacity-35 grayscale bg-white/10 border-white/30' : slamming ? 'bg-amber-500/60 border-amber-300' : 'bg-amber-500/30 border-amber-300/60'}`}
+        className={`${BTN} transition-opacity ${shielding || !canSlam ? 'opacity-35 grayscale' : slamming ? 'text-moon-ember!' : ''}`}
         style={{ width: 68, height: 68, right: `calc(${edge} + 80px)`, bottom: `calc(${bottom} + 84px)` }}
       >
-        <Footprints size={28} />
-        {(shielding || !canSlam) && <span className="absolute w-[70%] h-[3px] bg-white/80 rounded-full rotate-45" />}
+        <Face active={slamming} />
+        <Footprints size={28} strokeWidth={2.25} className={ICON} />
+        {(shielding || !canSlam) && <span className={STRIKE} />}
         <CastCooldownRing remaining={slamCooldownRemaining} size={80} stroke={4} style={{ position: 'absolute', left: -7, top: -7 }} />
       </div>
       <div
         {...tap(pressJump)}
         aria-label="Jump"
-        className={`${BTN} bg-white/15 border-white/40 active:bg-white/35`}
+        className={BTN}
         style={{ width: 64, height: 64, right: edge, bottom: `calc(${bottom} + 96px)` }}
       >
-        <ArrowUp size={28} />
+        <Face />
+        <ArrowUp size={28} strokeWidth={2.25} className={ICON} />
       </div>
     </div>
   );

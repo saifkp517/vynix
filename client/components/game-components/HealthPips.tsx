@@ -23,7 +23,7 @@ export const HealthPips: React.FC<Props> = ({ pips, color, size }) => {
       {pips > MAX_PIP_ROW ? (
         <>
           {dot}
-          <span style={{ fontSize: size * 1.6, fontWeight: 700, color }}>x{pips}</span>
+          <span className="font-game" style={{ fontSize: size * 1.8, color }}>x{pips}</span>
         </>
       ) : (
         Array.from({ length: pips }, (_, i) => <React.Fragment key={i}>{dot}</React.Fragment>)

@@ -43,12 +43,11 @@ function PoisonNumber({ id, damage, at, snapshotRef }: { id: string; damage: num
       <Html center zIndexRange={[1, 1]} style={{ pointerEvents: 'none' }}>
         <div
           ref={label}
+          className="font-game moon-shadow"
           style={{
             visibility: 'hidden',
-            fontSize: '18px',
-            fontWeight: 800,
+            fontSize: '20px',
             color: '#d59bff', // the potion's purple, lighter so it reads on dark ground
-            textShadow: '0 1px 3px rgba(0,0,0,0.9)',
           }}
         >
           -{damage}

@@ -71,7 +71,7 @@ export default function TutorialWorld({ sim, runner }: Props) {
       </group>
       {numbers.map((n) => (
         <Html key={n.key} position={n.position} center zIndexRange={[20, 0]} style={{ pointerEvents: 'none' }}>
-          <span className="whitespace-nowrap text-2xl font-bold tabular-nums text-orange-300 [text-shadow:0_1px_4px_rgba(0,0,0,0.9)]">
+          <span className="whitespace-nowrap font-game text-2xl tabular-nums text-moon-ember moon-shadow">
             {n.text}
           </span>
         </Html>

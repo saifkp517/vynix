@@ -55,7 +55,7 @@ import {
     isShielding,
     setInputDead,
 } from '@/lib/input';
-import { aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
+import { MAX_PITCH, aimAssistBegin, aimAssistEnd, aimAssistReset } from '@/lib/aimAssist';
 
 // Horizontal move speed is scaled by this while the shield is up (jump is not).
 const SHIELD_MOVE_SPEED_MULTIPLIER = 0.5;
@@ -348,8 +348,8 @@ const Player: React.FC<PlayerProps> = ({
 
         cameraAngles.current.horizontal -= look.dx;
         cameraAngles.current.vertical = Math.max(
-            -Math.PI / 2,
-            Math.min(Math.PI / 2, cameraAngles.current.vertical + look.dy),
+            -MAX_PITCH,
+            Math.min(MAX_PITCH, cameraAngles.current.vertical + look.dy),
         );
 
         if (assist) aimAssistEnd(cameraAngles.current, delta, performance.now());
@@ -763,7 +763,11 @@ const Player: React.FC<PlayerProps> = ({
         // camera far behind when running forward and close when running backward,
         // which made the ball look like it rolled faster backward.
         if (lastCameraPivot.current) camera.position.add(pivot).sub(lastCameraPivot.current);
-        else lastCameraPivot.current = new Vector3();
+        else {
+            // Just spawned: start behind the player, not on the way there from the kill cam.
+            camera.position.copy(idealCameraPosition);
+            lastCameraPivot.current = new Vector3();
+        }
         lastCameraPivot.current.copy(pivot);
         camera.position.lerp(idealCameraPosition, smoothingFactor);
 

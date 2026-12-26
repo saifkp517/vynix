@@ -147,6 +147,7 @@ export default function ArenaScene({ stage, arena, roomId, vegetationPositions, 
               killerIdRef={arena.killerIdRef}
               playerDataRef={playerDataRef}
               controlsRef={controlsRef}
+              obstacles={stage.obstacles.current}
             />
             <HitImpact playerCenterRef={playerCenterRef} hitTriggerRef={arena.hitTriggerRef} />
             <FireballRenderer />

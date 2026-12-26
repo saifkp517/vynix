@@ -61,6 +61,9 @@ export const aimTargets = new Map<string, AimTarget>();
 
 // ---- pure math ----------------------------------------------------------
 
+/** Farthest up or down anyone can look. Straight down has no "up" left, so the picture would flip over. */
+export const MAX_PITCH = (85 * Math.PI) / 180;
+
 /** Camera-angle space -> forward unit vector (matches TPP's `forward`). */
 export function anglesToForward(h: number, v: number, out: Vector3): Vector3 {
   const cv = Math.cos(v);
@@ -247,7 +250,7 @@ export function aimAssistEnd(angles: { horizontal: number; vertical: number }, d
   }
 
   angles.horizontal += addH;
-  angles.vertical = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, angles.vertical + addV));
+  angles.vertical = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, angles.vertical + addV));
 }
 
 /** Drop all assist state (touch input stopped, player died, UI opened). */

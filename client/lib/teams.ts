@@ -5,8 +5,6 @@ import { usePlayerStore } from '@/hooks/usePlayerStore';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { sameTeam, type Team } from '../../shared/teams';
 
-/** Teammates' names. */
-export const TEAMMATE_COLOR = '#22e06b';
 
 const teamOf = (players: { playerId: string; team?: Team }[], id: string | null) =>
   players.find((p) => p.playerId === id)?.team;
