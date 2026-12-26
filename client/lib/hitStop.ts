@@ -1,4 +1,4 @@
-// The tiny freeze on your own kills and slams. Only effects ask for it (blasts, dirt,
+// The tiny freeze on your own kills. Only effects ask for it (blasts, dirt,
 // debris, the balls' knocks): movement, input, the camera, fireballs in flight
 // and everything sent to the server run on.
 const FREEZE_MS = 50;
@@ -7,7 +7,7 @@ const DELAY_MS = 60;
 
 let from = -Infinity;
 
-/** Freezes the effects for a moment. Several in quick succession share one freeze. */
+/** Freezes the effects for a moment. Kills in quick succession share one freeze. */
 export function startHitStop(now = performance.now()) {
   if (now > from + FREEZE_MS) from = now + DELAY_MS;
 }

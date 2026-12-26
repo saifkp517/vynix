@@ -27,7 +27,6 @@ import {
     takeKnockback,
 } from '@/lib/fireballs';
 import { addCameraKick, sampleCameraKick } from '@/lib/cameraKick';
-import { startHitStop } from '@/lib/hitStop';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { STOMP_LEVEL_RADIUS, STOMP_MANA_COST, STOMP_RADIUS } from '../../../../shared/stomp';
 import { distancePower } from '../../../../shared/distancePower';
@@ -907,7 +906,6 @@ const Player: React.FC<PlayerProps> = ({
                 radius: STOMP_RADIUS * STOMP_LEVEL_RADIUS[levelOf(userId)],
                 power: slamPower,
             });
-            startHitStop();
             startSlamCooldown();
             spendMana(STOMP_MANA_COST);
             emitStomp();

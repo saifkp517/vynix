@@ -24,7 +24,7 @@ const BLOCKED_S = 0.35;
 /** Volume of the whole mix, after the compressor. */
 const LEVEL = 0.75;
 /** Clips and thumps playing at once. One more cuts the oldest short. */
-const MAX_VOICES = 20;
+const MAX_VOICES = 14;
 /** One blast can hurt several players: they share a hit sound. */
 const TICK_GAP_MS = 60;
 
@@ -134,20 +134,13 @@ export function playBlast(distance: number, size = 1) {
   playTone('sine', 95 * pitch, 32, 0.45, volume * 0.8);
 }
 
-/** Pitches of a struck slab of metal, and of the crystal inside it: no note, on purpose. */
-const CLANG_HZ = [196, 317, 523, 811];
-const RING_HZ = [2637, 4120];
-
-/** A slam is earth, not fire: rumble and thud, none of the blast's crackle, under a clang of metal. */
+/** A slam is earth, not fire: all rumble and thud, none of the blast's crackle. */
 export function playSlam(distance: number, power = 1) {
   const volume = nearness(distance);
   const pitch = between(0.9, 1.1) / Math.sqrt(power);
   playClip('blast', volume, 0.55 * pitch, Math.min(500, cutoffAt(distance)));
   playClip('shot', volume * 0.6, 0.4 * pitch, Math.min(1400, cutoffAt(distance)));
   playTone('sine', 70 * pitch, 26, 0.6, volume);
-  CLANG_HZ.forEach((hz, i) => playTone('triangle', hz * pitch, hz * pitch * 0.985, 0.75 - 0.13 * i, 0.34 * volume * 0.8 ** i));
-  // The high ring is lost with distance first.
-  for (const hz of RING_HZ) playTone('sine', hz * pitch, hz * pitch, 0.9, 0.07 * volume ** 3, 0.03);
 }
 
 export function playCast(distance = 0) {
