@@ -9,6 +9,7 @@ import { useIsTouch } from "@/hooks/useIsTouch";
 import {
   MIN_GRAPHICS_LEVEL,
   MAX_GRAPHICS_LEVEL,
+  MAX_TOUCH_GRAPHICS_LEVEL,
   DEFAULT_GRAPHICS_LEVEL,
   getGraphicsLevel,
   setGraphicsLevel,
@@ -25,6 +26,7 @@ import { SensitivitySlider } from "./SensitivitySlider";
 const QUALITY_PRESET_NAMES = ["Very Low", "Low", "Medium", "High", "Ultra"];
 
 const QUALITY = QUALITY_PRESET_NAMES.map((label, i) => ({ value: MIN_GRAPHICS_LEVEL + i, label }));
+const TOUCH_QUALITY = QUALITY.filter(({ value }) => value <= MAX_TOUCH_GRAPHICS_LEVEL);
 const RESOLUTIONS = RESOLUTION_STEPS.map((r) => ({ value: r, label: `${Math.round(r * 100)}%` }));
 const ON_OFF = [
   { value: 0, label: "Off" },
@@ -72,6 +74,7 @@ function Setting({ name, children }: { name: string; children: ReactNode }) {
 
 /** Stored as they are picked; the match reads them when it starts. */
 function Graphics() {
+  const isTouch = useIsTouch();
   const [level, setLevel] = useState(DEFAULT_GRAPHICS_LEVEL);
   const [resolution, setResolution] = useState(DEFAULT_RESOLUTION);
   const [antialias, setAntialiasOn] = useState(false);
@@ -92,7 +95,7 @@ function Graphics() {
           hideLabel
           label="Graphics quality"
           value={level}
-          options={QUALITY}
+          options={isTouch ? TOUCH_QUALITY : QUALITY}
           onChange={(v) => { setLevel(v); setGraphicsLevel(v); }}
           className="[&_label]:px-1"
         />

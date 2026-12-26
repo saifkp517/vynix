@@ -23,7 +23,7 @@ const esbuildPath = execFileSync(
 ).trim();
 const esbuild = require(path.join(path.dirname(esbuildPath), "../esbuild/lib/main.js"));
 
-const MIME = { ".mp3": "audio/mpeg", ".png": "image/png", ".json": "application/json", ".woff2": "font/woff2" };
+const MIME = { ".mp3": "audio/mpeg", ".png": "image/png", ".webp": "image/webp", ".json": "application/json", ".woff2": "font/woff2" };
 const dataUri = (file) => `data:${MIME[path.extname(file)]};base64,${readFileSync(file).toString("base64")}`;
 
 // Every file the code asks the site for, embedded once and looked up by address.

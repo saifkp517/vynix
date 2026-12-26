@@ -17,7 +17,8 @@
 //   - steep ground is grey-brown rock;
 //   - the thin, ragged band in between is brown dirt.
 // Soft shade round trunk bases, under canopies and at the foot of cliffs is baked into the vertex
-// colours' alpha as each chunk is built (TreeShade below). No textures at all.
+// colours' alpha as each chunk is built (TreeShade below). No textures, except the fine grain that
+// Ultra adds (GROUND_DETAIL).
 
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
@@ -25,7 +26,9 @@ import * as THREE from 'three';
 import type { Vegetation } from '@/app/types/types';
 import { useRoomStore } from '@/hooks/useRoomStore';
 import { litByOrbs } from '../player/orbLight';
-import { terrainHeight } from '../../../../shared/terrain';
+import { DETAIL_FADE, DETAIL_SCALE, detailUniform } from '@/lib/detailTexture';
+import { getGraphicsLevel, hasDetailTextures } from '@/lib/graphicsSettings';
+import { MAP_HALF_EXTENT, terrainHeight } from '../../../../shared/terrain';
 import {
   CANOPY_PLATE_RADIUS,
   CANOPY_PLATE_SCALE,
@@ -35,8 +38,8 @@ import {
 
 /** Side of one chunk in world units. */
 export const CHUNK_SIZE = 48;
-/** The ground mesh stops here; the mountain wall stands at +-1000. */
-const WORLD_HALF = 1008;
+/** The ground mesh stops here, just behind the mountains (a whole number of chunks). */
+const WORLD_HALF = Math.ceil((MAP_HALF_EXTENT + 10) / CHUNK_SIZE) * CHUNK_SIZE;
 
 export interface TerrainQuality {
   /**
@@ -361,6 +364,9 @@ export function buildChunkGeometry(
 
 const glslColour = (c: THREE.Color) => `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
 
+/** World units one copy of the Ultra textures covers. */
+const DETAIL_SIZE = 9;
+
 const GROUND_HEAD = /* glsl */ `
   varying vec3 vGroundPos;
   varying float vGroundUp;
@@ -389,7 +395,38 @@ const GROUND_COLOUR = /* glsl */ `
   diffuseColor.rgb = mix(mix(${glslColour(DIRT)}, ${glslColour(ROCK)}, groundRock), vColor.rgb, groundGrass);
   diffuseColor.rgb *= vColor.a * (1.0 + groundRough * 0.22);
 `;
+// Ultra only, after GROUND_COLOUR and with its weights. Grass and mud lie flat;
+// stone is projected from the sides, so it does not stretch down cliffs.
+// Gradients are taken outside the branches, where they are always defined.
+const GROUND_DETAIL = /* glsl */ `
+  {
+    vec3 at = vGroundPos / ${DETAIL_SIZE.toFixed(1)};
+    vec3 across = dFdx(at);
+    vec3 down = dFdy(at);
+    float fade = ${DETAIL_FADE};
+    if (fade < 1.0) {
+      float grain = 0.0;
+      float flatPart = max(groundGrass, 1.0 - groundRock);
+      if (flatPart > 0.0) {
+        vec4 lying = textureGrad(detailMap, at.xz, across.xz, down.xz);
+        grain = mix(lying.a, lying.g, groundGrass);
+      }
+      float stonePart = groundRock * (1.0 - groundGrass);
+      if (stonePart > 0.0) {
+        vec3 facing = normalize(cross(across, down));
+        vec2 side = facing.xz * facing.xz;
+        side *= side;
+        side /= side.x + side.y;
+        float stone = side.x * textureGrad(detailMap, at.zy, across.zy, down.zy).b
+          + side.y * textureGrad(detailMap, at.xy, across.xy, down.xy).b;
+        grain = mix(grain, stone, stonePart);
+      }
+      diffuseColor.rgb *= mix(grain * ${DETAIL_SCALE}, 1.0, fade);
+    }
+  }
+`;
 function groundMaterial(): THREE.MeshLambertMaterial {
+  const detail = hasDetailTextures(getGraphicsLevel()) ? detailUniform() : null;
   const material = litByOrbs(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
   const addOrbs = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
@@ -399,9 +436,12 @@ function groundMaterial(): THREE.MeshLambertMaterial {
       '#include <begin_vertex>',
       '#include <begin_vertex>\nvGroundPos = position;\nvGroundUp = groundUp;',
     )}`;
-    shader.fragmentShader = GROUND_HEAD + shader.fragmentShader.replace('#include <color_fragment>', GROUND_COLOUR);
+    if (detail) shader.uniforms.detailMap = detail;
+    shader.fragmentShader = (detail ? 'uniform sampler2D detailMap;\n' : '') + GROUND_HEAD + shader.fragmentShader.replace(
+      '#include <color_fragment>', GROUND_COLOUR + (detail ? GROUND_DETAIL : ''),
+    );
   };
-  material.customProgramCacheKey = () => 'ground';
+  material.customProgramCacheKey = () => (detail ? 'ground-detail' : 'ground');
   return material;
 }
 

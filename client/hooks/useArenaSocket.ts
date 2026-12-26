@@ -459,7 +459,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       const killed = payload?.killed === true;
       crosshairRef?.current?.triggerHit(payload?.damage, killed);
       if (payload?.targetId === me()) return; // caught in our own blast
-      playHit(killed);
+      playHit(payload?.damage ?? 0, killed);
       if (killed) startHitStop();
     };
 

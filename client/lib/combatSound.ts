@@ -25,7 +25,7 @@ const BLOCKED_S = 0.35;
 const LEVEL = 0.75;
 /** Clips and thumps playing at once. One more cuts the oldest short. */
 const MAX_VOICES = 14;
-/** One blast can hurt several players: they share a tick. */
+/** One blast can hurt several players: they share a hit sound. */
 const TICK_GAP_MS = 60;
 
 const buffers = new Map<Clip, AudioBuffer>();
@@ -163,18 +163,48 @@ export function playBlock() {
   playTone('sine', between(115, 130), 42, 0.28, 0.85);
 }
 
-let lastTick = -Infinity;
+/** Damage from which a hit gets the next bigger sound; under the first it is a plain tick. */
+const HIT_TIERS = [30, 70, 200];
 
-/** Your shot landed: a tick, or for a kill a lower double knock. */
-export function playHit(killed: boolean) {
+let lastHit = -Infinity;
+let lastTier = -1;
+
+/**
+ * Your shot landed: the more it hurt, the bigger the sound. A tick; two quick
+ * notes; three with a punch (a direct hit); a boom with a bright run on top.
+ * A kill adds its lower double knock.
+ */
+export function playHit(damage: number, killed: boolean) {
   const now = performance.now();
-  if (!killed && now - lastTick < TICK_GAP_MS) return;
-  lastTick = now;
+  const tier = HIT_TIERS.filter((from) => damage >= from).length;
+  // Players hurt by the same blast share a sound, unless this one hurt more.
+  const fresh = now - lastHit >= TICK_GAP_MS || tier > lastTier;
+  if (fresh) {
+    lastHit = now;
+    lastTier = tier;
+    if (tier === 0 && !killed) playTone('triangle', between(1750, 1950), 1300, 0.055, 0.3);
+    if (tier === 1) {
+      playTone('triangle', 1500, 1350, 0.06, 0.32);
+      playTone('triangle', 2000, 1800, 0.09, 0.34, 0.045);
+      playTone('sine', 190, 90, 0.09, 0.35);
+    }
+    if (tier === 2) {
+      playTone('triangle', 1500, 1400, 0.06, 0.34);
+      playTone('triangle', 2000, 1900, 0.07, 0.36, 0.045);
+      playTone('triangle', 2500, 2350, 0.16, 0.4, 0.09);
+      playTone('sine', 170, 52, 0.18, 0.7);
+      playClip('shot', 0.3, 1.5, BRIGHT_HZ);
+    }
+    if (tier === 3) {
+      playTone('sine', 150, 30, 0.5, 1);
+      playClip('shot', 0.55, 1.1, BRIGHT_HZ);
+      [1500, 2000, 2500, 3000].forEach((hz, i) => playTone('triangle', hz, hz * 0.97, 0.1 + 0.08 * i, 0.4, 0.045 * i));
+    }
+  }
   if (killed) {
-    playTone('triangle', 1250, 620, 0.16, 0.45);
-    playTone('sine', 170, 48, 0.28, 0.7);
-  } else {
-    playTone('triangle', between(1750, 1950), 1300, 0.055, 0.3);
+    const delay = tier ? 0.12 : 0; // after the hit's own notes
+    playTone('triangle', 1250, 620, 0.16, 0.45, delay);
+    playTone('sine', 170, 48, 0.28, 0.7, delay);
   }
 }
 

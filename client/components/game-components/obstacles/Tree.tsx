@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { ObjectLoader, MaterialLoader } from 'three';
-import { litByOrbs } from '../player/orbLight';
 import * as THREE from 'three';
 import { useFrame } from '@react-three/fiber';
 
 import type { Vegetation } from '@/app/types/types';
 import { useColliderRefs } from './useColliderRef';
 import { canopyMaterial, windTime } from './canopyMaterial';
+import { trunkMaterial as barkMaterial } from './trunkMaterial';
 import { CROWN_SHAPE, PLATE_SHAPE, buildCanopy } from './canopyGeometry';
 import {
     CANOPY_PLATE_RADIUS,
@@ -110,14 +110,14 @@ export const TreeVisual: React.FC<{
         return Math.sin(dot) * 43758.5453 % 1;
     }
 
-    // Flat-shaded Lambert, no textures: the facets are the detail. The colours
+    // Flat-shaded Lambert: the facets are the detail (Ultra adds bark, trunkMaterial.ts). The colours
     // are picked by how they render under Ground's lights and ACES tone mapping,
     // which is not the hex written here.
     const materials = useMemo(() => {
-        const trunkMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#6c5346', flatShading: true }));
+        const trunkMaterial = barkMaterial('#6c5346', 3, 5);
 
         // Aerial roots material - slightly lighter
-        const rootMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true }));
+        const rootMaterial = barkMaterial('#7c6253', 1, 12);
 
         // Top canopy (crown cluster) material
         const canopyBaseMaterial = canopyMaterial('#52745e', TOP_CANOPY_RADIUS);

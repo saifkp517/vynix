@@ -1,9 +1,11 @@
 // Graphics quality is a single 1-5 level stored in localStorage. It sets how
-// far the world is drawn (terrain detail, tree bubble). Render resolution is a
-// separate setting (below).
+// far the world is drawn (terrain detail, tree bubble), and Ultra adds surface
+// textures; phones stop at High. Render resolution is a separate setting (below).
 export const MIN_GRAPHICS_LEVEL = 1;
 export const MAX_GRAPHICS_LEVEL = 5;
-export const DEFAULT_GRAPHICS_LEVEL = 5;
+/** The highest level on phones and tablets: Ultra's textures are not for them. */
+export const MAX_TOUCH_GRAPHICS_LEVEL = 4;
+export const DEFAULT_GRAPHICS_LEVEL = 4;
 
 const STORAGE_KEY = "graphicsQuality";
 
@@ -16,12 +18,18 @@ export function getGraphicsLevel(): number {
   if (typeof window === "undefined") return DEFAULT_GRAPHICS_LEVEL;
   const stored = Number(window.localStorage.getItem(STORAGE_KEY));
   if (!stored || Number.isNaN(stored)) return DEFAULT_GRAPHICS_LEVEL;
-  return clampLevel(stored);
+  const isTouch = window.matchMedia("(pointer: coarse)").matches;
+  return Math.min(clampLevel(stored), isTouch ? MAX_TOUCH_GRAPHICS_LEVEL : MAX_GRAPHICS_LEVEL);
 }
 
 export function setGraphicsLevel(level: number): void {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(STORAGE_KEY, String(clampLevel(level)));
+}
+
+/** Bark and ground textures (lib/detailTexture.ts). Lower levels never load them. */
+export function hasDetailTextures(level: number): boolean {
+  return clampLevel(level) === MAX_GRAPHICS_LEVEL;
 }
 
 // Render resolution: a fraction of the device pixel ratio, stored on its own.
@@ -62,12 +70,12 @@ export function setAntialias(on: boolean): void {
 // Draw distance multiplier per quality level (Medium = 1, the old fixed reach).
 // Higher levels build fine terrain and load trees further out, so the edge
 // where things appear sits deeper in the fog.
-const DISTANCE_SCALE = [0.7, 0.85, 1, 1.35, 1.7];
+const DISTANCE_SCALE = [0.7, 0.85, 1, 1.7, 1.7];
 
 // Fog thickness per quality level (Medium = 1, the old haze): thick on Very
-// Low to hide the short draw distance, thinning step by step up to Ultra,
-// where you see furthest. Ultra still has some fog, which hides where trees load in.
-const FOG_DENSITY_SCALE = [1.8, 1.35, 1, 0.75, 0.55];
+// Low to hide the short draw distance, thinning step by step up to High and
+// Ultra, where you see furthest. Those still have some fog, which hides where trees load in.
+const FOG_DENSITY_SCALE = [1.8, 1.35, 1, 0.55, 0.55];
 
 export function getFogDensityScale(level: number): number {
   return FOG_DENSITY_SCALE[clampLevel(level) - MIN_GRAPHICS_LEVEL];

@@ -13,7 +13,8 @@ import { Mountains } from "../elements/Mountains";
 import { BlobShadows } from "../player/BlobShadows";
 import { getGraphicsLevel, getDistanceScale, getFogDensityScale } from "@/lib/graphicsSettings";
 import { TerrainMesh, DESKTOP_TERRAIN, TOUCH_TERRAIN, scaleTerrain } from "./TerrainMesh";
-import { terrainHeight } from "../../../../shared/terrain";
+import { MAP_HALF_EXTENT, terrainHeight } from "../../../../shared/terrain";
+import { CANOPY_PLATE_RADIUS, CANOPY_PLATE_SCALE } from "../../../../shared/treeConstants";
 import { ComponentLoadingTracker } from "@/components/class/ComponentLoadingTracker";
 import type { Vegetation } from "@/app/types/types";
 
@@ -178,6 +179,12 @@ function OrbLights() {
   return null;
 }
 
+/** Whether any of a tree is on our side of the mountains. Those just behind them reach in with a solid canopy. */
+function reachesMap({ position: [x, , z], scale }: Vegetation): boolean {
+  const canopy = CANOPY_PLATE_RADIUS * CANOPY_PLATE_SCALE[0] * scale * 1.2; // 1.2 as in Tree.tsx
+  return Math.max(Math.abs(x), Math.abs(z)) - canopy < MAP_HALF_EXTENT;
+}
+
 // Main Ground component implementation
 const GroundBase: React.FC<GroundProps> = ({
   children,
@@ -303,17 +310,19 @@ const GroundBase: React.FC<GroundProps> = ({
 
   const sunMeshRef = useRef<THREE.Mesh>(null);
 
+  const treesOnMap = useMemo(() => vegetationPositions?.filter(reachesMap), [vegetationPositions]);
+
   // Forest props
   const forestProps = useMemo(() => ({
     playerCenterRef,
     radius: 100,
-    vegetationPositions: vegetationPositions,
+    vegetationPositions: treesOnMap,
     density: 0.01,
     types: ["banyan"],
     getGroundHeight,
     addObstacleRef,
     removeObstacleRef
-  }), [getGroundHeight, addObstacleRef, removeObstacleRef]);
+  }), [getGroundHeight, addObstacleRef, removeObstacleRef, playerCenterRef, treesOnMap]);
 
   // The ground counts as loaded once the chunks around the spawn point exist.
   // TerrainMesh reports that from its own mount effect, which runs before
@@ -346,7 +355,7 @@ const GroundBase: React.FC<GroundProps> = ({
         playerCenterRef={playerCenterRef}
         quality={terrainQuality}
         onReady={onTerrainReady}
-        trees={vegetationPositions}
+        trees={treesOnMap}
       />
 
       <BlobShadows />
@@ -371,7 +380,7 @@ const GroundBase: React.FC<GroundProps> = ({
       
 
       {/* Enhanced Forest */}
-      {vegetationPositions ? (
+      {treesOnMap ? (
         <Suspense fallback={<LoadingFallback componentName="Forest" />}>
           <ForestWrapper {...forestProps} />
         </Suspense>

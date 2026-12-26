@@ -102,6 +102,7 @@ lib/webrtc.ts (dormant peer-data-channel path; not called from any
 | `lib/webrtc.ts`                                                                                    | `WebRTCManager` class for peer data channels (offer/answer/ICE via `lib/socket.ts` signaling). Defined but not wired into `TPP.tsx`/`RemoteOpponents.tsx` — treat as dormant/experimental unless you find a live call site. |
 | `lib/sound.ts`                                                                                     | Howler-based non-positional sound (night ambience loop, local walk, hitWood, gunshot, reload).`stopAllSounds()` called on unmount/game-over.                                                                                           |
 | `lib/combatSound.ts` | Blasts, slams, casts, hit ticks, shield blocks and the potion chime: Web Audio into Howler's master gain, varied per play, muffled by distance. Stopped by `stopAllSounds()`. |
+| `lib/detailTexture.ts` | Ultra only: grey grain for ground (`TerrainMesh.tsx`) and trunks (`obstacles/trunkMaterial.ts`), multiplied into their colours and averaging 1. Other levels neither download it nor compile it in. |
 | `lib/cameraKick.ts` | Shoves the camera away from blasts and slams. Position only, added after aiming in `TPP.tsx`, so the aim never moves. |
 | `lib/hitStop.ts` | The 50 ms freeze on your own kills. Only effects that use `effectDelta()` freeze; movement, input and networking never do. |
 | `components/game-components/obstacles/canopyMaterial.ts` | Canopy sway and moonlit rim, shared by near and far trees. |
