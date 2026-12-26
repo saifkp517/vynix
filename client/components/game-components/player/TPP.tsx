@@ -16,8 +16,8 @@ import { castShotRay } from '@/lib/shotRay';
 import { castFireball } from './castFireball';
 import { canAfford, myOrbLevel, signalNoMana, spendMana } from '@/lib/mana';
 import { levelOf } from '@/lib/levels';
-import { isSlamReady, queueStomp, startSlamCooldown } from '@/lib/stomps';
-import { CAST_STRETCH, HIT_SQUASH, landingSquash, MIN_LANDING_SPEED, PlayerBall, rollBall, squashBall } from './PlayerBall';
+import { isSlamReady, queueLanding, queueStomp, startSlamCooldown } from '@/lib/stomps';
+import { CAST_KICK, glintBall, HIT_KNOCK, knockBall, landingSink, MIN_LANDING_SPEED, PlayerBall, rollBall } from './PlayerBall';
 import { WizardOrb } from './WizardOrb';
 import {
     castCooldownRemaining,
@@ -26,7 +26,8 @@ import {
     setLocalPlayerPosition,
     takeKnockback,
 } from '@/lib/fireballs';
-import { sampleCameraKick } from '@/lib/cameraKick';
+import { addCameraKick, sampleCameraKick } from '@/lib/cameraKick';
+import { startHitStop } from '@/lib/hitStop';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { STOMP_LEVEL_RADIUS, STOMP_MANA_COST, STOMP_RADIUS } from '../../../../shared/stomp';
 import { distancePower } from '../../../../shared/distancePower';
@@ -326,10 +327,12 @@ const Player: React.FC<PlayerProps> = ({
         }
         frameStartPos.current.copy(playerPosition.current);
         const fallSpeed = -playerVelocity.current.y;
-        const { hitSeq } = useGameInfoStore.getState();
+        const { hitSeq, lastHitRayOrigin: hitFrom } = useGameInfoStore.getState();
         if (hitSeq !== lastHitSeq.current) {
             lastHitSeq.current = hitSeq;
-            squashBall(ballRef.current, HIT_SQUASH);
+            const { x, y, z } = playerPosition.current;
+            if (hitFrom) knockBall(ballRef.current, x - hitFrom.x, (y - 1.5 - hitFrom.y) * 0.3, z - hitFrom.z, HIT_KNOCK);
+            glintBall(ballRef.current);
         }
 
         // Look: input is already in radians (writers apply their sensitivity).
@@ -690,7 +693,12 @@ const Player: React.FC<PlayerProps> = ({
         }
 
         if (fallSpeed > MIN_LANDING_SPEED && playerVelocity.current.y >= 0) {
-            squashBall(ballRef.current, landingSquash(fallSpeed));
+            knockBall(ballRef.current, 0, -1, 0, landingSink(fallSpeed));
+            if (slamPower === null) { // a slam brings its own dirt and shake
+                const { x, y, z } = playerPosition.current;
+                queueLanding(x, y - playerHeight, z, fallSpeed);
+                addCameraKick({ x: camera.position.x, y: camera.position.y + 1, z: camera.position.z }, camera.position, Math.min(0.16, fallSpeed * 0.004));
+            }
         }
 
         // Camera follows the position after this frame's movement.
@@ -854,7 +862,7 @@ const Player: React.FC<PlayerProps> = ({
                 signalNoMana();
             } else if (isFiring() && isCastReady() && !busy) {
                 castFireball(camera, obstacles, orbWorld.current, userId);
-                squashBall(ballRef.current, CAST_STRETCH);
+                knockBall(ballRef.current, -forward.x, 0, -forward.z, CAST_KICK);
                 castThisHold.current = true;
             } else if (!canAfford(FIREBALL_MANA_COST) && (firePressed || (isFiring() && castThisHold.current && isCooldownOver()))) {
                 // Out of mana: once per click, and once when it runs out while holding.
@@ -899,6 +907,7 @@ const Player: React.FC<PlayerProps> = ({
                 radius: STOMP_RADIUS * STOMP_LEVEL_RADIUS[levelOf(userId)],
                 power: slamPower,
             });
+            startHitStop();
             startSlamCooldown();
             spendMana(STOMP_MANA_COST);
             emitStomp();

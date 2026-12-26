@@ -2,7 +2,7 @@
 // blue ball (ballGeometry.ts). The two dark grey straps are what make its roll visible.
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { MeshLambertMaterial, Vector3, type Group, type Mesh } from 'three';
+import { MeshLambertMaterial, Quaternion, Vector3, type Group, type Mesh } from 'three';
 import { PLAYER_RADIUS } from '@/types/types';
 import { buildBallGeometry, CLASSIC } from './ballGeometry';
 import { trackBlobShadow } from './BlobShadows';
@@ -17,31 +17,64 @@ const RIM = 0.5;
 const ORB_SHARE = 0.1;
 const Y_AXIS = new Vector3(0, 1, 0);
 const axis = new Vector3();
+const turn = new Quaternion();
 
 /** White while hit, back to the skin after. Glows, as the skin's colours are in the triangles. */
 export function flashBall(ball: Mesh | null, on: boolean) {
   (ball?.material as MeshLambertMaterial | undefined)?.emissive.set(on ? 'white' : 'black');
 }
 
-// Squash and stretch: a loose spring on the ball's height. The width makes up for it,
-// so the ball keeps its volume. Only the drawn ball: nothing collides with it.
-const SPRING = 24;
-const DAMPING = 0.35;
-const MAX_SQUASH = 0.32;
-/** Longest step the spring stays steady at. */
-const SPRING_STEP_S = 1 / 120;
+// Diamond in metal bands: the ball never changes shape. A blow shifts all of it at
+// once, by `offset` in world units, and it settles straight back without a wobble.
+// Only the drawn ball: nothing collides with it.
+const SETTLE_RATE = 11;
+const MAX_KNOCK = 0.5;
+const GLINT_S = 0.32;
 
-/** Pushes the ball's height: below 0 flattens it, above 0 stretches it. About 8 is a good knock. */
-export function squashBall(ball: Mesh | null, push: number) {
-  const spring = ball?.parent?.userData;
-  if (spring) spring.speed = (spring.speed ?? 0) + push;
+interface Knock {
+  offset: Vector3;
+  glint: { value: number };
 }
-export const HIT_SQUASH = -9;
-export const CAST_STRETCH = 6;
-/** For touching down at `fallSpeed` units a second. */
-export const landingSquash = (fallSpeed: number) => -Math.min(13, fallSpeed * 0.3);
+const knockOf = (ball: Mesh | null) => ball?.parent?.userData.knock as Knock | undefined;
+
+/** Shifts the ball `amount` units along (x, y, z), any length. */
+export function knockBall(ball: Mesh | null, x: number, y: number, z: number, amount: number) {
+  const knock = knockOf(ball);
+  const length = Math.hypot(x, y, z);
+  if (!knock || length < 1e-6) return;
+  knock.offset.addScaledVector(axis.set(x, y, z), amount / length).clampLength(0, MAX_KNOCK);
+}
+/** Runs a glint across the facets. */
+export function glintBall(ball: Mesh | null) {
+  const knock = knockOf(ball);
+  if (knock) knock.glint.value = 0;
+}
+export const HIT_KNOCK = 0.38;
+export const CAST_KICK = 0.2;
+/** How far it sinks into the ground, touching down at `fallSpeed` units a second. */
+export const landingSink = (fallSpeed: number) => Math.min(0.42, fallSpeed * 0.0075);
 /** Slower landings than this don't show. */
 export const MIN_LANDING_SPEED = 12;
+
+/** Each facet flashes as the light passes the way it faces. `glint` runs 0 to 1. */
+function withGlint(material: MeshLambertMaterial, glint: { value: number }) {
+  const { onBeforeCompile, customProgramCacheKey } = material;
+  material.onBeforeCompile = (shader, renderer) => {
+    onBeforeCompile.call(material, shader, renderer);
+    shader.uniforms.glint = glint;
+    shader.fragmentShader = `uniform float glint;\n${shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      if (glint < 1.0) {
+        float facing = dot(normal, normalize(vec3(0.8, 0.5, 0.3)));
+        totalEmissiveRadiance += vec3(1.6, 2.1, 2.5) * smoothstep(0.28, 0.0, abs(facing - mix(-0.7, 1.2, glint)));
+      }`,
+    )}`;
+  };
+  const key = customProgramCacheKey.call(material);
+  material.customProgramCacheKey = () => `${key}-glint`;
+  return material;
+}
 
 /** Roll the ball for a horizontal move of (dx, dz); `parentYaw` is its parent's rotation. */
 export function rollBall(ball: Mesh, dx: number, dz: number, parentYaw = 0) {
@@ -58,30 +91,33 @@ export function PlayerBall({ ref, y = 0, visible = true, deadRef }: {
   /** For a body that stays visible when dead: no ground shadow while true. */
   deadRef?: RefObject<boolean>;
 }) {
-  const material = useMemo(() => litByOrbs(new MeshLambertMaterial({ vertexColors: true }), ORB_SHARE, RIM), []);
+  const knock = useMemo<Knock>(() => ({ offset: new Vector3(), glint: { value: 1 } }), []);
+  const material = useMemo(
+    () => withGlint(litByOrbs(new MeshLambertMaterial({ vertexColors: true }), ORB_SHARE, RIM), knock.glint),
+    [knock],
+  );
   useEffect(() => () => material.dispose(), [material]);
-  const squashRef = useRef<Group>(null);
+  const knockRef = useRef<Group>(null);
   useFrame((_, delta) => {
-    const group = squashRef.current;
+    const group = knockRef.current;
     if (!group) return;
-    const spring = group.userData as { squash?: number; speed?: number };
-    let { squash = 0, speed = 0 } = spring;
-    if (squash === 0 && speed === 0) return;
-    for (let left = effectDelta(Math.min(delta, 0.1)); left > 0; left -= SPRING_STEP_S) {
-      const dt = Math.min(left, SPRING_STEP_S);
-      speed -= (SPRING * SPRING * squash + 2 * DAMPING * SPRING * speed) * dt;
-      squash = Math.max(-MAX_SQUASH, Math.min(MAX_SQUASH, squash + speed * dt));
+    const dt = effectDelta(Math.min(delta, 0.1));
+    if (knock.glint.value < 1) knock.glint.value = Math.min(1, knock.glint.value + dt / GLINT_S);
+    const { offset } = knock;
+    if (offset.lengthSq() === 0) return;
+    // Drawn before it settles, so a blow shows in full on its first frame.
+    group.position.copy(offset);
+    if (group.parent) group.position.applyQuaternion(group.parent.getWorldQuaternion(turn).invert());
+    group.position.y += y;
+    offset.multiplyScalar(Math.exp(-SETTLE_RATE * dt));
+    if (offset.lengthSq() < 1e-5) {
+      offset.set(0, 0, 0);
+      group.position.set(0, y, 0);
     }
-    if (Math.abs(squash) < 0.002 && Math.abs(speed) < 0.05) squash = speed = 0;
-    spring.squash = squash;
-    spring.speed = speed;
-    const wide = 1 / Math.sqrt(1 + squash);
-    group.scale.set(wide, 1 + squash, wide);
-    group.position.y = y + squash * PLAYER_RADIUS; // keeps its foot on the ground
   });
   return (
-    // Its own group: the ball rolls inside it, so the squash stays upright.
-    <group ref={squashRef} position={[0, y, 0]}>
+    // Its own group: the ball rolls inside it, so a knock keeps its direction.
+    <group ref={knockRef} position={[0, y, 0]} userData={{ knock }}>
       <mesh ref={ref} material={material} visible={visible}>
         <primitive object={CLASSIC_BALL} attach="geometry" />
         <object3D ref={trackBlobShadow} userData={{ deadRef }} />

@@ -20,8 +20,18 @@ export function queueStomp(stomp: StompedPayload) {
   if (pending.length < MAX_PENDING) pending.push(stomp);
 }
 export const takeStomp = (): StompedPayload | undefined => pending.shift();
+
+/** An ordinary touchdown, for a little dust at the feet. */
+export interface Landing { x: number; y: number; z: number; speed: number; }
+const landings: Landing[] = [];
+export function queueLanding(x: number, y: number, z: number, speed: number) {
+  if (landings.length < MAX_PENDING) landings.push({ x, y, z, speed });
+}
+export const takeLanding = (): Landing | undefined => landings.shift();
+
 export function resetStomps() {
   pending.length = 0;
+  landings.length = 0;
   slamReadyAt = 0;
 }
 

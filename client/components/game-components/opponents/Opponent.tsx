@@ -1,5 +1,7 @@
 import { orbLevelFor } from '@/lib/mana';
-import { CAST_STRETCH, flashBall, HIT_SQUASH, landingSquash, MIN_LANDING_SPEED, PlayerBall, rollBall, squashBall } from '../player/PlayerBall';
+import { CAST_KICK, flashBall, glintBall, HIT_KNOCK, knockBall, landingSink, MIN_LANDING_SPEED, PlayerBall, rollBall } from '../player/PlayerBall';
+import { chipBall } from '../player/HitImpact';
+import { queueLanding } from '@/lib/stomps';
 import { levelOf } from '@/lib/levels';
 import { WizardOrb } from '../player/WizardOrb';
 import { RefObject, useEffect, useRef, useState } from "react";
@@ -34,6 +36,7 @@ const CORRECTION_RATE = 6;
 // extrapolated velocity and just hold position instead of drifting away
 const MAX_DEAD_RECKON_MS = 600;
 const OUT_OF_RANGE_Y = -10000;
+const hitPoint = new Vector3();
 
 interface Snapshot {
   position: Vector3;
@@ -102,7 +105,8 @@ export const Opponent = ({
     };
 
     const handleCast = (payload: { id: string }) => {
-      if (payload.id === userId) squashBall(sphereRef.current, CAST_STRETCH);
+      const aim = getLatestSnapshot()?.cameraDirection;
+      if (payload.id === userId && aim) knockBall(sphereRef.current, -aim.x, 0, -aim.z, CAST_KICK);
     };
 
     abilityEvent.on('cast', handleCast);
@@ -168,11 +172,19 @@ export const Opponent = ({
       if (hitFlashTimeoutRef.current) clearTimeout(hitFlashTimeoutRef.current);
 
       flashBall(sphereRef.current, true);
-      squashBall(sphereRef.current, HIT_SQUASH);
+      glintBall(sphereRef.current);
+      // The event doesn't say where the blow came from; away from us is right for our own.
+      const from = localPlayerPositionRef.current;
+      const at = currentPosition.current;
+      if (from) {
+        knockBall(sphereRef.current, at.x - from.x, 0, at.z - from.z, HIT_KNOCK);
+        sphereRef.current.getWorldPosition(hitPoint);
+        chipBall(hitPoint, from);
+      }
 
       hitFlashTimeoutRef.current = setTimeout(() => {
         flashBall(sphereRef.current, false);
-      }, 120);
+      }, 60);
     };
 
     hitEvent.on("playerHitReaction", handleHitReaction);
@@ -253,7 +265,11 @@ export const Opponent = ({
     }
 
     const falling = snap ? -snap.velocity.y : 0;
-    if (fallSpeed.current > MIN_LANDING_SPEED && falling < 3) squashBall(sphereRef.current, landingSquash(fallSpeed.current));
+    if (fallSpeed.current > MIN_LANDING_SPEED && falling < 3) {
+      knockBall(sphereRef.current, 0, -1, 0, landingSink(fallSpeed.current));
+      const { x, y, z } = currentPosition.current;
+      if (visible && !dead) queueLanding(x, y - 3, z, fallSpeed.current);
+    }
     fallSpeed.current = falling;
 
     if (localPlayerPos) {
