@@ -134,7 +134,7 @@ lib/webrtc.ts (dormant peer-data-channel path; not called from any
 - **Local API route**: `app/api/data/route.ts` — serves vegetation positions consumed by the forest page's `fetch('/api/data')`.
 - **Socket connection**: established at module load in `lib/socket.ts`; `socket.connect()` called in `hooks/useMatchmaking.ts` when joining a match.
 - **Config files**: `next.config.ts`, `tailwind.config.ts`, `tsconfig` (not read in detail), `next-env.d.ts`.
-- **Env vars**: `NEXT_PUBLIC_SOCKET_URL` (socket.io server URL, `lib/socket.ts`). `NEXT_PUBLIC_POSTHOG_KEY` (PostHog project key, US cloud; analytics are off without it), read by `hooks/useLandingAnalytics.ts`, which runs on the landing page only.
+- **Env vars**: `NEXT_PUBLIC_SOCKET_URL` (socket.io server URL, `lib/socket.ts`). `NEXT_PUBLIC_POSTHOG_KEY` (PostHog project key, US cloud; analytics are off without it), read by `lib/analytics.ts`. It sends page views and clicks on the landing page, and `arena_entered`, `first_kill`, `first_death` and `visit_ended` from the match page (without its address, which holds the room number). A browser with a saved stats key sends nothing: that is the operator.
 
 ## Change Guide
 

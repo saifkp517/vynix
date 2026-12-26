@@ -34,6 +34,45 @@ export function LiveNow({ live }: { live: StatsSummary["live"] }) {
   );
 }
 
+/** How visits went, as opposed to how long they lasted. */
+function Visits({ visits: { current, previous }, label }: { visits: StatsSummary["visits"]; label: string }) {
+  const { visits } = current;
+  if (!visits) return null;
+  const percent = (part: number, of: number) => `${Math.round((part / of) * 100)}%`;
+  const perVisit = (f: typeof current) => `${(f.avgKills ?? 0).toFixed(1)} / ${(f.avgDeaths ?? 0).toFixed(1)}`;
+  const before = (value: () => string) =>
+    previous.visits ? `Was ${value()} in the previous ${label}.` : `Nothing to compare with in the previous ${label}.`;
+  const basis = `Of ${visits} ${visits === 1 ? "visit" : "visits"}`;
+  return (
+    <div className="grid gap-4 md:grid-cols-3">
+      <Card
+        title="Left within a minute"
+        value={percent(current.short, visits)}
+        detail={`${current.short} ${current.short === 1 ? "visit" : "visits"}`}
+        basis={basis}
+        change={before(() => percent(previous.short, previous.visits))}
+        definition="A high share points at the first impression: controls, lag or confusion."
+      />
+      <Card
+        title="Met another person"
+        value={percent(current.together, visits)}
+        detail={`${current.together} ${current.together === 1 ? "visit" : "visits"}`}
+        basis={basis}
+        change={before(() => percent(previous.together, previous.visits))}
+        definition="In the arena at the same time as another real player, not only bots. Meeting a hidden account counts."
+      />
+      <Card
+        title="Kills / deaths per visit"
+        value={perVisit(current)}
+        detail={`${current.noFight} with neither`}
+        basis={basis}
+        change={before(() => perVisit(previous))}
+        definition="Few kills and many deaths suggest the bots are too hard. Neither suggests they never got into it."
+      />
+    </div>
+  );
+}
+
 /** The dashboard body for one period's numbers. `now` is when they were fetched. */
 export function StatsView({ data, period, now }: { data: StatsSummary; period: Period; now: number }) {
   const { current, previous } = data;
@@ -70,6 +109,8 @@ export function StatsView({ data, period, now }: { data: StatsSummary; period: P
           Only {current.stays} {current.stays === 1 ? "visit" : "visits"} in this period, so the averages can swing a lot.
         </p>
       )}
+
+      <Visits visits={data.visits} label={label} />
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card

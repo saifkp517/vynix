@@ -239,7 +239,7 @@ if you add a listener for it, don't destructure it like the others.
 | `GET /accounts/me`      | Bearer | The logged-in account                                         |
 | `GET /accounts/me/stats` | Bearer | The caller's own record: totals over every match, and the latest 50 (a match left and rejoined counts once) |
 | `GET /leaderboard?mode=ffa\|teams` | none, or Bearer for one's own place | The best lives of the day (§5d-3; format `shared/leaderboard.ts`) |
-| `GET /stats?period=24h\|7d\|30d` | Bearer `STATS_KEY` | Operator dashboard data (§5e). 503 if `STATS_KEY` is unset; 10 wrong keys per IP per 15 min, then 429 |
+| `GET /stats?period=24h\|7d\|30d&hide=name,name` | Bearer `STATS_KEY` | Operator dashboard data (§5e). 503 if `STATS_KEY` is unset; 10 wrong keys per IP per 15 min, then 429 |
 
 CORS for both REST (`main.ts` → `app.enableCors`) and socket.io (`game.gateway.ts` →
 `@WebSocketGateway({ cors: ... })`) independently allow-list the same three origins
@@ -442,6 +442,11 @@ No names, addresses or socket ids are stored in these tables (replays, §5f, do 
 
 - **Visit length:** from entering the arena (or the start of a player-made room) until the visit ends. Guests count;
   bots and waiting-room time never do. Coming back within the minute is the same visit.
+- **How visits went** (`players.queries.ts`, from the `visits` table): under a minute, at the same time as another real
+  player in that arena, and kills and deaths. Only visits that have ended.
+- **Hide my visits** (`hide`, usernames) leaves out those accounts' visits and lives, and arenas nobody else played in.
+  `stat_stays` doesn't say whose a stay is, so it is matched to a row of `visits` by arena, start and end. Guests can't
+  be hidden, and "open now" counts everyone.
 - **Life length:** from a spawn to the death or the end of the visit, from the `lives` table (`LivesService.lengths`).
 - **Arena length:** from opening to closing. Arenas still open are left out. A waiting room that never starts is not one.
 - **Bandwidth:** bytes over real players' sockets during their stays, read from counters at join and at

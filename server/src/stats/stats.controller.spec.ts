@@ -49,13 +49,20 @@ describe('StatsController access', () => {
       recent: [],
       recordings: [{ id: 'a' }],
     });
-    expect(summary).toHaveBeenCalledWith('7d');
+    expect(summary).toHaveBeenCalledWith('7d', undefined, []);
   });
 
   it('defaults to 24 hours', () => {
     call(`Bearer ${KEY}`, '1.1.1.1', undefined);
     controller.summary(`Bearer ${KEY}`, '1.1.1.1');
-    expect(summary).toHaveBeenLastCalledWith('24h');
+    expect(summary).toHaveBeenLastCalledWith('24h', undefined, []);
+  });
+
+  it('passes on the names to hide', () => {
+    controller.summary(`Bearer ${KEY}`, '1.1.1.1', '24h', ' ann, ,bob');
+    expect(summary).toHaveBeenLastCalledWith('24h', undefined, ['ann', 'bob']);
+    controller.summary(`Bearer ${KEY}`, '1.1.1.1', '24h', ['ann']); // ?hide=..&hide=..
+    expect(summary).toHaveBeenLastCalledWith('24h', undefined, []);
   });
 
   it('refuses everything, even a guess at the empty key, when STATS_KEY is unset or empty', () => {

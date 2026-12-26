@@ -3,6 +3,7 @@
 // in the code, the URL or a cookie.
 import { SERVER_URL as API_URL } from "@/lib/serverUrl";
 const KEY_STORAGE = "statsKey";
+const HIDE_STORAGE = "statsHide";
 
 export type Period = "24h" | "7d" | "30d";
 export const PERIODS: { id: Period; label: string }[] = [
@@ -25,6 +26,18 @@ interface Totals {
   measuredMatches: number;
 }
 
+export interface VisitFigures {
+  visits: number;
+  /** Under a minute. */
+  short: number;
+  /** Neither killed nor died. */
+  noFight: number;
+  avgKills: number | null;
+  avgDeaths: number | null;
+  /** In the arena at the same time as another real player. */
+  together: number;
+}
+
 export interface StatsSummary {
   generatedAt: number;
   period: Period;
@@ -39,6 +52,9 @@ export interface StatsSummary {
     medianTotalBytes: number | null;
   };
   previous: Totals;
+  visits: { current: VisitFigures; previous: VisitFigures };
+  /** Names asked to be hidden that no account has. */
+  unknownNames: string[];
   guests: { stays: number; avgStayMs: number | null };
   accounts: { stays: number; avgStayMs: number | null };
   quick: { matches: number; avgMatchMs: number | null; avgTotalBytes: number | null };
@@ -75,8 +91,9 @@ export class StatsError extends Error {
   }
 }
 
-export async function fetchStats(key: string, period: Period, signal: AbortSignal): Promise<StatsSummary> {
-  const res = await fetchOperator(`/stats?period=${period}`, key, signal);
+/** `hide`: usernames whose visits to leave out, comma-separated. */
+export async function fetchStats(key: string, period: Period, hide: string, signal: AbortSignal): Promise<StatsSummary> {
+  const res = await fetchOperator(`/stats?${new URLSearchParams({ period, ...(hide && { hide }) })}`, key, signal);
   return (await res.json()) as StatsSummary;
 }
 
@@ -116,6 +133,30 @@ export function saveKey(key: string | null) {
     else window.localStorage.removeItem(KEY_STORAGE);
   } catch {
     // Storage blocked: the key lasts until the page is closed.
+  }
+}
+
+export interface HideSetting {
+  on: boolean;
+  /** Comma-separated usernames. */
+  names: string;
+}
+
+export function loadHide(): HideSetting {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(HIDE_STORAGE) ?? "null") as HideSetting | null;
+    if (saved) return { on: !!saved.on, names: String(saved.names ?? "") };
+  } catch {
+    // Blocked or unreadable: start afresh.
+  }
+  return { on: false, names: "" };
+}
+
+export function saveHide(hide: HideSetting) {
+  try {
+    window.localStorage.setItem(HIDE_STORAGE, JSON.stringify(hide));
+  } catch {
+    // Storage blocked: lasts until the page is closed.
   }
 }
 

@@ -94,7 +94,8 @@ sqlite3 /var/lib/vynix/accounts.sqlite ".backup '/root/accounts-backup.sqlite'"
 
 ## Stats dashboard
 
-`/stats` on the client shows how long visits, lives and arenas last on average, and data per arena. It is for the operator only: it needs a secret, `STATS_KEY`, and the game server refuses all stats requests
+`/stats` on the client shows how long visits, lives and arenas last on average, how visits went (left within a minute, met another person, kills and deaths), and data per arena.
+"Hide my visits" leaves out the accounts you name; stay logged in while testing, as guests can't be told apart. It is for the operator only: it needs a secret, `STATS_KEY`, and the game server refuses all stats requests
 while it is unset. The page isn't linked from the game.
 
 On the VPS, create the key in an environment file that `deploy/setup-vps.sh` already tells the service to read
@@ -109,6 +110,19 @@ systemctl restart vynix
 
 A server set up before this existed needs `deploy/setup-vps.sh` run once more so the service reads the file.
 Locally, put `STATS_KEY=...` in `server/.env`, run the server and client, and open `http://localhost:3000/stats`.
+### PostHog
+
+With `NEXT_PUBLIC_POSTHOG_KEY` set when the client is built, PostHog gets landing page views and four game events:
+`arena_entered`, `first_kill`, `first_death` and `visit_ended` (seconds, kills, deaths, reason). Use it for:
+
+- **Real players per day:** a trend of unique users with `arena_entered`.
+- **Came back another day:** retention, from `arena_entered` to `arena_entered`.
+- **Where they come from:** a funnel from `$pageview` to `arena_entered`, broken down by `utm_source`. Post links such as
+  `/?utm_source=reddit&utm_campaign=playmygame`.
+
+Leave out events with `resumed` = true (a refresh) when counting visits. Ad blockers hide some players, and the itch.io
+build sends nothing. A browser that has the stats key saved sends nothing either, so to see it work, use a private window.
+
 ### Replays
 
 Arenas are recorded in pieces of 5 minutes, listed under "Replays" while the arena still runs. One plays back in the

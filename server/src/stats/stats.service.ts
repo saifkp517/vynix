@@ -65,7 +65,7 @@ export class StatsService {
   // Per room number, so dropped when the room is removed (numbers are reused).
   private readonly live = new Map<string, LiveMatch>();
 
-  constructor(accounts: AccountsService, private readonly lives: LivesService) {
+  constructor(private readonly accounts: AccountsService, private readonly lives: LivesService) {
     this.db = this.open(accounts);
   }
 
@@ -204,12 +204,22 @@ export class StatsService {
     }
   }
 
-  /** Everything the stats page shows for a period; null if the database is off. */
-  summary(period: Period, now = Date.now()) {
+  /**
+   * Everything the stats page shows for a period; null if the database is off.
+   * `hide`: usernames whose visits to leave out, such as the operator's own.
+   */
+  summary(period: Period, now = Date.now(), hide: string[] = []) {
     if (!this.db) return null;
     const running = [...this.live.values()].map((m) => m.matchId);
-    const lengths = (from: number, to: number) => this.lives.lengths(from, to);
-    return { ...summarize(this.db, period, now, running, lengths), live: this.running(now) };
+    const found = hide.map((name) => ({ name, account: this.accounts.findByUsername(name) }));
+    const hidden = found.flatMap(({ account }) => (account ? [account.id] : []));
+    const lengths = (from: number, to: number) => this.lives.lengths(from, to, hidden);
+    return {
+      ...summarize(this.db, period, now, running, lengths, hidden),
+      live: this.running(now),
+      /** Names to hide that no account has, so a typo doesn't go unnoticed. */
+      unknownNames: found.filter(({ account }) => !account).map(({ name }) => name),
+    };
   }
 
   /** Arenas open now. Kept apart from the averages, which only cover closed ones. */

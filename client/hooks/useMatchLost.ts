@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { visitEnded, visitStarted } from "@/lib/analytics";
 import { setArenaLive } from "@/lib/arenaEmit";
 import { currentRun, forgetRun, handOverRun, resumeToken } from "@/lib/run";
 import socket from "@/lib/socket";
@@ -48,6 +49,7 @@ export function useMatchLost(roomId: string): Connection {
     const lose = (lost: MatchLost, findAnother = false) => {
       if (!live) return;
       live = false;
+      visitEnded("lost");
       clearTimeout(retry);
       setArenaLive(false);
       stopAllSounds();
@@ -69,6 +71,7 @@ export function useMatchLost(roomId: string): Connection {
       }
       if (!live) return;
       if (reply.status === "in") {
+        visitStarted(roomId);
         setState({ entered: true, reconnecting: false, lost: null, findAnother: false });
         return;
       }
@@ -101,6 +104,9 @@ export function useMatchLost(roomId: string): Connection {
       lose(removedFor(message));
     };
 
+    const onPageHide = () => visitEnded("page closed");
+
+    window.addEventListener("pagehide", onPageHide);
     socket.on("connect", enter);
     socket.on("disconnect", onDisconnect);
     socket.on("replaced", onReplaced);
@@ -109,6 +115,8 @@ export function useMatchLost(roomId: string): Connection {
     else socket.connect();
     return () => {
       live = false;
+      visitEnded("left");
+      window.removeEventListener("pagehide", onPageHide);
       clearTimeout(retry);
       setArenaLive(true);
       socket.off("connect", enter);

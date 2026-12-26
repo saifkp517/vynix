@@ -25,6 +25,10 @@ import { StatsService } from './stats.service';
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
+/** "ann,bob" from the query. */
+const namesIn = (value: unknown): string[] =>
+  typeof value === 'string' ? value.slice(0, 500).split(',').map((name) => name.trim()).filter(Boolean).slice(0, 20) : [];
+
 /** Operator-only: every request needs `Authorization: Bearer <STATS_KEY>`. */
 @Controller('stats')
 export class StatsController {
@@ -42,12 +46,13 @@ export class StatsController {
     @Headers('authorization') header: string | undefined,
     @Ip() ip: string,
     @Query('period') period: string = '24h',
+    @Query('hide') hide?: unknown,
   ) {
     this.authorize(header, ip);
     if (!isPeriod(period)) {
       throw new BadRequestException({ code: 'bad_period', message: 'Period must be 24h, 7d or 30d.' });
     }
-    const summary = this.stats.summary(period);
+    const summary = this.stats.summary(period, undefined, namesIn(hide));
     if (!summary) {
       throw new ServiceUnavailableException({
         code: 'no_database',

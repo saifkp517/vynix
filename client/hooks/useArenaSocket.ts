@@ -13,6 +13,7 @@
  * navigation guards in page.tsx (leaving on unmount, popstate).
  */
 
+import { countDeath, countKill } from '@/lib/analytics';
 import { playSound } from '@/lib/sound';
 import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
 import type { OrbLevel } from '../../shared/mana';
@@ -314,6 +315,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       if (victimId === me()) {
         killerIdRef.current = killerId;
         useGameInfoStore.getState().setKillerName(killerName);
+        countDeath();
       }
 
       // effect 2 of 4 — Scoreboard: kills/deaths tally + kill feed entry
@@ -343,6 +345,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       // killer), death animation, then delayed removal. The delay must stay
       // above DeathExplosion's LIFETIME or debris pops out early.
       if (killerId === me()) {
+        if (victimId !== killerId) countKill();
         onKillCreditedRef.current?.(victimName, killMethod(bonuses));
       }
       remoteDeathEvent.emit('playDeathAnimation', { id: victimId });

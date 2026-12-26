@@ -74,6 +74,7 @@ export class LivesService {
         );
         CREATE INDEX IF NOT EXISTS visits_account ON visits (account_id, ended_at);
         CREATE INDEX IF NOT EXISTS visits_ended ON visits (ended_at);
+        CREATE INDEX IF NOT EXISTS visits_arena ON visits (arena);
         CREATE TABLE IF NOT EXISTS lives (
           id         TEXT PRIMARY KEY,
           visit_id   TEXT NOT NULL REFERENCES visits(id) ON DELETE CASCADE,
@@ -147,15 +148,16 @@ export class LivesService {
     }
   }
 
-  /** How long the lives that ended from `from` up to `to` lasted, guests' included. */
-  lengths(from: number, to: number): { lives: number; avgLifeMs: number | null; medianLifeMs: number | null } {
+  /** How long the lives that ended from `from` up to `to` lasted, guests' included, those of `hidden` accounts not. */
+  lengths(from: number, to: number, hidden: number[] = []): { lives: number; avgLifeMs: number | null; medianLifeMs: number | null } {
     const ms = this.db
       ? (this.db
           .prepare(
             `SELECT ended_at - started_at AS ms FROM lives
-             WHERE ended_at >= ? AND ended_at < ? AND how_ended IS NOT NULL ORDER BY ms`,
+             WHERE ended_at >= ? AND ended_at < ? AND how_ended IS NOT NULL
+               AND visit_id NOT IN (SELECT id FROM visits WHERE account_id IN (SELECT value FROM json_each(?))) ORDER BY ms`,
           )
-          .all(from, to) as { ms: number }[]).map((r) => r.ms)
+          .all(from, to, JSON.stringify(hidden)) as { ms: number }[]).map((r) => r.ms)
       : [];
     if (!ms.length) return { lives: 0, avgLifeMs: null, medianLifeMs: null };
     const half = (ms.length - 1) / 2;

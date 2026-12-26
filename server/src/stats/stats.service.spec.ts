@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { AccountsService } from '../accounts/accounts.service';
-import { LivesService } from '../accounts/lives.service';
+import { LivesService, type VisitRow } from '../accounts/lives.service';
 import { StatsService, type StatSocket } from './stats.service';
 
 const MIN = 60_000;
@@ -113,6 +113,47 @@ describe('StatsService', () => {
       [life(1, MIN, 'bot'), life(2, 2 * MIN, 'bot'), life(3, 6 * MIN, 'bot'), life(4, 50 * MIN, null)],
     );
     expect(stats.summary('24h', T0 + 60 * MIN)!.current).toMatchObject({ lives: 3, avgLifeMs: 3 * MIN, medianLifeMs: 2 * MIN });
+  });
+
+  describe('visits', () => {
+    const visit = (id: string, arena: string, from: number, to: number, more: Partial<VisitRow> = {}) =>
+      lives.save([{ id, arena, startedAt: T0 + from, kills: 0, deaths: 0, assists: 0, bestLife: 0, ended: true, ...more }], [], T0 + to);
+
+    it('counts short ones, company, and fights', () => {
+      visit('a', 'm1', 0, 10 * MIN, { kills: 4, deaths: 2 });
+      visit('b', 'm1', 2 * MIN, 2 * MIN + 59_000, { deaths: 2 }); // with a
+      visit('c', 'm1', 10 * MIN, 11 * MIN); // as a leaves; exactly a minute
+      visit('d', 'm2', 0, 5 * MIN); // at a's time, elsewhere
+      visit('e', 'm2', 20 * MIN, 21 * MIN, { ended: false }); // still playing
+      expect(stats.summary('24h', T0 + 30 * MIN)!.visits.current).toEqual({
+        visits: 4, short: 1, together: 2, noFight: 2, avgKills: 1, avgDeaths: 1,
+      });
+      expect(stats.summary('24h', T0 + 30 * MIN)!.visits.previous).toMatchObject({ visits: 0, short: 0, avgKills: null });
+    });
+
+    it('leaves out hidden accounts everywhere, but they are company', async () => {
+      const [{ account: me }, { account: other }] = [await accounts.signup('Me', 'password1'), await accounts.signup('Other', 'password1')];
+      const [a, b, c] = [connect('a', me.id), connect('b'), connect('c', other.id)];
+      await startRoom('1', 'both', [a, b, c]);
+      visit('b', 'both', 0, 2 * MIN);
+      stats.playerLeft('1', 'b', T0 + 2 * MIN);
+      visit('c', 'both', 0, 4 * MIN, { accountId: other.id });
+      stats.playerLeft('1', 'c', T0 + 4 * MIN);
+      visit('a', 'both', 0, 9 * MIN, { accountId: me.id });
+      stats.matchEnded('1', T0 + 9 * MIN);
+      await startRoom('2', 'mine', [a], T0);
+      visit('a2', 'mine', 0, 30 * MIN, { accountId: me.id });
+      stats.matchEnded('2', T0 + 30 * MIN);
+
+      const all = stats.summary('24h', T0 + 60 * MIN)!;
+      expect(all.current).toMatchObject({ matches: 2, stays: 4 });
+      const without = stats.summary('24h', T0 + 60 * MIN, ['me', 'nobody'])!;
+      expect(without.unknownNames).toEqual(['nobody']);
+      expect(without.current).toMatchObject({ matches: 1, stays: 2, avgStayMs: 3 * MIN, medianStayMs: 3 * MIN });
+      expect(without.accounts.stays).toBe(1);
+      expect(without.recent).toMatchObject([{ matchId: 'both', stays: 2 }]);
+      expect(without.visits.current).toMatchObject({ visits: 2, together: 2 });
+    });
   });
 
   it('does not count waiting-room time, and a waiting room that never starts is not a match', async () => {

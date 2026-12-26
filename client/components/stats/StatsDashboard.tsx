@@ -5,10 +5,13 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { INPUT, PRIMARY, SMALL } from "@/components/lobby/LobbyDialog";
 import {
   fetchStats,
+  loadHide,
   loadKey,
   PERIODS,
+  saveHide,
   saveKey,
   StatsError,
+  type HideSetting,
   type Period,
   type StatsSummary,
 } from "@/lib/stats";
@@ -18,9 +21,10 @@ const REFRESH_MS = 30_000;
 
 type Result = { data: StatsSummary; at: number };
 
-/** Loads the numbers for `period` now, and again every 30 s while the tab is visible. */
-function useStats(key: string | null, period: Period) {
-  const [results, setResults] = useState<Partial<Record<Period, Result>>>({});
+/** Loads the numbers for `period` now, and again every 30 s while the tab is visible. `hide`: names to leave out. */
+function useStats(key: string | null, period: Period, hide: string) {
+  const [results, setResults] = useState<Record<string, Result>>({});
+  const shown = `${period}|${hide}`;
   const [error, setError] = useState<StatsError | null>(null);
   const [updating, setUpdating] = useState(false);
   const [manual, setManual] = useState(0);
@@ -37,9 +41,9 @@ function useStats(key: string | null, period: Period) {
     const load = async () => {
       setUpdating(true);
       try {
-        const data = await fetchStats(key, period, abort.signal);
+        const data = await fetchStats(key, period, hide, abort.signal);
         saveKey(key); // remembered once it is known to work
-        setResults((prev) => ({ ...prev, [period]: { data, at: Date.now() } }));
+        setResults((prev) => ({ ...prev, [shown]: { data, at: Date.now() } }));
         setError(null);
       } catch (err) {
         if (abort.signal.aborted) return;
@@ -70,10 +74,10 @@ function useStats(key: string | null, period: Period) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [key, period, manual]);
+  }, [key, period, hide, shown, manual]);
 
   return {
-    result: results[period],
+    result: results[shown] as Result | undefined,
     error,
     updating,
     refresh: () => setManual((n) => n + 1),
@@ -86,10 +90,18 @@ export function StatsDashboard() {
   const [key, setKey] = useState<string | null | undefined>(undefined);
   const [keyMessage, setKeyMessage] = useState<string | null>(null);
   const [period, setPeriod] = useState<Period>("24h");
-  const stats = useStats(key ?? null, period);
+  const [hide, setHide] = useState<HideSetting>({ on: false, names: "" });
+  const stats = useStats(key ?? null, period, hide.on ? hide.names : "");
   const { error, reset } = stats;
 
-  useEffect(() => setKey(loadKey()), []);
+  useEffect(() => {
+    setHide(loadHide());
+    setKey(loadKey());
+  }, []);
+  const changeHide = (next: HideSetting) => {
+    saveHide(next);
+    setHide(next);
+  };
 
   // A wrong key is forgotten, and asked for again.
   useEffect(() => {
@@ -160,6 +172,7 @@ export function StatsDashboard() {
             </span>
           </p>
         </div>
+        <HidePicker value={hide} onChange={changeHide} unknown={result?.data.unknownNames ?? []} />
       </header>
 
       {blocking ? (
@@ -222,6 +235,56 @@ function KeyForm({ message, onSubmit }: { message: string | null; onSubmit: (key
       <button type="submit" disabled={!value.trim()} className={`${PRIMARY} w-full py-2.5`}>
         Open dashboard
       </button>
+    </form>
+  );
+}
+
+/** Leaves out the operator's own testing. The names apply on Enter or on leaving the field, not on every letter. */
+function HidePicker({ value, onChange, unknown }: { value: HideSetting; onChange: (h: HideSetting) => void; unknown: string[] }) {
+  const [names, setNames] = useState(value.names);
+  useEffect(() => setNames(value.names), [value.names]);
+  const apply = () => {
+    const tidy = names.split(",").map((n) => n.trim()).filter(Boolean).join(",");
+    if (tidy !== value.names) onChange({ ...value, names: tidy });
+  };
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        apply();
+      }}
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-neutral-200"
+    >
+      <label className="flex cursor-pointer items-center gap-2">
+        <input
+          type="checkbox"
+          checked={value.on}
+          onChange={(e) => onChange({ ...value, on: e.target.checked })}
+          className="h-4 w-4 accent-emerald-400"
+        />
+        Hide my visits
+      </label>
+      {value.on && (
+        <>
+          <div className="w-64 max-w-full">
+            <input
+              aria-label="Usernames to hide, separated by commas"
+              aria-describedby="hide-note"
+              placeholder="Your usernames, with commas"
+              autoComplete="off"
+              value={names}
+              onChange={(e) => setNames(e.target.value)}
+              onBlur={apply}
+              className={INPUT}
+            />
+          </div>
+          <p id="hide-note" role="status" className={`text-xs ${unknown.length ? "text-amber-200" : "text-neutral-300"}`}>
+            {unknown.length
+              ? `No account called ${unknown.join(", ")}.`
+              : "Only visits made while logged in. “Open now” still includes you."}
+          </p>
+        </>
+      )}
     </form>
   );
 }
