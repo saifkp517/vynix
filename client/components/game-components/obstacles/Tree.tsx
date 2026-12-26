@@ -6,6 +6,8 @@ import { useFrame } from '@react-three/fiber';
 
 import type { Vegetation } from '@/app/types/types';
 import { useColliderRefs } from './useColliderRef';
+import { canopyMaterial, windTime } from './canopyMaterial';
+import { CROWN_SHAPE, PLATE_SHAPE, buildCanopy } from './canopyGeometry';
 import {
     CANOPY_PLATE_RADIUS,
     CANOPY_PLATE_Y_OFFSET,
@@ -61,32 +63,16 @@ export const TreeVisual: React.FC<{
         const aerialRoot = new THREE.CylinderGeometry(0.15, 0.25, 36, 5, 2, false);
         modifyGeometryForNaturalLook(aerialRoot);
 
-        // Top canopy — the crown cluster above the trunk, now a single solid
-        // object (see TOP_CANOPY_* in shared/treeConstants.ts) rather than
-        // three separately wind-swayed layers.
-        const topCanopy = new THREE.SphereGeometry(TOP_CANOPY_RADIUS, 12, 8);
-
-        // Wide spherical canopy to match other canopies, replacing cylinder
-        const canopyPlate = new THREE.SphereGeometry(3.5, 12, 8); // Slightly larger than topCanopy
-
-        // Add organic variation
-        [topCanopy, canopyPlate].forEach(geo => {
-            modifyGeometryForOrganicShape(geo);
-        });
-
         // Far versions: bare minimum shapes, drawn past TREE_NEAR_DISTANCE.
         const farTrunk = new THREE.CylinderGeometry(TRUNK_TOP_RADIUS, TRUNK_COLLIDER_RADIUS, 48, 5, 1, true);
-        const farTopCanopy = new THREE.SphereGeometry(TOP_CANOPY_RADIUS, 6, 3);
-        const farCanopyPlate = new THREE.SphereGeometry(3.5, 6, 3);
-
         return {
             mainTrunk,
             aerialRoot,
-            topCanopy: shadeFacets(topCanopy, 1),
-            canopyPlate: shadeFacets(canopyPlate, 2),
+            topCanopy: buildCanopy(CROWN_SHAPE),
+            canopyPlate: buildCanopy(PLATE_SHAPE),
             farTrunk,
-            farTopCanopy: shadeFacets(farTopCanopy, 3),
-            farCanopyPlate: shadeFacets(farCanopyPlate, 4),
+            farTopCanopy: buildCanopy(CROWN_SHAPE, true),
+            farCanopyPlate: buildCanopy(PLATE_SHAPE, true),
         };
     }, []);
 
@@ -117,30 +103,6 @@ export const TreeVisual: React.FC<{
         return geometry;
     }
 
-    // Helper function for more organic foliage shapes
-    function modifyGeometryForOrganicShape(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
-        const posAttr = geometry.attributes.position as THREE.BufferAttribute;
-
-        for (let i = 0; i < posAttr.count; i++) {
-            const x = posAttr.getX(i);
-            const y = posAttr.getY(i);
-            const z = posAttr.getZ(i);
-
-            // More pronounced variation for canopy elements
-            const xNoise = simplex3D(x * 0.5, y * 0.3, z * 0.5) * 0.35;
-            const yNoise = simplex3D(x * 0.4, y * 0.5, z * 0.4) * 0.25;
-            const zNoise = simplex3D(x * 0.5, y * 0.3, z * 0.5) * 0.35;
-
-            // Create uneven, natural-looking surfaces
-            posAttr.setX(i, x + xNoise);
-            posAttr.setY(i, y + yNoise);
-            posAttr.setZ(i, z + zNoise);
-        }
-
-        geometry.computeVertexNormals();
-        return geometry;
-    }
-
     // Simplified 3D simplex noise function for natural variation
     function simplex3D(x: number, y: number, z: number) {
         // Simple pseudorandom function that looks organic enough
@@ -158,11 +120,11 @@ export const TreeVisual: React.FC<{
         const rootMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#7c6253', flatShading: true }));
 
         // Top canopy (crown cluster) material
-        const canopyBaseMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#52745e', flatShading: true, vertexColors: true }));
+        const canopyBaseMaterial = canopyMaterial('#52745e', TOP_CANOPY_RADIUS);
 
         // Bottom canopy plate, the wide layer: a touch lighter than the crown so
         // the two still read apart. Both get a per-tree tint (canopyTint).
-        const plateMaterial = litByOrbs(new THREE.MeshLambertMaterial({ color: '#55775d', flatShading: true, vertexColors: true }));
+        const plateMaterial = canopyMaterial('#55775d', CANOPY_PLATE_RADIUS);
 
         return {
             trunkMaterial,
@@ -171,6 +133,8 @@ export const TreeVisual: React.FC<{
             plateMaterial
         };
     }, []);
+
+    useFrame((_, delta) => { windTime.value += Math.min(delta, 0.1); });
 
     // Group the bubble's trees into square world-space cells. Each tree lands
     // in exactly one cell (floor of its x/z), so chunking never drops or
@@ -248,37 +212,15 @@ function seedFromPosition(x: number, z: number): number {
 }
 
 /**
- * Gives every triangle its own brightness, as vertex colours. Strong on the
- * underside, which only gets even bounce light and would otherwise read as one
- * flat ceiling; faint on top, where the sun already picks the facets out.
- */
-function shadeFacets(source: THREE.BufferGeometry, seed: number): THREE.BufferGeometry {
-    const geometry = source.index ? source.toNonIndexed() : source;
-    const position = geometry.attributes.position;
-    const colours = new Float32Array(position.count * 3);
-    const rand = mulberry32(seed);
-    const triangle = new THREE.Triangle();
-    const normal = new THREE.Vector3();
-    for (let i = 0; i < position.count; i += 3) {
-        triangle.setFromAttributeAndIndices(position, i, i + 1, i + 2);
-        const under = triangle.getNormal(normal).y < 0;
-        const shade = 1 + (rand() - 0.5) * (under ? 0.6 : 0.12);
-        colours.fill(shade, i * 3, i * 3 + 9);
-    }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-    return geometry;
-}
-
-/**
- * A tree's green: multiplies its canopy materials, leaning yellow or blue and a
- * little lighter or darker. From the position only, so it is the same after any
+ * A tree's green: multiplies its canopy materials, leaning yellow or blue and
+ * lighter or darker, enough to tell neighbours apart at night. From the position only, so it is the same after any
  * rebuild and on the near and far versions.
  */
 function canopyTint(x: number, z: number, out: THREE.Color): THREE.Color {
     const rand = mulberry32(seedFromPosition(x, z) ^ 0x51f0);
     const hue = rand() - 0.5;
-    const light = 0.92 + rand() * 0.18;
-    return out.setRGB(light * (1 + hue * 0.25), light, light * (1 - hue * 0.25));
+    const light = 0.72 + rand() * 0.6;
+    return out.setRGB(light * (1 + hue * 0.8), light * (1 + hue * 0.1), light * (1 - hue * 0.4));
 }
 
 type TreeGeometries = {
@@ -342,8 +284,9 @@ const TreeChunk: React.FC<{
     const dummy = useMemo(() => new THREE.Object3D(), []);
     const tint = useMemo(() => new THREE.Color(), []);
 
-    // No wind-sway animation on either canopy layer: both are solid,
-    // collidable objects (see TreeColliders), placed once and never moved.
+    // Both canopy layers are solid, collidable objects (see TreeColliders),
+    // placed once. Their sway is in the shader and all but spares the walkable
+    // top (canopyMaterial.ts).
 
     useEffect(() => {
         const trunk = mainTrunkRef.current;

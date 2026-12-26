@@ -26,12 +26,15 @@ import {
   addCameraShake,
   explosionsPending,
   fireballs,
+  hearingDistance,
   takeExplosion,
   updateFireballs,
-  volumeAt,
 } from '@/lib/fireballs';
-import { playSound } from '@/lib/sound';
-import { EXPLOSION_RADIUS, FIREBALL_RADIUS, FIREBALL_SPEED } from '../../../../shared/fireball';
+import { addCameraKick } from '@/lib/cameraKick';
+import { loadCombatSounds, playBlast } from '@/lib/combatSound';
+import { effectDelta } from '@/lib/hitStop';
+import { addBlastLight, ageBlastLights } from '../player/orbLight';
+import { EXPLOSION_RADIUS, FIREBALL_RADIUS, FIREBALL_SPEED, type Vec3Like } from '../../../../shared/fireball';
 import { distancePower } from '../../../../shared/distancePower';
 import { LEVEL_BLAST_RADIUS, LEVEL_FIREBALL_COLOR } from '../../../../shared/levels';
 import { levelOf } from '@/lib/levels';
@@ -56,6 +59,11 @@ const BURST_PARTICLES = 26;
 /** Shake at the blast centre, before MAX_SHAKE caps it; falls off to nothing at SHAKE_RANGE. */
 const SHAKE_AT_CENTRE = 0.9;
 const SHAKE_RANGE = 45;
+/** The camera's push at the blast centre, fading like the shake. */
+const KICK_AT_CENTRE = 0.8;
+/** The blast's light on the ground, trees and balls: its reach in blast radii, and its strength. */
+const LIGHT_REACH = 3.2;
+const LIGHT_STRENGTH = 3;
 
 const ORANGE = new Color(1.0, 0.55, 0.12);
 const RED = new Color(0.9, 0.18, 0.05);
@@ -103,7 +111,7 @@ const _scale = new Vector3();
 const _color = new Color();
 const ZERO_SCALE = new Matrix4().makeScale(0, 0, 0);
 
-function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, cy: number, cz: number, level: number, blastScale: number) {
+function explode(x: number, y: number, z: number, fizzled: boolean, camera: Vec3Like, level: number, blastScale: number) {
   const scale = (fizzled ? 0.35 : 1) * blastScale;
   const main = LEVEL_COLORS[level];
   const dark = LEVEL_DARK[level];
@@ -135,18 +143,19 @@ function explode(x: number, y: number, z: number, fizzled: boolean, cx: number, 
   flash.level = level;
   flash.scale = blastScale;
 
+  addBlastLight(x, y, z, main, EXPLOSION_RADIUS * scale * LIGHT_REACH, fizzled ? LIGHT_STRENGTH / 2 : LIGHT_STRENGTH);
+
   if (fizzled) return;
 
   // Camera shake, scaled by distance (the cap is MAX_SHAKE in lib/fireballs).
-  const d = Math.hypot(x - cx, y - cy, z - cz);
+  const d = Math.hypot(x - camera.x, y - camera.y, z - camera.z);
   if (d < SHAKE_RANGE) {
     const k = 1 - d / SHAKE_RANGE;
     addCameraShake(SHAKE_AT_CENTRE * k * k);
+    addCameraKick(flash, camera, KICK_AT_CENTRE * k * k);
   }
 
-  // Sound, louder when close.
-  const volume = volumeAt(x, y, z, 1);
-  if (volume > 0.02) playSound('explosion', { volume, rate: 0.9 + Math.random() * 0.2 });
+  playBlast(hearingDistance(x, y, z), blastScale);
 }
 
 /** `rate` is how fast time runs (replays pause and speed up); the live game leaves it out. */
@@ -193,6 +202,7 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
   useEffect(() => {
     const { cores, glows, particles: pm, flashes: fm } = meshes;
     scene.add(cores, glows, pm, fm);
+    loadCombatSounds();
     return () => {
       scene.remove(cores, glows, pm, fm);
       meshes.dispose();
@@ -204,13 +214,15 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
     const cam = state.camera.position;
 
     updateFireballs(dt);
+    const effectDt = effectDelta(dt);
+    ageBlastLights(effectDt);
 
     // Explosions queued by the socket since the last frame.
     while (explosionsPending() > 0) {
       const e = takeExplosion();
       if (e) {
         const level = levelOf(e.casterId);
-        explode(e.x, e.y, e.z, e.fizzled, cam.x, cam.y, cam.z, e.blocked ? BLOCKED_LOOK : level, LEVEL_BLAST_RADIUS[level] * e.reach);
+        explode(e.x, e.y, e.z, e.fizzled, cam, e.blocked ? BLOCKED_LOOK : level, LEVEL_BLAST_RADIUS[level] * e.reach);
       }
     }
 
@@ -264,14 +276,14 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
         pm.setMatrixAt(i, ZERO_SCALE);
         continue;
       }
-      p.age += dt;
+      p.age += effectDt;
       if (p.age >= p.life) {
         p.active = false;
         pm.setMatrixAt(i, ZERO_SCALE);
         continue;
       }
-      p.vy -= p.gravity * dt;
-      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      p.vy -= p.gravity * effectDt;
+      p.x += p.vx * effectDt; p.y += p.vy * effectDt; p.z += p.vz * effectDt;
       const left = 1 - p.age / p.life;
       _pos.set(p.x, p.y, p.z);
       _scale.setScalar(p.size * (0.35 + 0.65 * left));
@@ -290,7 +302,7 @@ export const FireballRenderer: React.FC<{ rate?: () => number }> = ({ rate }) =>
         fm.setMatrixAt(i, ZERO_SCALE);
         continue;
       }
-      f.age += dt;
+      f.age += effectDt;
       if (f.age >= FLASH_LIFE_S) {
         f.active = false;
         fm.setMatrixAt(i, ZERO_SCALE);

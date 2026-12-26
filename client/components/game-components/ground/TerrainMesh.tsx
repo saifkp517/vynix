@@ -9,15 +9,15 @@
 // only chunks whose level changes are rebuilt, a few per frame, so the map is
 // never missing anywhere. Each chunk carries a skirt (a strip hanging down
 // from its edges) that hides the cracks where neighbours of different detail
-// meet. Each chunk is NON-INDEXED (three private vertices per triangle) so
-// every face can take its own colour:
-//   - near-flat faces are grass: broad light, dark and mossy patches taken from
-//     noise on world position, each face a touch lighter or darker;
-//   - steep faces are grey-brown rock;
-//   - the thin band in between is orange-brown dirt.
-// Soft shade round trunk bases and under canopies is baked into the vertex
-// colours as each chunk is built (TreeShade below).
-// Vertex colours + MeshLambertMaterial({ flatShading }): no textures at all.
+// meet. What the ground is made of is decided per pixel in the shader
+// (groundMaterial below), from the slope, so no colour border follows a
+// triangle's edge:
+//   - near-flat ground is grass: broad light, dark and mossy patches taken from
+//     noise on world position (per vertex, they are far bigger than a cell);
+//   - steep ground is grey-brown rock;
+//   - the thin, ragged band in between is brown dirt.
+// Soft shade round trunk bases, under canopies and at the foot of cliffs is baked into the vertex
+// colours' alpha as each chunk is built (TreeShade below). No textures at all.
 
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
@@ -82,14 +82,15 @@ const GRASS_DARK = new THREE.Color('#4a6033');
 const GRASS_MID = new THREE.Color('#5c7238');
 const GRASS_LIGHT = new THREE.Color('#70833f');
 const GRASS_MOSS = new THREE.Color('#456340');
-const DIRT = new THREE.Color('#8a5f3a');
+// Duller than dirt looks by day: the orbs' warm light pushes it towards orange.
+const DIRT = new THREE.Color('#7d5a38');
 const ROCK = new THREE.Color('#736c60');
 
-// Face-normal thresholds (the normal's Y component = cosine of the slope angle).
+// Slope thresholds (the normal's Y component = cosine of the slope angle).
 const GRASS_MIN_NY = 0.82; // under ~35 degrees: green top
 const ROCK_MAX_NY = 0.7; // over ~45 degrees: bare cliff face; the thin band between is dirt
 
-/** Deterministic 0..1 hash of an integer cell pair, so a face keeps its shade across rebuilds. */
+/** Deterministic 0..1 hash of an integer cell pair, the same on every rebuild. */
 function hash2(a: number, b: number, c: number): number {
   let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -121,25 +122,6 @@ function grassColour(x: number, z: number, out: THREE.Color): THREE.Color {
   const tone = 0.65 * valueNoise(x, z, 46, 101) + 0.35 * valueNoise(x, z, 17, 102);
   out.copy(GRASS_DARK).lerp(GRASS_MID, smoothstep(0.3, 0.47, tone)).lerp(GRASS_LIGHT, smoothstep(0.53, 0.7, tone));
   return out.lerp(GRASS_MOSS, smoothstep(0.57, 0.74, valueNoise(x, z, 29, 103)));
-}
-
-/** A face's colour; `grass` is the patch colour of the cell it belongs to. */
-function faceColour(
-  ny: number, gi: number, gj: number, tri: number, grass: THREE.Color, out: THREE.Color,
-): THREE.Color {
-  const r = hash2(gi, gj, tri);
-  // A ragged boundary: nudge the thresholds per face so the green/dirt/rock
-  // edges are not perfectly smooth contour lines.
-  const jitter = (hash2(gi + 91, gj - 17, tri) - 0.5) * 0.05;
-  const shade = 0.91 + r * 0.18; // each face slightly lighter or darker
-  if (ny >= GRASS_MIN_NY + jitter) {
-    out.copy(grass);
-  } else if (ny >= ROCK_MAX_NY + jitter) {
-    out.copy(DIRT);
-  } else {
-    out.copy(ROCK);
-  }
-  return out.multiplyScalar(shade);
 }
 
 // ── Tree shade ────────────────────────────────────────────────────────────────
@@ -238,132 +220,189 @@ function shadeAt(x: number, y: number, z: number, near: ShadeTree[], trunks: boo
 
 // ── Chunk geometry ────────────────────────────────────────────────────────────
 
-const _c = new THREE.Color();
 /** How far chunk skirts hang below the edge: deeper than any gap between detail levels. */
 const SKIRT_DEPTH = 12;
+/** Up to this cell size the slope at a corner is read off the neighbouring corners. */
+const FINE_CELL = 3;
 
+/** Brightness (linear light) deep in the corner under a tall cliff. */
+const CLIFF_SHADE = 0.45;
+/** How far off, in slope steps, a cliff still shades the ground. */
+const CLIFF_REACH = 3;
+
+/** Brightness 0..1 of ground whose surroundings, `distance` away, rise at most `rise` above it. */
+const cliffShade = (rise: number, distance: number) =>
+  1 - (1 - CLIFF_SHADE) * smoothstep(0.7, 3.2, rise / distance);
+
+/**
+ * One chunk: a grid of shared vertices plus its skirt. `slopeStep` is the
+ * distance slopes are measured over; give every level the finest level's cell,
+ * so that neighbours of different detail agree on the ground type along their edge.
+ */
 export function buildChunkGeometry(
-  ci: number, cj: number, cell: number, trees: TreeShade | null = null,
+  ci: number, cj: number, cell: number, trees: TreeShade | null = null, slopeStep = cell,
 ): THREE.BufferGeometry {
   const n = Math.round(CHUNK_SIZE / cell);
   const x0 = ci * CHUNK_SIZE;
   const z0 = cj * CHUNK_SIZE;
-
-  // Heights at the (n+1)^2 grid corners; every corner is shared by up to four cells.
   const stride = n + 1;
-  const heights = new Float32Array(stride * stride);
+  const gridCount = stride * stride;
+  const vertexCount = gridCount + 4 * stride; // the skirt's hem: one per edge corner
+
+  // The one-quad chunks far off are too coarse for shade, and one slope reading
+  // per 48 units would be noise: they use their own wide step.
+  const far = cell >= CHUNK_SIZE;
+  const fromGrid = far || (cell <= FINE_CELL && cell === slopeStep);
+
+  // Heights at the grid corners and a few steps outside them, so corners on the
+  // chunk's edge get the same slope and shade as in the chunk next door.
+  const apron = !far && fromGrid ? CLIFF_REACH : 1;
+  const pad = stride + 2 * apron;
+  const padded = new Float32Array(pad * pad);
+  for (let j = 0; j < pad; j++) {
+    for (let i = 0; i < pad; i++) padded[j * pad + i] = terrainHeight(x0 + (i - apron) * cell, z0 + (j - apron) * cell);
+  }
+
+  const near = trees && !far ? treesOver(trees, x0, z0) : [];
+  const trunks = cell <= TRUNK_SHADE_MAX_CELL;
+
+  const positions = new Float32Array(vertexCount * 3);
+  const colours = new Float32Array(vertexCount * 4);
+  const ups = new Float32Array(vertexCount);
+  const grass = new THREE.Color();
+
   for (let j = 0; j <= n; j++) {
-    for (let i = 0; i <= n; i++) heights[j * stride + i] = terrainHeight(x0 + i * cell, z0 + j * cell);
-  }
-
-  // Tree shade at the same corners. The one-quad chunks far off are too coarse for it.
-  const shades = new Float32Array(stride * stride).fill(1);
-  const near = trees && cell < CHUNK_SIZE ? treesOver(trees, x0, z0) : [];
-  if (near.length) {
-    const trunks = cell <= TRUNK_SHADE_MAX_CELL;
-    for (let j = 0; j <= n; j++) {
-      for (let i = 0; i <= n; i++) {
-        const k = j * stride + i;
-        shades[k] = shadeAt(x0 + i * cell, heights[k], z0 + j * cell, near, trunks);
+    for (let i = 0; i <= n; i++) {
+      const k = j * stride + i;
+      const q = (j + apron) * pad + i + apron;
+      const x = x0 + i * cell;
+      const z = z0 + j * cell;
+      const y = padded[q];
+      const step = fromGrid ? cell : slopeStep;
+      const west = fromGrid ? padded[q - 1] : terrainHeight(x - step, z);
+      const east = fromGrid ? padded[q + 1] : terrainHeight(x + step, z);
+      const north = fromGrid ? padded[q - pad] : terrainHeight(x, z - step);
+      const south = fromGrid ? padded[q + pad] : terrainHeight(x, z + step);
+      // The ground type goes by the slopes either side of the corner, averaged
+      // by size: a sharp ridge is level on average, but it is still cliff.
+      const steep2 = ((y - west) ** 2 + (y - east) ** 2 + (y - north) ** 2 + (y - south) ** 2) / (2 * step * step);
+      ups[k] = 1 / Math.sqrt(1 + steep2);
+      grassColour(x, z, grass);
+      // Cells bigger than a patch would checker: pull them towards the average.
+      if (far) grass.lerp(GRASS_MID, 0.7);
+      positions[k * 3] = x; positions[k * 3 + 1] = y; positions[k * 3 + 2] = z;
+      colours[k * 4] = grass.r; colours[k * 4 + 1] = grass.g; colours[k * 4 + 2] = grass.b;
+      let shade = near.length ? shadeAt(x, y, z, near, trunks) : 1;
+      if (!far) {
+        const reach = CLIFF_REACH * slopeStep;
+        const highest = fromGrid
+          ? Math.max(padded[q - apron], padded[q + apron], padded[q - apron * pad], padded[q + apron * pad])
+          : Math.max(terrainHeight(x - reach, z), terrainHeight(x + reach, z), terrainHeight(x, z - reach), terrainHeight(x, z + reach));
+        shade *= cliffShade(highest - y, reach);
       }
+      colours[k * 4 + 3] = shade;
     }
   }
 
-  // Skirt: two triangles per edge cell on each of the four sides, hanging
-  // SKIRT_DEPTH below the edge.
-  const triCount = n * n * 2 + 4 * n * 2;
-  const positions = new Float32Array(triCount * 9);
-  const colours = new Float32Array(triCount * 9);
-  let p = 0;
-
-  const grass = new THREE.Color(); // the patch colour of the cell being built
-  const pushTri = (
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    gi: number, gj: number, tri: number,
-    sa: number, sb: number, sc: number,
-  ) => {
-    // Face normal (a, b, c wound counter-clockwise seen from above).
-    const ux = bx - ax, uy = by - ay, uz = bz - az;
-    const vx = cx - ax, vy = cy - ay, vz = cz - az;
-    const nx = uy * vz - uz * vy;
-    const ny = uz * vx - ux * vz;
-    const nz = ux * vy - uy * vx;
-    const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
-    faceColour(ny / len, gi, gj, tri, grass, _c);
-    positions[p] = ax; positions[p + 1] = ay; positions[p + 2] = az;
-    positions[p + 3] = bx; positions[p + 4] = by; positions[p + 5] = bz;
-    positions[p + 6] = cx; positions[p + 7] = cy; positions[p + 8] = cz;
-    for (let k = 0; k < 3; k++) {
-      const s = k === 0 ? sa : k === 1 ? sb : sc;
-      colours[p + k * 3] = _c.r * s;
-      colours[p + k * 3 + 1] = _c.g * s;
-      colours[p + k * 3 + 2] = _c.b * s;
-    }
-    p += 9;
+  const index = new Uint16Array((n * n + 4 * n) * 6);
+  let t = 0;
+  const tri = (a: number, b: number, c: number) => {
+    index[t++] = a; index[t++] = b; index[t++] = c;
   };
-
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
-      const xa = x0 + i * cell;
-      const xb = xa + cell;
-      const za = z0 + j * cell;
-      const zb = za + cell;
-      const h00 = heights[j * stride + i];
-      const h10 = heights[j * stride + i + 1];
-      const h01 = heights[(j + 1) * stride + i];
-      const h11 = heights[(j + 1) * stride + i + 1];
-      const s00 = shades[j * stride + i];
-      const s10 = shades[j * stride + i + 1];
-      const s01 = shades[(j + 1) * stride + i];
-      const s11 = shades[(j + 1) * stride + i + 1];
-      const gi = ci * n + i;
-      const gj = cj * n + j;
-      grassColour((xa + xb) / 2, (za + zb) / 2, grass);
-      // The far, very coarse cells are bigger than a patch: one sample each would
-      // checker them, so pull them towards the average.
-      if (cell > 12) grass.lerp(GRASS_MID, 0.7);
+      const a = j * stride + i; // corners: a (x, z), b (+x), c (+z), d (both)
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
       // Alternate the diagonal so no direction is favoured.
-      if (((gi + gj) & 1) === 0) {
-        pushTri(xa, h00, za, xa, h01, zb, xb, h10, za, gi, gj, 0, s00, s01, s10);
-        pushTri(xb, h10, za, xa, h01, zb, xb, h11, zb, gi, gj, 1, s10, s01, s11);
+      if (((ci * n + i + cj * n + j) & 1) === 0) {
+        tri(a, c, b);
+        tri(b, c, d);
       } else {
-        pushTri(xa, h00, za, xa, h01, zb, xb, h11, zb, gi, gj, 0, s00, s01, s11);
-        pushTri(xa, h00, za, xb, h11, zb, xb, h10, za, gi, gj, 1, s00, s11, s10);
+        tri(a, c, d);
+        tri(a, d, b);
       }
     }
   }
 
-  // Skirts. Winding does not matter much (they are only ever seen in a crack),
-  // but both faces are emitted so a crack never shows sky from either side.
-  // a and b are indices into the corner grid.
-  const skirt = (ax: number, az: number, a: number, bx: number, bz: number, b: number, gi: number, gj: number) => {
-    const ay = heights[a], by = heights[b], sa = shades[a], sb = shades[b];
-    pushTri(ax, ay, az, bx, by, bz, ax, ay - SKIRT_DEPTH, az, gi, gj, 5, sa, sb, sa);
-    pushTri(bx, by, bz, bx, by - SKIRT_DEPTH, bz, ax, ay - SKIRT_DEPTH, az, gi, gj, 6, sb, sb, sa);
+  // Skirts: the edge's corners again, SKIRT_DEPTH lower and otherwise the same,
+  // so what shows through a crack looks like the ground beside it.
+  let hem = gridCount;
+  const skirt = (first: number, step: number) => {
+    for (let i = 0; i <= n; i++, hem++) {
+      const k = first + i * step;
+      positions.copyWithin(hem * 3, k * 3, k * 3 + 3);
+      positions[hem * 3 + 1] -= SKIRT_DEPTH;
+      colours.copyWithin(hem * 4, k * 4, k * 4 + 4);
+      ups[hem] = ups[k];
+      if (i < n) {
+        tri(k, k + step, hem);
+        tri(k + step, hem + 1, hem);
+      }
+    }
   };
-  for (let i = 0; i < n; i++) {
-    const xa = x0 + i * cell, xb = xa + cell;
-    // south edge (j = 0) and north edge (j = n)
-    skirt(xa, z0, i, xb, z0, i + 1, ci * n + i, cj * n);
-    const zn = z0 + n * cell;
-    skirt(xb, zn, n * stride + i + 1, xa, zn, n * stride + i, ci * n + i, cj * n + n);
-  }
-  for (let j = 0; j < n; j++) {
-    const za = z0 + j * cell, zb = za + cell;
-    // west edge (i = 0) and east edge (i = n)
-    skirt(x0, zb, (j + 1) * stride, x0, za, j * stride, ci * n, cj * n + j);
-    const xn = x0 + n * cell;
-    skirt(xn, za, j * stride + n, xn, zb, (j + 1) * stride + n, ci * n + n, cj * n + j);
-  }
+  skirt(0, 1);
+  skirt(n * stride, 1);
+  skirt(0, stride);
+  skirt(n, stride);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 4)); // grass colour, baked shade
+  geometry.setAttribute('groundUp', new THREE.BufferAttribute(ups, 1)); // 1 = level, 0 = sheer
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
   return geometry;
+}
+
+// ── Material ──────────────────────────────────────────────────────────────────
+
+const glslColour = (c: THREE.Color) => `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
+
+const GROUND_HEAD = /* glsl */ `
+  varying vec3 vGroundPos;
+  varying float vGroundUp;
+  float groundHash(ivec2 p) {
+    uvec2 q = uvec2(p) * uvec2(1597334673u, 3812015801u);
+    uint h = (q.x ^ q.y) * 1597334673u;
+    return float(h >> 8) / 16777216.0;
+  }
+  float groundNoise(vec2 p) {
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(groundHash(i), groundHash(i + ivec2(1, 0)), f.x),
+      mix(groundHash(i + ivec2(0, 1)), groundHash(i + ivec2(1, 1)), f.x), f.y);
+  }
+`;
+// vColor is the grass patch colour, with the baked shade in its alpha.
+const GROUND_COLOUR = /* glsl */ `
+  // Height is mixed in so the noise does not smear down cliffs.
+  vec2 groundAt = vGroundPos.xz + vGroundPos.y * vec2(0.73, 0.61);
+  float groundRough = 0.65 * groundNoise(groundAt / 2.7) + 0.35 * groundNoise(groundAt / 0.9) - 0.5;
+  float up = vGroundUp + groundRough * 0.14;
+  float groundRock = 1.0 - smoothstep(${(ROCK_MAX_NY - 0.03).toFixed(3)}, ${(ROCK_MAX_NY + 0.03).toFixed(3)}, up);
+  float groundGrass = smoothstep(${(GRASS_MIN_NY - 0.025).toFixed(3)}, ${(GRASS_MIN_NY + 0.025).toFixed(3)}, up);
+  diffuseColor.rgb = mix(mix(${glslColour(DIRT)}, ${glslColour(ROCK)}, groundRock), vColor.rgb, groundGrass);
+  diffuseColor.rgb *= vColor.a * (1.0 + groundRough * 0.22);
+`;
+function groundMaterial(): THREE.MeshLambertMaterial {
+  const material = litByOrbs(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
+  const addOrbs = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    addOrbs.call(material, shader, renderer);
+    // Chunks are built in world coordinates and never moved.
+    shader.vertexShader = `attribute float groundUp;\nvarying vec3 vGroundPos;\nvarying float vGroundUp;\n${shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvGroundPos = position;\nvGroundUp = groundUp;',
+    )}`;
+    shader.fragmentShader = GROUND_HEAD + shader.fragmentShader.replace('#include <color_fragment>', GROUND_COLOUR);
+  };
+  material.customProgramCacheKey = () => 'ground';
+  return material;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -403,10 +442,7 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
   const treeShade = useMemo(() => (trees?.length ? indexTrees(trees) : null), [trees]);
   const shadeRef = useRef(treeShade);
 
-  const material = useMemo(
-    () => litByOrbs(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide })),
-    [],
-  );
+  const material = useMemo(groundMaterial, []);
 
   const focus = (): { x: number; z: number } => {
     const c = playerCenterRef.current;
@@ -441,19 +477,19 @@ export const TerrainMesh: React.FC<TerrainMeshProps> = ({ playerCenterRef, quali
     const key = `${ci},${cj}`;
     const old = chunks.current.get(key);
     if (isCurrent(old, level)) return;
-    const geometry = buildChunkGeometry(ci, cj, levels[level].cell, shadeRef.current);
+    const geometry = buildChunkGeometry(ci, cj, levels[level].cell, shadeRef.current, levels[0].cell);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;
     mesh.userData.kind = 'terrain';
     group.add(mesh);
     const count = geometry.attributes.position.count;
     stats.current.vertices += count;
-    stats.current.triangles += count / 3;
+    stats.current.triangles += geometry.index!.count / 3;
     if (old) {
       group.remove(old.mesh);
       const oldCount = old.mesh.geometry.attributes.position.count;
       stats.current.vertices -= oldCount;
-      stats.current.triangles -= oldCount / 3;
+      stats.current.triangles -= old.mesh.geometry.index!.count / 3;
       old.mesh.geometry.dispose();
     }
     chunks.current.set(key, { mesh, level, trees: shadeRef.current });

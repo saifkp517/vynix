@@ -3,6 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { Color, InstancedMesh, Object3D, Vector3 } from "three";
 
 import { PLAYER_RADIUS } from "@/types/types";
+import { effectDelta } from "@/lib/hitStop";
 
 const PARTICLE_COUNT = 48;
 const GRAVITY = -9;
@@ -50,7 +51,8 @@ export const DeathExplosion = ({ radius = 1 }: { radius?: number }) => {
     });
   }, [radius]);
 
-  useFrame((_, delta) => {
+  useFrame((_, frameDelta) => {
+    const delta = effectDelta(frameDelta);
     const mesh = meshRef.current;
     if (!mesh) return;
 

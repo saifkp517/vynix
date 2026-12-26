@@ -14,7 +14,8 @@
  */
 
 import { countDeath, countKill } from '@/lib/analytics';
-import { playSound } from '@/lib/sound';
+import { playBlock, playHit, playPickup } from '@/lib/combatSound';
+import { startHitStop } from '@/lib/hitStop';
 import { useManaStore, resetOrbLevels, setOrbLevel } from '@/lib/mana';
 import type { OrbLevel } from '../../shared/mana';
 import { useStatusStore } from '@/lib/status';
@@ -437,9 +438,11 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
       remoteAbilityEvent.emit('shieldChanged', { id, up });
     };
 
-    // hitBlocked — a blast landed on our raised shield; flash the arc.
+    // hitBlocked — a blast landed on our raised shield; flash the arc and
+    // dampen the blast.
     const handleHitBlocked = () => {
       useGameInfoStore.getState().bumpBlockSeq();
+      playBlock();
     };
 
     // shieldHit — a blast stopped by someone's shield: flash that shield, and
@@ -452,8 +455,12 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // youHit — server-authoritative hit marker for a fireball blast we fired:
     // one per player damaged, with the damage done and whether it killed them
     // (a kill gets the bigger red marker). crosshairRef is page.tsx's.
-    const handleYouHit = (payload?: { damage?: number; killed?: boolean }) => {
-      crosshairRef?.current?.triggerHit(payload?.damage, payload?.killed === true);
+    const handleYouHit = (payload?: { targetId?: string; damage?: number; killed?: boolean }) => {
+      const killed = payload?.killed === true;
+      crosshairRef?.current?.triggerHit(payload?.damage, killed);
+      if (payload?.targetId === me()) return; // caught in our own blast
+      playHit(killed);
+      if (killed) startHitStop();
     };
 
     // fireballSpawned / fireballExploded — a fireball launched (by anyone,
@@ -461,6 +468,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     // lib/fireballs.ts owns the flight; FireballRenderer draws it.
     const handleFireballSpawned = (payload: FireballSpawnedPayload) => {
       onFireballSpawned(payload, me(), pingRef.current / 2);
+      if (payload.casterId !== me()) remoteAbilityEvent.emit('cast', { id: payload.casterId });
     };
     const handleFireballExploded = (payload: FireballExplodedPayload) => {
       onFireballExploded(payload);
@@ -498,7 +506,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
     const handlePotionsRemoved = ({ spotIds }: { spotIds: string[] }) => usePotionsStore.getState().removeBoxes(spotIds);
     const handlePotionTaken = ({ spotId, playerId, type }: { spotId: string; playerId: string; type: PotionType }) => {
       pullBox(spotId, playerId);
-      if (playerId === me()) playSound('cast', { volume: 0.5, rate: type === 'heal' ? 1.6 : 1.3 });
+      if (playerId === me()) playPickup(type);
     };
     const handlePlayerEffect = ({ id, effect, durationMs }: { id: string; effect: EffectName; durationMs: number }) =>
       usePotionsStore.getState().setEffect(id, effect, durationMs);
@@ -754,7 +762,7 @@ export function useArenaSocket(options: UseArenaSocketOptions): UseArenaSocket {
  *                     |   blocked? }  (blocked = drawn blue)            |   (flash, sparks, shake, sound)
  * stomped             | { id, point, radius, power }                    | useArenaSocket → lib/stomps → StompRenderer
  * knockback           | { impulse: {x, y, z} }                          | useArenaSocket → lib/fireballs → TPP velocity
- * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash)
+ * hitBlocked          | { rayOrigin }                                   | useArenaSocket → gameInfoStore.blockSeq (shield flash) + playBlock
  * shieldHit           | { id, by }                                      | useArenaSocket → Opponent shield flash, blocked marker
  * playerHitReaction   | { id, ... }                                     | useArenaSocket → remoteHitEvent
  * playerWalking       | { id }                                          | useArenaSocket → walkAudioRefs

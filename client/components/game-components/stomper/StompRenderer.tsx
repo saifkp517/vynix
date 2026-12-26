@@ -18,8 +18,10 @@ import {
   Vector3,
 } from 'three';
 
-import { addCameraShake, volumeAt } from '@/lib/fireballs';
-import { playSound } from '@/lib/sound';
+import { addCameraShake, hearingDistance } from '@/lib/fireballs';
+import { addCameraKick } from '@/lib/cameraKick';
+import { playSlam } from '@/lib/combatSound';
+import { effectDelta } from '@/lib/hitStop';
 import { resetStomps, takeStomp, type StompedPayload } from '@/lib/stomps';
 import { terrainHeight } from '../../../../shared/terrain';
 
@@ -36,6 +38,7 @@ const CLOD_LIFE_S = 0.8;
 const CLOD_GRAVITY = 30;
 /** Shake for someone right there; none past SHAKE_REACH times the stomp's reach. */
 const SHAKE = 0.7;
+const KICK = 0.45;
 const SHAKE_REACH = 2;
 
 const WAVE_COLOR = '#ffc46b';
@@ -134,7 +137,7 @@ export const StompRenderer: React.FC<{ rate?: () => number }> = ({ rate }) => {
   }, [scene, pool]);
 
   useFrame((state, rawDelta) => {
-    const dt = Math.min(rawDelta, 0.1) * (rate ? rate() : 1);
+    const dt = effectDelta(Math.min(rawDelta, 0.1) * (rate ? rate() : 1));
     const cam = state.camera.position;
 
     const start = ({ point, radius, power }: StompedPayload) => {
@@ -158,9 +161,11 @@ export const StompRenderer: React.FC<{ rate?: () => number }> = ({ rate }) => {
       }
 
       const closeness = 1 - Math.hypot(point.x - cam.x, point.y - cam.y, point.z - cam.z) / (radius * SHAKE_REACH);
-      if (closeness > 0) addCameraShake(SHAKE * closeness * power);
-      const volume = volumeAt(point.x, point.y, point.z);
-      if (volume > 0.02) playSound('explosion', { volume, rate: 0.6 }); // slowed down: a deep thud
+      if (closeness > 0) {
+        addCameraShake(SHAKE * closeness * power);
+        addCameraKick(point, cam, KICK * closeness * power);
+      }
+      playSlam(hearingDistance(point.x, point.y, point.z), power);
     };
     for (let s = takeStomp(); s; s = takeStomp()) start(s);
 

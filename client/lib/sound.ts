@@ -1,10 +1,8 @@
 import { Howl } from 'howler';
+import { stopCombatSounds } from './combatSound';
 
 export const SOUND_PATHS = {
-  // Placeholders until dedicated fireball sounds exist: the old gunshot, played
-  // low and slow, stands in for the cast, and the explosion clip is reused.
-  cast: '/sounds/gunshot.mp3',
-  explosion: '/sounds/explosion.mp3',
+  // Blasts, slams, casts, hit ticks and the potion chime are in lib/combatSound.ts.
   walk: '/sounds/walk.mp3',
   hitWood: '/sounds/hitwood.mp3',
   ambience: '/sounds/night.mp3', // loops for the whole match
@@ -42,4 +40,5 @@ export function getLoopingSound(name: SoundName): Howl {
 // that no longer owns it (e.g. after routing away from the game).
 export function stopAllSounds() {
   cache.forEach((howl) => howl.stop());
+  stopCombatSounds();
 }

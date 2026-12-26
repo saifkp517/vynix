@@ -17,7 +17,7 @@ import { castFireball } from './castFireball';
 import { canAfford, myOrbLevel, signalNoMana, spendMana } from '@/lib/mana';
 import { levelOf } from '@/lib/levels';
 import { isSlamReady, queueStomp, startSlamCooldown } from '@/lib/stomps';
-import { PlayerBall, rollBall } from './PlayerBall';
+import { CAST_STRETCH, HIT_SQUASH, landingSquash, MIN_LANDING_SPEED, PlayerBall, rollBall, squashBall } from './PlayerBall';
 import { WizardOrb } from './WizardOrb';
 import {
     castCooldownRemaining,
@@ -26,6 +26,7 @@ import {
     setLocalPlayerPosition,
     takeKnockback,
 } from '@/lib/fireballs';
+import { sampleCameraKick } from '@/lib/cameraKick';
 import { FIREBALL_MANA_COST } from '../../../../shared/mana';
 import { STOMP_LEVEL_RADIUS, STOMP_MANA_COST, STOMP_RADIUS } from '../../../../shared/stomp';
 import { distancePower } from '../../../../shared/distancePower';
@@ -141,6 +142,8 @@ const Player: React.FC<PlayerProps> = ({
     const knockImpulse = useRef({ x: 0, y: 0, z: 0 });
     const lastShake = useRef(new Vector3());
     const shakeOffset = useRef({ x: 0, y: 0, z: 0 });
+    const lastKick = useRef(new Vector3());
+    const lastHitSeq = useRef(useGameInfoStore.getState().hitSeq);
     const frameStartPos = useRef(new Vector3());
     const lastCameraPivot = useRef<Vector3 | null>(null);
     // True while the player is resting on top of an obstacle (a tree canopy, a
@@ -276,6 +279,10 @@ const Player: React.FC<PlayerProps> = ({
     useFrame((_, frameDelta) => {
         const delta = frameDelta; // movement below runs in smaller steps
 
+        // Last frame's kick was only for show: aim and movement never see it.
+        camera.position.sub(lastKick.current);
+        lastKick.current.set(0, 0, 0);
+
         setInputDead(playerDeadRef.current);
 
         const teleport = takeTeleport();
@@ -318,6 +325,12 @@ const Player: React.FC<PlayerProps> = ({
             knockbackUntil.current = performance.now() / 1000 + KNOCKBACK_CONTROL_S;
         }
         frameStartPos.current.copy(playerPosition.current);
+        const fallSpeed = -playerVelocity.current.y;
+        const { hitSeq } = useGameInfoStore.getState();
+        if (hitSeq !== lastHitSeq.current) {
+            lastHitSeq.current = hitSeq;
+            squashBall(ballRef.current, HIT_SQUASH);
+        }
 
         // Look: input is already in radians (writers apply their sensitivity).
         const look = consumeLook(lookInput.current);
@@ -676,6 +689,10 @@ const Player: React.FC<PlayerProps> = ({
 
         }
 
+        if (fallSpeed > MIN_LANDING_SPEED && playerVelocity.current.y >= 0) {
+            squashBall(ballRef.current, landingSquash(fallSpeed));
+        }
+
         // Camera follows the position after this frame's movement.
         // playerPosition.current is already eye-level (see the ground-snap
         // above: it's clamped to groundY + playerHeight), so the camera pivot
@@ -833,6 +850,7 @@ const Player: React.FC<PlayerProps> = ({
                 signalNoMana();
             } else if (isFiring() && isCastReady() && !busy) {
                 castFireball(camera, obstacles, orbWorld.current, userId);
+                squashBall(ballRef.current, CAST_STRETCH);
                 castThisHold.current = true;
             } else if (!canAfford(FIREBALL_MANA_COST) && (firePressed || (isFiring() && castThisHold.current && isCooldownOver()))) {
                 // Out of mana: once per click, and once when it runs out while holding.
@@ -881,6 +899,14 @@ const Player: React.FC<PlayerProps> = ({
             spendMana(STOMP_MANA_COST);
             emitStomp();
         }
+
+        // The push from a blast, now that everything that aims from the camera is
+        // done. It moves the picture, not the view direction, and never underground.
+        sampleCameraKick(lastKick.current, delta);
+        const eye = camera.position;
+        const floor = getGroundHeight(eye.x + lastKick.current.x, eye.z + lastKick.current.z) + 0.3;
+        if (eye.y + lastKick.current.y < floor) lastKick.current.set(0, 0, 0);
+        eye.add(lastKick.current);
 
         //walk sound logic
         const START_WALK_THRESHOLD = 0.01;

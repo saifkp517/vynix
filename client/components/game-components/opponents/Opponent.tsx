@@ -1,5 +1,5 @@
 import { orbLevelFor } from '@/lib/mana';
-import { flashBall, PlayerBall, rollBall } from '../player/PlayerBall';
+import { CAST_STRETCH, flashBall, HIT_SQUASH, landingSquash, MIN_LANDING_SPEED, PlayerBall, rollBall, squashBall } from '../player/PlayerBall';
 import { levelOf } from '@/lib/levels';
 import { WizardOrb } from '../player/WizardOrb';
 import { RefObject, useEffect, useRef, useState } from "react";
@@ -73,6 +73,8 @@ export const Opponent = ({
   const currentPosition = useRef<Vector3>(new Vector3());
   const currentVelocity = useRef<Vector3>(new Vector3());
   const initializedRef = useRef(false);
+  /** How fast they were falling when last heard from. */
+  const fallSpeed = useRef(0);
   const soundRef = useRef<PositionalAudio | null>(null);
 
   const [visible, setVisible] = useState(true);
@@ -99,9 +101,15 @@ export const Opponent = ({
       if (payload.id === userId) setBlockSeq((n) => n + 1);
     };
 
+    const handleCast = (payload: { id: string }) => {
+      if (payload.id === userId) squashBall(sphereRef.current, CAST_STRETCH);
+    };
+
+    abilityEvent.on('cast', handleCast);
     abilityEvent.on('shieldChanged', handleShieldChanged);
     abilityEvent.on('shieldHit', handleShieldHit);
     return () => {
+      abilityEvent.off('cast', handleCast);
       abilityEvent.off('shieldHit', handleShieldHit);
       abilityEvent.off('shieldChanged', handleShieldChanged);
     };
@@ -160,6 +168,7 @@ export const Opponent = ({
       if (hitFlashTimeoutRef.current) clearTimeout(hitFlashTimeoutRef.current);
 
       flashBall(sphereRef.current, true);
+      squashBall(sphereRef.current, HIT_SQUASH);
 
       hitFlashTimeoutRef.current = setTimeout(() => {
         flashBall(sphereRef.current, false);
@@ -242,6 +251,10 @@ export const Opponent = ({
         aimTargets.set(userId, { position: currentPosition.current, velocity: currentVelocity.current });
       }
     }
+
+    const falling = snap ? -snap.velocity.y : 0;
+    if (fallSpeed.current > MIN_LANDING_SPEED && falling < 3) squashBall(sphereRef.current, landingSquash(fallSpeed.current));
+    fallSpeed.current = falling;
 
     if (localPlayerPos) {
       const distance = localPlayerPos.distanceTo(currentPosition.current);

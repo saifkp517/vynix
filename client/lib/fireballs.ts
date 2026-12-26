@@ -20,7 +20,8 @@ import {
   type Vec3Like,
 } from '../../shared/fireball';
 import { terrainRayDistance } from '../../shared/terrain';
-import { playSound } from '@/lib/sound';
+import { playCast } from '@/lib/combatSound';
+import { resetCameraKick } from '@/lib/cameraKick';
 import { FIREBALL_MANA_COST } from '../../shared/mana';
 import { canAfford, manaShortfall } from '@/lib/mana';
 
@@ -94,13 +95,9 @@ export function setLocalPlayerPosition(x: number, y: number, z: number) {
   localPos.x = x; localPos.y = y; localPos.z = z;
 }
 
-/** Volume (0..1) of a sound at (x, y, z) heard from the local player: full inside 15 units, silent past 120. */
-export function volumeAt(x: number, y: number, z: number, max = 1): number {
-  const d = Math.hypot(x - localPos.x, y - localPos.y, z - localPos.z);
-  if (d <= 15) return max;
-  if (d >= 120) return 0;
-  return max * (1 - (d - 15) / 105);
-}
+/** How far a sound at (x, y, z) is from the local player's ears. */
+export const hearingDistance = (x: number, y: number, z: number): number =>
+  Math.hypot(x - localPos.x, y - localPos.y, z - localPos.z);
 
 // ── Cooldown (the slam has its own: lib/stomps.ts) ─────────────────────────────────────────────────────────────────
 
@@ -140,7 +137,7 @@ export function spawnLocalFireball(clientId: string, casterId: string, origin: V
   f.clientId = clientId;
   f.casterId = casterId;
   f.mine = true;
-  playSound('cast', { volume: 0.5, rate: 0.7 });
+  playCast();
 }
 
 export interface FireballSpawnedPayload {
@@ -180,10 +177,7 @@ export function onFireballSpawned(p: FireballSpawnedPayload, myId: string, oneWa
   f.clientId = '';
   f.casterId = p.casterId;
   f.mine = p.casterId === myId;
-  if (!f.mine) {
-    const v = volumeAt(f.x, f.y, f.z, 0.5);
-    if (v > 0.02) playSound('cast', { volume: v, rate: 0.7 });
-  }
+  if (!f.mine) playCast(hearingDistance(f.x, f.y, f.z));
 }
 
 export interface PendingExplosion {
@@ -244,6 +238,7 @@ export function resetFireballs() {
   for (const f of fireballs) f.active = false;
   pendingCount = 0;
   castReadyAt = 0;
+  resetCameraKick();
 }
 
 // ── Per-frame update ─────────────────────────────────────────────────────────

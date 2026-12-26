@@ -1,5 +1,5 @@
 // Terrain, forest, sky and lights; no socket import.
-// The ground itself is the faceted low-poly chunk mesh in TerrainMesh.tsx,
+// The ground itself is the low-poly chunk mesh in TerrainMesh.tsx,
 // built from the height function shared with the server (shared/terrain.ts).
 import { useFrame, useThree } from "@react-three/fiber";
 import React, { Suspense, createContext, useContext, memo } from "react";
@@ -341,7 +341,7 @@ const GroundBase: React.FC<GroundProps> = ({
 
       <EnhancedMountains addObstacleRef={addObstacleRef} />
 
-      {/* Terrain: faceted low-poly chunks around the player */}
+      {/* Terrain: low-poly chunks around the player */}
       <TerrainMesh
         playerCenterRef={playerCenterRef}
         quality={terrainQuality}
