@@ -29,6 +29,25 @@ describe('lives and visits', () => {
   }
   const by = (p: { playerId: string; username: string; life: number }) => ({ id: p.playerId, username: p.username, life: p.life });
 
+  it('an account is rated by its lives, when it joins and as each ends; a guest never is', async () => {
+    const { pa, pb } = await two();
+    const { token } = await w.accounts.signup('Veteran', 'test-password');
+    const c = await w.enter(token);
+    const pc = w.playerOf(c.playerId)!;
+    expect(pc.level).toBe(0);
+    pc.lifeKills = 10; // over the 5 lives a new account counts for: 2 each
+    w.kill(by(pa), pc.playerId);
+    expect(pc.level).toBe(1);
+    pa.lifeKills = 80;
+    w.kill(by(pb), pa.playerId);
+    expect(pa.level).toBeUndefined();
+    // Nobody else is told: a newcomer gets everyone's record, without it.
+    const late = await w.enter();
+    const sent = late.last('roomSnapshot').roomPlayers[pc.playerId];
+    expect(sent).toMatchObject({ username: 'Veteran' });
+    expect(sent.level).toBeUndefined();
+  });
+
   it('a death ends the run and keeps the totals', async () => {
     const { a, b, pa, pb, roomId } = await two();
     w.kill(by(pa), pb.playerId);

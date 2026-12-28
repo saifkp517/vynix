@@ -7,6 +7,7 @@ jest.mock('uuid', () => ({ v4: () => 'test-id' }));
 jest.mock('../rooms/rooms.service', () => ({ RoomsService: class {} }));
 jest.mock('../../stats/replays.service', () => ({ ReplaysService: class {} }));
 
+import { DIFFICULTIES } from './bots.difficulty';
 import { BotsService } from './bots.service';
 import { BOT_HEIGHT_SLAM_DROP, BOT_TICK_MS } from './bots.constants';
 import { planLeap, type World } from './bots.air';
@@ -150,6 +151,7 @@ function arena(list: Player[]) {
     players as never, movement, physics, combat, fireballs, terrain as never,
     potions as never, {} as never, mana, stomps,
   ) as any;
+  bots.retune = () => {}; // always at their best here
   const casts = jest.spyOn(fireballs, 'castFireball');
   const track: Vector3[] = [];
 
@@ -162,7 +164,7 @@ function arena(list: Player[]) {
       lastSlamAt: 0, slamCooldownMs: 2000, slam: null, roomId: room, heightKeenness: 0, slamAimError: 0,
       slamHangTicks: 1, slamMiss: { x: 0, z: 0 }, perch: null, nextPerchAt: 0, vy: 0, targetAcquiredAt: 0,
       velocity: new Vector3(), knockback: new Vector3(), fightingBack: false, calmHeading: 0, nextCalmTurnAt: 0,
-      detourDir: null, detourUntil: 0, shieldUntil: 0, shieldMinUntil: 0, nextShieldAt: 0,
+      detourDir: null, detourUntil: 0, strafeSide: 1, difficulty: DIFFICULTIES[3], rolls: { reaction: 0, fire: 0, slam: 0, shield: 0 }, nextStrafeTurnAt: Infinity, shieldUntil: 0, shieldMinUntil: 0, nextShieldAt: 0,
       ...extra,
     });
     if (targetId) bots.botTargets.set(id, targetId);

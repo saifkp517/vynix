@@ -31,7 +31,7 @@ function harness() {
     setPlayerInRoom: (p: Player) => void (store[p.playerId] = p),
     deletePlayer: (_r: string, id: string) => void delete store[id],
   };
-  const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn(), updateTeamScores: jest.fn(), shieldSpawn: jest.fn() };
+  const forget = { forgetPlayer: jest.fn(), forgetCaster: jest.fn(), updateTeamScores: jest.fn(), shieldSpawn: jest.fn(), kingOf: jest.fn((): { id: string } | null => null) };
   const physics = {
     getRespawnPosition: () => new Vector3(),
     getSpawnPosition: () => new Vector3(),
@@ -52,7 +52,7 @@ function harness() {
     (store[id] = { playerId: id, username: id, team, position: new Vector3(), isDead: false } as Player);
   const count = () => countTeams(Object.values(store));
   const wait = () => jest.advanceTimersByTimeAsync(60_000);
-  return { bots, store, server, emit, join, count, wait, tickBot };
+  return { bots, store, server, emit, join, count, wait, tickBot, kingOf: forget.kingOf };
 }
 
 describe('bots in teams', () => {
@@ -135,5 +135,25 @@ describe('bots in teams', () => {
     expect(await seen()).toEqual(['foe']);
     for (const p of Object.values(h.store)) p.team = undefined;
     expect(await seen()).toEqual(['me', 'mate', 'foe']); // itself too: tickBot skips that
+  });
+
+  it('are told who the king is, and a dead bot lets go of its target', async () => {
+    const h = harness();
+    Object.assign(h.join('me'), { lifeKills: 4, level: 3 });
+    h.join('alive').isBot = true;
+    Object.assign(h.join('dead'), { isBot: true, isDead: true });
+    h.kingOf.mockReturnValue({ id: 'me' });
+    (h.bots as any).dismissSurplus = () => {};
+    const targets = (h.bots as any).botTargets as Map<string, string>;
+    targets.set('alive', 'me').set('dead', 'me');
+    await (h.bots as any).tickRoom(room, h.server);
+    expect((h.tickBot.mock.calls as any)[0][6]).toEqual({ id: 'me', hunters: 3 });
+    expect([...targets.keys()]).toEqual(['alive']);
+
+    // Easier bots don't gang up, whatever the streak.
+    h.store.me.level = 0;
+    (h.bots as any).roomLevels.clear();
+    await (h.bots as any).tickRoom(room, h.server);
+    expect((h.tickBot.mock.calls as any).at(-1)[6]).toEqual({ id: 'me', hunters: 1 });
   });
 });

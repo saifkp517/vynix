@@ -15,6 +15,8 @@ jest.mock('uuid', () => ({ v4: () => 'test-id' }));
 jest.mock('../terrain/terrain.service', () => stub('TerrainService'));
 jest.mock('../rooms/rooms.service', () => stub('RoomsService'));
 
+import { kingHunters } from './bots.constants';
+import { DIFFICULTIES } from './bots.difficulty';
 import { BotsService } from './bots.service';
 import { type Player, PLAYER_HEIGHT } from '../players/players.types';
 
@@ -59,6 +61,7 @@ function harness(mana: number) {
     shieldUntil: 0,
     shieldMinUntil: 0,
     nextShieldAt: 0,
+    difficulty: DIFFICULTIES[3],
   };
   return { svc: svc as any, combat, state, physics };
 }
@@ -182,6 +185,10 @@ function world(entities: Player[]) {
     nextCalmTurnAt: 0,
     detourDir: null,
     detourUntil: 0,
+    strafeSide: 1,
+    difficulty: DIFFICULTIES[3],
+    rolls: { reaction: 0, fire: 0, slam: 0, shield: 0 },
+    nextStrafeTurnAt: Infinity,
     shieldUntil: 0,
     shieldMinUntil: 0,
     nextShieldAt: 0,
@@ -190,9 +197,9 @@ function world(entities: Player[]) {
   const states = new Map<string, any>();
   svc.botStates = states;
 
-  const tick = async (id: string) => {
+  const tick = async (id: string, king: { id: string; hunters: number } | null = null) => {
     const entries = [...all.entries()] as [string, Player][];
-    await svc.tickBot(room, id, all.get(id)!, entries, new Vector3(), server);
+    await svc.tickBot(room, id, all.get(id)!, entries, new Vector3(), server, king);
   };
   const dist = (a: string, b: string) => all.get(a)!.position.distanceTo(all.get(b)!.position);
   return { svc, all, states, baseState, tick, dist, bar, combat, fireballs, movement, stomps };
@@ -226,7 +233,7 @@ describe('bot recovery', () => {
     expect(await step(79)).toEqual(['ROAMING', false]);
   });
 
-  it('does not depend on the vengeance rate: every bot retreats at 50', async () => {
+  it('does not depend on the difficulty: every bot retreats at 50', async () => {
     const w = world([at('bot', 0, 0), at('e', 400, 400)]);
     w.states.set('bot', w.baseState());
     expect(Object.keys(w.states.get('bot'))).not.toContain('lowHealthThreshold');
@@ -237,7 +244,8 @@ describe('bot recovery', () => {
 
   it('with an enemy close: shield up facing it, backing away', async () => {
     const w = world([at('bot', 0, 0, { health: 30 }), at('enemy', 0, 25, {}, new Vector3(0, 0, -1))]);
-    w.states.set('bot', w.baseState());
+    // A bot's real speed: its shield halves it, as it does a player's.
+    w.states.set('bot', w.baseState({ moveSpeed: 6 }));
     const before = w.dist('bot', 'enemy');
     for (let i = 0; i < 4; i++) await w.tick('bot');
     const bot = w.all.get('bot')!;
@@ -369,6 +377,98 @@ describe('bot recovery', () => {
     w.all.get('enemy')!.position.set(0, 2, 200);
     await w.tick('bot');
     expect(w.all.get('bot')!.shieldUp).toBe(false);
+  });
+});
+
+describe('bots in a fight', () => {
+  const duel = (extra: Record<string, unknown> = {}) => {
+    const w = world([at('bot', 0, 0), at('e', 0, 15)]);
+    w.bar.mana = 14; // too little to slam
+    w.states.set('bot', w.baseState({ holdDistance: 20, ...extra }));
+    return w;
+  };
+
+  it('never stand still: they circle the target while shooting at it', async () => {
+    const w = duel({ nextStrafeTurnAt: 0 });
+    const bot = w.all.get('bot')!;
+    for (let i = 0; i < 40; i++) {
+      const was = bot.position.clone();
+      await w.tick('bot');
+      expect(bot.position.distanceTo(was)).toBeGreaterThan(1.9); // 4, or 2 behind its shield
+      expect(w.dist('bot', 'e')).toBeLessThan(30);
+    }
+    expect(w.fireballs.castFireball).toHaveBeenCalled();
+  });
+
+  it('turn round at a ledge instead of strafing off it', async () => {
+    const w = duel();
+    // Strafing with side 1 goes toward +x here; the ground ends at x = 2.
+    w.svc.terrainService.getHeight = (x: number) => (x > 2 ? -30 : 0);
+    await w.tick('bot');
+    expect(w.all.get('bot')!.position.x).toBeCloseTo(-4, 5);
+  });
+
+  it('move at half speed behind a shield, as players do', () => {
+    const w = duel();
+    const bot = { ...w.all.get('bot')!, shieldUp: true };
+    const next = w.svc.moveOnTerrain(bot, w.states.get('bot'), new Vector3(1, 0, 0), 6, 0);
+    expect(next.x).toBeCloseTo(3, 5);
+  });
+});
+
+describe('bots at rookie level', () => {
+  it('stand still, never slam or shield, and shoot at where the target is', async () => {
+    const w = world([at('bot', 0, 0), at('e', 0, 12, {}, new Vector3(0, 0, -1))]);
+    w.svc.physicsService.getVelocityEstimate = () => new Vector3(24, 0, 0);
+    w.states.set('bot', w.baseState({ ...w.svc.skillAt(DIFFICULTIES[0], { reaction: 0, fire: 0, slam: 0, shield: 0 }), aimErrorMaxRad: 0, reactionDelayMs: 0 }));
+    for (let i = 0; i < 20; i++) await w.tick('bot');
+    expect(w.states.get('bot').slam).toBeNull();
+    expect(w.combat.setShield).not.toHaveBeenCalled();
+    expect(w.all.get('bot')!.position.x).toBeCloseTo(0, 5);
+    expect(w.fireballs.castFireball).toHaveBeenCalledTimes(1); // the next is seconds away
+    expect((w.fireballs.castFireball.mock.calls as any)[0][1].direction.x).toBeCloseTo(0, 5);
+  });
+});
+
+describe('hunting the king', () => {
+  const setup = () => {
+    const ids = ['b1', 'b2', 'b3', 'b4'];
+    const w = world([at('king', 0, 80), at('near', 0, 20), ...ids.map((id, i) => at(id, i * 3, 0))]);
+    for (const id of ids) w.states.set(id, w.baseState({ engagementRadius: 30 }));
+    const hunt = async (king: { id: string; hunters: number } | null) => {
+      for (const id of ids) await w.tick(id, king);
+      return ids.filter((id) => w.svc.botTargets.get(id) === 'king');
+    };
+    return { ...w, hunt };
+  };
+
+  it('takes more bots the longer his streak', () => {
+    expect([0, 1, 2, 3, 4, 80].map(kingHunters)).toEqual([1, 1, 2, 2, 3, 3]);
+  });
+
+  it('on a streak he comes before nearer targets, up to his number of hunters', async () => {
+    expect(await setup().hunt({ id: 'king', hunters: 3 })).toEqual(['b1', 'b2', 'b3']);
+    expect(await setup().hunt({ id: 'king', hunters: 2 })).toEqual(['b1', 'b2']);
+  });
+
+  it('without one he is like anyone else', async () => {
+    expect(await setup().hunt({ id: 'king', hunters: 1 })).toEqual([]);
+    expect(await setup().hunt(null)).toEqual([]);
+  });
+
+  it('idle bots go looking for him when he is out of sight', async () => {
+    const w = world([at('bot', 0, 0), at('king', 300, 0)]);
+    w.states.set('bot', w.baseState());
+    await w.tick('bot', { id: 'king', hunters: 2 });
+    expect(w.all.get('bot')!.position.x).toBeCloseTo(4, 5);
+  });
+
+  it('a bot that is king does not hunt itself', async () => {
+    const w = world([at('bot', 50, 0), at('e', 300, 300)]);
+    w.states.set('bot', w.baseState());
+    await w.tick('bot', { id: 'bot', hunters: 3 });
+    expect(w.svc.botTargets.get('bot')).toBeUndefined();
+    expect(w.all.get('bot')!.position.x).toBeLessThan(50); // to the middle of the crowd
   });
 });
 

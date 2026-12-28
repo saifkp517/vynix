@@ -1,3 +1,5 @@
+import { levelForStreak } from '../../../../shared/levels';
+
 const botNodeEnv = (globalThis as any).process?.env?.NODE_ENV;
 export const BOT_ID_PREFIX =
   botNodeEnv === 'dev' ? 'bot-' : 'Guest_';
@@ -39,42 +41,44 @@ export const BOT_TICK_MS = 250;
 export const BOT_THINK_INTERVAL_MIN_MS = 700;
 export const BOT_THINK_INTERVAL_MAX_MS = 1300;
 
-// Units moved per tick while closing on a target or the player cluster.
-// Randomized per bot at spawn within this range so bots don't all move at
-// identical speed.
-export const BOT_MOVE_SPEED_MIN = 3;
-export const BOT_MOVE_SPEED_MAX = 5;
+// Units moved per tick: 22 to 24 a second, where a player on a keyboard runs at
+// 24 (BOT_AIR_SPEED below). Randomized per bot at spawn within this range so
+// bots don't all move at identical speed.
+export const BOT_MOVE_SPEED_MIN = 5.5;
+export const BOT_MOVE_SPEED_MAX = 6;
+
+// A raised shield slows a bot as it does a player. Must match
+// SHIELD_MOVE_SPEED_MULTIPLIER in client/components/game-components/player/TPP.tsx.
+export const BOT_SHIELD_SPEED_FACTOR = 0.5;
 
 // A bot only starts hunting once a player or bot enters this radius.
 // Randomized per bot so awareness range varies like a real player's.
-// Deliberately NOT scaled by BOT_VENGEANCE_RATE — detection range is what
-// keeps fights reading as 1-on-1 duels instead of a swarm (only whoever's
-// already close notices you; the rest keep roaming, unaware). Vengeance is
-// reserved for how hard a bot fights once engaged (fire rate, aim, flee
-// threshold) — scaling radius by it too used to mean high vengeance also
-// meant every bot in the room noticing you at once and dogpiling.
+// Deliberately NOT part of the difficulty (bots.difficulty.ts) — detection
+// range is what keeps fights reading as 1-on-1 duels instead of a swarm (only
+// whoever's already close notices you; the rest keep roaming, unaware).
 export const BOT_ENGAGEMENT_RADIUS_MIN = 18;
 export const BOT_ENGAGEMENT_RADIUS_MAX = 104;
 
-// While locked on a target, a bot holds position once within this distance
+// While locked on a target, a bot circles it once within this distance
 // instead of closing to melee range — but keeps chasing if the target
 // moves back out past it, so a fleeing target is never let go.
 // The nearer ones end up within BOT_STOMP_RANGE, so they slam too.
 export const BOT_HOLD_DISTANCE_MIN = 6;
 export const BOT_HOLD_DISTANCE_MAX = 18;
 
+// How long a bot strafes one way around its target before it may turn (random
+// in range each time), and the chance that it then does. Irregular on purpose:
+// a steady left-right is as easy to hit as standing still.
+export const BOT_STRAFE_MIN_MS = 500;
+export const BOT_STRAFE_MAX_MS = 1500;
+export const BOT_STRAFE_TURN_CHANCE = 0.7;
+
 // Delay between acquiring a target and firing the first shot at it, so bots
 // don't snap to a perfect headshot the instant someone enters range. Only
-// applies to the first shot of an engagement — once ENGAGED, only
-// BOT_ENGAGED_FIRE_COOLDOWN_* gates subsequent shots.
+// applies to the first shot of an engagement. These are for a bot at its best;
+// easier levels react later, see bots.difficulty.ts.
 export const BOT_REACTION_DELAY_MIN_MS = 200;
 export const BOT_REACTION_DELAY_MAX_MS = 600;
-
-// Bots cast fireballs on the same server cooldown as players
-// (FIREBALL_COOLDOWN_MS, shared/fireball.ts). Each bot adds a random extra
-// delay up to this, fixed at spawn and scaled by BOT_VENGEANCE_RATE (higher =
-// shorter), so a room of bots does not all cast on the same beat.
-export const BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS = 300;
 
 // ── Slams ──
 // Bots slam with a player's own movement: a jump toward the target, the slam
@@ -172,11 +176,10 @@ export const BOT_KNOCKBACK_DECAY = 0.5;
 // velocity a bot leads its fireball by.
 export const BOT_AIM_LEAD_WINDOW_MS = 400;
 
-// Baseline max random cone (radians) applied to a bot's aim direction so
-// fireballs aren't pixel-perfect every time. Scaled per-bot by BOT_VENGEANCE_RATE
-// at spawn (see BotState.aimErrorMaxRad) — higher vengeance narrows the cone
-// (more accurate), lower widens it (more deviation).
-export const BOT_AIM_ERROR_MAX_RAD = 0.05;
+// Max random cone (radians) applied to the aim of a bot at its best, so
+// fireballs aren't pixel-perfect every time. Easier levels widen it, see
+// bots.difficulty.ts.
+export const BOT_AIM_ERROR_MAX_RAD = 0.025;
 
 // Idle (no target) bots steer toward the player cluster centroid plus this
 // per-bot random offset, so they don't all converge on one exact point.
@@ -187,8 +190,16 @@ export const BOT_CLUSTER_CELL_SIZE = 50;
 
 // Hard cap on how many bots can be locked onto the same target at once —
 // keeps every fight a 1-on-1 duel (bot-on-player or bot-on-bot) instead of a
-// pile-on, regardless of how many bots are nearby or how high vengeance is.
+// pile-on, regardless of how many bots are nearby or how hard they fight.
+// The king is the exception, see kingHunters.
 export const BOT_MAX_ENGAGERS_PER_TARGET = 1;
+
+/**
+ * How many bots may go after the king at once, by the kills of their current
+ * life: one like anyone else, two at level 2, three at level 3. So a long
+ * streak gets harder to keep, and a newcomer with a lucky first kill isn't mobbed.
+ */
+export const kingHunters = (lifeKills: number): number => levelForStreak(lifeKills);
 
 // Bots trickle into a room one at a time, waiting a random delay in this
 // range between joins, so it reads as real players joining rather than a
@@ -199,8 +210,8 @@ export const BOT_JOIN_DELAY_MAX_MS = botNodeEnv === 'dev' ? 500 : 8000;
 // ── Low health: recovering ──
 // Bots heal exactly like players do (CombatService.tickRegen: nothing for the
 // first 10 s after a hit, then 10 hp/s, in any state), so recovering only means
-// staying out of trouble while that happens. Nothing here depends on
-// BOT_VENGEANCE_RATE: the 50% line is the same for every bot at every setting.
+// staying out of trouble while that happens. The 50% line is the same for every
+// bot at every difficulty.
 
 // Health (out of 100) at or below which a bot stops fighting and retreats, and
 // above which it is willing to fight. Entering is exactly this line; going
@@ -252,14 +263,3 @@ export const BOT_EDGE_MARGIN = 80;
 // A shield raised for a retreat stays up at least this long, so a bot at the
 // edge of BOT_DANGER_RADIUS can't flick it on and off.
 export const BOT_RETREAT_SHIELD_MIN_MS = 500;
-
-// Single tunable "aggression" dial for the whole bot roster — scales fire
-// cadence and aim accuracy (when to retreat is the fixed BOT_FIGHT_HEALTH).
-// Deliberately does NOT scale engagement radius (see BOT_ENGAGEMENT_RADIUS_*)
-// — that stays constant so raising vengeance makes fights harder, not more
-// crowded. Hardcoded for now; the intent is to eventually set this per-room
-// from the average XP of the real players in it (harder bots vs. strong
-// players) once player XP/profiles exist. >1 = more aggressive/vengeful,
-// <1 = more cautious. 6 is about the top: every bot then casts as often as the
-// cooldown and BOT_TICK_MS allow (each 750 ms), so more only tightens the aim.
-export const BOT_VENGEANCE_RATE = botNodeEnv === 'dev' ? 0 : 2;

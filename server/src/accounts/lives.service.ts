@@ -207,4 +207,25 @@ export class LivesService {
       return 0;
     }
   }
+
+  /**
+   * The kills of each of an account's latest lives in public arenas, newest first.
+   * Lives that they left before killing or being killed say nothing and are left out.
+   */
+  latestKills(accountId: number, limit: number): number[] {
+    try {
+      const rows = (this.db
+        ?.prepare(
+          `SELECT lives.kills FROM visits JOIN lives ON lives.visit_id = visits.id
+           WHERE visits.account_id = ? AND NOT lives.custom
+             AND (lives.how_ended IN ('player', 'bot') OR (lives.how_ended IS NOT NULL AND lives.kills > 0))
+           ORDER BY lives.ended_at DESC LIMIT ?`,
+        )
+        .all(accountId, limit) ?? []) as { kills: number }[];
+      return rows.map((row) => row.kills);
+    } catch (err) {
+      this.logger.error(`Could not read the latest lives: ${String(err)}`);
+      return [];
+    }
+  }
 }

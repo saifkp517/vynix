@@ -56,6 +56,10 @@ import {
   BOT_THINK_INTERVAL_MAX_MS,
   BOT_MOVE_SPEED_MIN,
   BOT_MOVE_SPEED_MAX,
+  BOT_SHIELD_SPEED_FACTOR,
+  BOT_STRAFE_MIN_MS,
+  BOT_STRAFE_MAX_MS,
+  BOT_STRAFE_TURN_CHANCE,
   BOT_ENGAGEMENT_RADIUS_MIN,
   BOT_ENGAGEMENT_RADIUS_MAX,
   BOT_HOLD_DISTANCE_MIN,
@@ -81,13 +85,9 @@ import {
   BOT_PERCH_SETTLE_MIN_MS,
   BOT_PERCH_SETTLE_MAX_MS,
   BOT_MAX_STEP_DOWN,
-  BOT_REACTION_DELAY_MIN_MS,
-  BOT_REACTION_DELAY_MAX_MS,
-  BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS,
   BOT_SLAM_COOLDOWN_EXTRA_MAX_MS,
   BOT_KNOCKBACK_DECAY,
   BOT_AIM_LEAD_WINDOW_MS,
-  BOT_AIM_ERROR_MAX_RAD,
   BOT_ROAM_OFFSET_RADIUS,
   BOT_MAX_ENGAGERS_PER_TARGET,
   BOT_FIGHT_HEALTH,
@@ -101,14 +101,15 @@ import {
   BOT_CALM_TURN_MS,
   BOT_EDGE_MARGIN,
   BOT_RETREAT_SHIELD_MIN_MS,
-  BOT_VENGEANCE_RATE,
   BOT_LEAVE_WAIT_MS,
   BOT_STILL_FIGHTING_MS,
   botsWanted,
+  kingHunters,
   teamBotsWanted,
 } from './bots.constants';
 import { advanceLeap, flyOut, isAirborne, isPathClear, type Leap, type LeapPlan, planLeap, stepAir, type World } from './bots.air';
 import { pickAttack } from './bots.attack';
+import { arenaLevel, type Difficulty, difficultyAt, shiftLevel } from './bots.difficulty';
 import { PERCH_REACHED, pickPerch, walkRoute } from './bots.perch';
 
 // A slam still unfinished after this long is dropped (the server's own limit is 5 s).
@@ -142,8 +143,8 @@ const randomMiss = (max: number) => {
 // hunting on its own before it is healthy.
 type BotFsmState = 'ROAMING' | 'HUNTING' | 'ENGAGED' | 'RECOVERING';
 
-// Per-bot personality/reaction traits, seeded once at spawn (scaled by
-// BOT_VENGEANCE_RATE), plus the mutable bookkeeping needed to keep each bot
+// Per-bot personality/reaction traits, seeded once at spawn (how well it fights
+// follows the arena's difficulty, see retune), plus the mutable bookkeeping needed to keep each bot
 // deciding on its own independent clock instead of in lockstep with every
 // other bot in the room.
 interface BotState {
@@ -154,6 +155,10 @@ interface BotState {
   reactionDelayMs: number;
   fireCooldownMs: number;
   aimErrorMaxRad: number;
+  // The arena's difficulty, which the three above and slamCooldownMs come from.
+  difficulty: Difficulty;
+  // Where this bot is in each range of the difficulty, 0 to 1, so bots differ at every level.
+  rolls: { reaction: number; fire: number; slam: number; shield: number };
   roamOffset: Vector3;
   nextThinkAt: number;
   lastFiredAt: number;
@@ -190,6 +195,9 @@ interface BotState {
   // detourUntil, after which it goes back to heading for its goal.
   detourDir: Vector3 | null;
   detourUntil: number;
+  // Which way it circles its target (1 or -1), and when it may next turn. See strafe.
+  strafeSide: number;
+  nextStrafeTurnAt: number;
   // Shield bookkeeping (the shield itself lives on the Player record): until
   // when to hold the current raise, the earliest it may drop, and when it may
   // next go up.
@@ -216,6 +224,8 @@ export class BotsService implements OnModuleDestroy {
   // Arenas that bots are joining right now (keyed by their tick loop).
   private readonly balancing = new Set<NodeJS.Timeout>();
   private readonly roomModes = new Map<string, RoomMode>();
+  // How well each arena's bots fight right now, 0 to 3 (bots.difficulty.ts).
+  private readonly roomLevels = new Map<string, number>();
   // Arenas with a bot too many that is still fighting, and since when.
   private readonly surplusSince = new Map<string, number>();
   // Per room, so its bots don't leap on the same beat or all search on one tick.
@@ -344,6 +354,7 @@ export class BotsService implements OnModuleDestroy {
     this.roomLastLeapAt.delete(roomId);
     this.roomLastSearchAt.delete(roomId);
     this.roomModes.delete(roomId);
+    this.roomLevels.delete(roomId);
     this.surplusSince.delete(roomId);
   }
 
@@ -396,26 +407,15 @@ export class BotsService implements OnModuleDestroy {
     this.playersService.setPlayerInRoom(bot);
     this.physicsService.updatePlayerCell(roomId, botId, spawnPoint);
 
+    const difficulty = difficultyAt(this.levelOf(roomId));
+    const rolls = { reaction: Math.random(), fire: Math.random(), slam: Math.random(), shield: Math.random() };
     this.botStates.set(botId, {
       fsmState: 'ROAMING',
       moveSpeed: randomBetween(BOT_MOVE_SPEED_MIN, BOT_MOVE_SPEED_MAX),
-      // Not scaled by BOT_VENGEANCE_RATE — see constants file. Detection
-      // range is what keeps fights 1-on-1 regardless of aggression level.
       engagementRadius: randomBetween(BOT_ENGAGEMENT_RADIUS_MIN, BOT_ENGAGEMENT_RADIUS_MAX),
       holdDistance: randomBetween(BOT_HOLD_DISTANCE_MIN, BOT_HOLD_DISTANCE_MAX),
-      reactionDelayMs: randomBetween(BOT_REACTION_DELAY_MIN_MS, BOT_REACTION_DELAY_MAX_MS),
-      // The server enforces each attack's cooldown for everyone; bots add a
-      // per-bot extra so they do not all cast on the same beat.
-      fireCooldownMs:
-        FIREBALL_COOLDOWN_MS + randomBetween(0, BOT_FIREBALL_COOLDOWN_EXTRA_MAX_MS) / BOT_VENGEANCE_RATE,
-      slamCooldownMs: STOMP_COOLDOWN_MS + randomBetween(0, BOT_SLAM_COOLDOWN_EXTRA_MAX_MS),
-      // Higher vengeance = tighter aim cone (more accurate); lower = wider
-      // spread. Clamped so a very low vengeance rate can't make bots
-      // literally unable to hit anything.
-      aimErrorMaxRad: Math.min(
-        BOT_AIM_ERROR_MAX_RAD / BOT_VENGEANCE_RATE,
-        BOT_AIM_ERROR_MAX_RAD * 4,
-      ),
+      ...this.skillAt(difficulty, rolls),
+      rolls,
       roamOffset: new Vector3(
         randomBetween(-BOT_ROAM_OFFSET_RADIUS, BOT_ROAM_OFFSET_RADIUS),
         0,
@@ -440,6 +440,8 @@ export class BotsService implements OnModuleDestroy {
       nextCalmTurnAt: 0,
       detourDir: null,
       detourUntil: 0,
+      strafeSide: Math.random() < 0.5 ? 1 : -1,
+      nextStrafeTurnAt: 0,
       shieldUntil: 0,
       shieldMinUntil: 0,
       nextShieldAt: 0,
@@ -470,6 +472,42 @@ export class BotsService implements OnModuleDestroy {
       slamHangTicks: 1 + Math.floor(Math.random() * BOT_SLAM_HANG_MAX_TICKS),
       slamMiss: randomMiss(slamAimError),
     };
+  }
+
+  /** What a bot with these rolls is like at a difficulty. The server enforces each attack's cooldown for everyone; this comes on top. */
+  private skillAt(
+    difficulty: Difficulty,
+    rolls: BotState['rolls'],
+  ): Pick<BotState, 'difficulty' | 'reactionDelayMs' | 'fireCooldownMs' | 'slamCooldownMs' | 'aimErrorMaxRad'> {
+    const between = (min: number, max: number, roll: number) => min + (max - min) * roll;
+    const slamCooldownMs = STOMP_COOLDOWN_MS + rolls.slam * BOT_SLAM_COOLDOWN_EXTRA_MAX_MS;
+    return {
+      difficulty,
+      reactionDelayMs: between(difficulty.reactionMinMs, difficulty.reactionMaxMs, rolls.reaction),
+      fireCooldownMs: FIREBALL_COOLDOWN_MS + between(difficulty.fireExtraMinMs, difficulty.fireExtraMaxMs, rolls.fire),
+      slamCooldownMs: difficulty.slams > 0 ? slamCooldownMs / difficulty.slams : Infinity,
+      aimErrorMaxRad: difficulty.aimError,
+    };
+  }
+
+  /** The level an arena's bots fight at; its players' own until the first tick. */
+  private levelOf(roomId: string): number {
+    const players = Object.values(this.playersService.getAllPlayersFromRoom(roomId));
+    return this.roomLevels.get(roomId) ?? arenaLevel(players) ?? 0;
+  }
+
+  /** Moves an arena's level a little toward the average of its real players, and its bots with it. */
+  private retune(roomId: string, entities: [string, Player][]): void {
+    const was = this.levelOf(roomId);
+    const target = arenaLevel(entities.map(([, p]) => p)) ?? was;
+    const level = shiftLevel(was, target);
+    if (level === this.roomLevels.get(roomId)) return;
+    this.roomLevels.set(roomId, level);
+    const difficulty = difficultyAt(level);
+    for (const [id] of entities) {
+      const state = this.botStates.get(id);
+      if (state) Object.assign(state, this.skillAt(difficulty, state.rolls));
+    }
   }
 
   private startTicking(roomId: string, server: Server): void {
@@ -505,8 +543,15 @@ export class BotsService implements OnModuleDestroy {
       return;
     }
 
-    // Whatever a bot was doing in the air ended with it.
-    for (const [id, p] of entities) if (p.isDead) this.dropFlight(id);
+    this.retune(roomId, entities);
+
+    // Whatever a bot was doing in the air ended with it, and so did its fight:
+    // a dead bot's lock would keep the others off its target until it is back.
+    for (const [id, p] of entities) {
+      if (!p.isDead) continue;
+      this.dropFlight(id);
+      this.botTargets.delete(id);
+    }
 
     const bots = entities.filter(([, p]) => p.isBot && !p.isDead);
     if (bots.length === 0) return;
@@ -516,11 +561,16 @@ export class BotsService implements OnModuleDestroy {
     // only ever hears about its enemies: without teams, that is everyone.
     const cluster = this.computeClusterCentroid(entities.map(([, p]) => p));
 
+    const maxHunters = difficultyAt(this.levelOf(roomId)).hunters;
+    const kingId = this.combatService.kingOf(roomId)?.id;
+    const kingPlayer = entities.find(([id]) => id === kingId)?.[1];
+    const king = kingId && kingPlayer ? { id: kingId, hunters: Math.min(kingHunters(kingPlayer.lifeKills ?? 0), maxHunters) } : null;
+
     for (const [botId, bot] of bots) {
       if (bot.isDead) continue; // killed by another bot's turn just now
       // Shooting at someone who can't be hurt yet is a waste.
       const enemies = entities.filter(([, p]) => !sameTeam(bot.team, p.team) && !isSpawnShielded(p));
-      this.tickBot(roomId, botId, bot, enemies, cluster, server);
+      this.tickBot(roomId, botId, bot, enemies, cluster, server, king);
     }
   }
 
@@ -549,6 +599,7 @@ export class BotsService implements OnModuleDestroy {
     entities: [string, Player][],
     cluster: Vector3,
     server: Server,
+    king: { id: string; hunters: number } | null = null,
   ): void {
     const state = this.botStates.get(botId);
     if (!state) return; // spawned before this tick's state map was populated
@@ -585,7 +636,11 @@ export class BotsService implements OnModuleDestroy {
     // A recovering bot only takes on someone who has come close (the same
     // distance that makes a retreating bot raise its shield), not anyone in
     // its wider hunting range.
-    const engageRadius = recovering ? BOT_DANGER_RADIUS : state.engagementRadius;
+    // A king several bots may hunt is noticed from as far as any bot can see.
+    const engageRadiusFor = (id: string): number => {
+      if (recovering) return BOT_DANGER_RADIUS;
+      return id === king?.id && king.hunters > 1 ? BOT_ENGAGEMENT_RADIUS_MAX : state.engagementRadius;
+    };
     const isEngageable = (id: string, entity: Player): number | null => {
       if (id === botId || entity.isDead) return null;
 
@@ -593,7 +648,7 @@ export class BotsService implements OnModuleDestroy {
       // A target being climbed for stays one: the cliff itself may hide it
       // from the way up, and a perch can be a little past hunting range.
       const climbingFor = state.perch?.targetId === id;
-      if (distance > engageRadius * (climbingFor ? 1.3 : 1)) return null;
+      if (distance > engageRadiusFor(id) * (climbingFor ? 1.3 : 1)) return null;
       if (climbingFor) return distance;
 
       const aimPoint = entity.position.clone().setY(entity.position.y - PLAYER_HITBOX_Y_OFFSET);
@@ -607,13 +662,17 @@ export class BotsService implements OnModuleDestroy {
 
     // How many other bots are currently locked onto a given target — caps
     // pile-ons so no single entity (bot or real player) ever faces more than
-    // BOT_MAX_ENGAGERS_PER_TARGET bots at once. Type-agnostic: bots and real
-    // players are treated identically for targeting, no species preference.
+    // BOT_MAX_ENGAGERS_PER_TARGET bots at once, the king aside (kingHunters).
+    // Type-agnostic: bots and real players are treated identically for
+    // targeting, no species preference.
     const engagerCounts = new Map<string, number>();
     for (const [otherBotId, targetId] of this.botTargets) {
       if (otherBotId === botId) continue;
       engagerCounts.set(targetId, (engagerCounts.get(targetId) ?? 0) + 1);
     }
+
+    const hasRoom = (id: string): boolean =>
+      (engagerCounts.get(id) ?? 0) < (id === king?.id ? king.hunters : BOT_MAX_ENGAGERS_PER_TARGET);
 
     const entityMap = new Map(entities);
     const lockedId = this.botTargets.get(botId);
@@ -641,12 +700,17 @@ export class BotsService implements OnModuleDestroy {
       state.nextThinkAt = now + randomThinkInterval();
 
       // Nearest engageable entity wins, bot or real player alike — no
-      // species preference. Skip anyone already swarmed by enough other
-      // bots so pile-ons stay capped regardless of target type.
+      // species preference, except that a king on a streak comes before
+      // anyone. Skip anyone already swarmed by enough other bots so pile-ons
+      // stay capped regardless of target type.
       for (const [id, entity] of entities) {
         const distance = isEngageable(id, entity);
         if (distance === null) continue;
-        if ((engagerCounts.get(id) ?? 0) >= BOT_MAX_ENGAGERS_PER_TARGET) continue;
+        if (!hasRoom(id)) continue;
+        if (id === king?.id && king.hunters > 1) {
+          nearestTarget = { id, player: entity, distance };
+          break;
+        }
 
         if (!nearestTarget || distance < nearestTarget.distance) {
           nearestTarget = { id, player: entity, distance };
@@ -712,7 +776,7 @@ export class BotsService implements OnModuleDestroy {
 
     if (nearestTarget) {
       // Locked on someone — chase them if they drift back out past hold
-      // distance, otherwise hold and just shoot. Never gives up until dead,
+      // distance, otherwise circle them while shooting. Never gives up until dead,
       // out of range, or terrain breaks line of sight (handled above).
       const climbing = state.perch || isAirborne(bot.position, this.world);
       if (!recovering) state.fsmState = climbing || nearestTarget.distance > state.holdDistance ? 'HUNTING' : 'ENGAGED';
@@ -721,18 +785,22 @@ export class BotsService implements OnModuleDestroy {
         ({ position: newPosition, velocity } = this.stepClimb(bot, state, now));
         airborne = true;
       } else if (nearestTarget.distance > state.holdDistance && !recovering) {
-        // (A recovering bot holds its ground: it fights what comes at it, it doesn't chase.)
+        // (A recovering bot only strafes: it fights what comes at it, it doesn't chase.)
         const toTarget = nearestTarget.player.position.clone().sub(bot.position);
         toTarget.y = 0;
         if (toTarget.length() > 0.1) {
           const direction = toTarget.normalize();
-          newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed, now);
+          newPosition = this.moveOnTerrain(bot, state, direction, state.moveSpeed * state.difficulty.fightSpeed, now);
           velocity = newPosition.clone().sub(bot.position).setY(0);
         }
+      } else {
+        newPosition = this.strafe(bot, state, nearestTarget.player.position, now);
+        velocity = newPosition.clone().sub(bot.position).setY(0);
       }
     } else {
       state.fsmState = 'ROAMING';
-      // Roam toward the cluster centroid plus this bot's own persistent
+      // Roam toward the king if he is on a streak and can be hunted by one
+      // more, else toward the cluster centroid, plus this bot's own persistent
       // offset, so idle bots spread out instead of stacking on one point.
       // Runs every tick (not gated by think cadence) so idle bots are
       // always visibly drifting instead of freezing between long pauses.
@@ -740,7 +808,10 @@ export class BotsService implements OnModuleDestroy {
       // health: it has no limit.
       const wanted: PotionType[] = ['speed', 'poison', 'invincible', 'heal'];
       const potion = this.potionsService.nearestSpot(roomId, bot.position.x, bot.position.z, wanted, BOT_POTION_SEEK_RADIUS);
-      const roamTarget = potion ? new Vector3(potion.x, bot.position.y, potion.z) : cluster.clone().add(state.roamOffset);
+      const prey = king && king.id !== botId && king.hunters > 1 && hasRoom(king.id) ? entityMap.get(king.id) : undefined;
+      const roamTarget = potion
+        ? new Vector3(potion.x, bot.position.y, potion.z)
+        : (prey?.position ?? cluster).clone().add(state.roamOffset);
       const toRoamTarget = roamTarget.sub(bot.position);
       if (toRoamTarget.length() > 1) {
         const direction = toRoamTarget.normalize();
@@ -1043,16 +1114,17 @@ export class BotsService implements OnModuleDestroy {
     const velocity = this.physicsService.getVelocityEstimate(targetId, BOT_AIM_LEAD_WINDOW_MS) ?? new Vector3();
     velocity.y = 0; // jumps are not predictable from position samples
 
+    const state = this.botStates.get(botId)!;
     const aim = center.clone();
     for (let i = 0; i < 2; i++) {
       // Flight time to the current aim point.
       const flight = from.distanceTo(aim) / FIREBALL_SPEED;
-      aim.copy(center).addScaledVector(velocity, flight);
+      aim.copy(center).addScaledVector(velocity, flight * state.difficulty.aimLead);
     }
 
     const launch = { x: 0, y: 0, z: 0 };
     fireballLaunchDirection(from, aim, launch);
-    const direction = this.applyAimError(new Vector3(launch.x, launch.y, launch.z), this.botStates.get(botId)!.aimErrorMaxRad);
+    const direction = this.applyAimError(new Vector3(launch.x, launch.y, launch.z), state.aimErrorMaxRad);
 
     this.fireballService.castFireball(
       { id: botId, username: bot.username, isBot: true },
@@ -1118,12 +1190,13 @@ export class BotsService implements OnModuleDestroy {
     const closest = this.findClosestEnemy(botId, bot.position, entities);
     const shielding =
       !state.fightingBack &&
+      state.rolls.shield < state.difficulty.shields &&
       !!closest &&
       closest.distance <= (bot.shieldUp ? BOT_FLEE_SAFE_DISTANCE : BOT_DANGER_RADIUS);
 
     const sprint = !!closest && closest.distance < BOT_FLEE_SAFE_DISTANCE;
     const direction = this.retreatDirection(bot.position, botId, entities, state, now);
-    const speed = state.moveSpeed * (sprint ? 1 : BOT_CALM_SPEED_FACTOR);
+    const speed = state.moveSpeed * (sprint ? state.difficulty.fightSpeed : BOT_CALM_SPEED_FACTOR);
 
     let newPosition = this.moveOnTerrain(bot, state, direction, speed, now);
     const velocity = newPosition.clone().sub(bot.position).setY(0);
@@ -1310,7 +1383,7 @@ export class BotsService implements OnModuleDestroy {
     if (!threat || now < state.nextShieldAt) return null;
     const distance = position.distanceTo(threat.position);
     const chance = lowMana ? 1 : distance <= BOT_SHIELD_CLOSE_RADIUS ? chanceClose : BOT_SHIELD_CHANCE_FAR;
-    if (Math.random() >= chance) return null;
+    if (Math.random() >= chance * state.difficulty.shields) return null;
 
     const hold = lowMana
       ? randomBetween(BOT_SHIELD_HOLD_LOW_MANA_MIN_MS, BOT_SHIELD_HOLD_LOW_MANA_MAX_MS)
@@ -1422,8 +1495,7 @@ export class BotsService implements OnModuleDestroy {
     if (state.detourDir && now < state.detourUntil) heading = state.detourDir;
     else state.detourDir = null;
 
-    // Speed potion.
-    speed *= this.potionsService.speedMultiplier(bot.playerId);
+    speed *= this.speedFactor(bot);
     const intended = heading.clone().setY(0).multiplyScalar(speed);
     const result = this.walkOnTerrain(bot.position, intended);
 
@@ -1435,6 +1507,37 @@ export class BotsService implements OnModuleDestroy {
       }
     }
     return result.position;
+  }
+
+  /** What a bot's speed is multiplied by right now: speed potion, raised shield. */
+  private speedFactor(bot: Player): number {
+    return this.potionsService.speedMultiplier(bot.playerId) * (bot.shieldUp ? BOT_SHIELD_SPEED_FACTOR : 1);
+  }
+
+  /**
+   * One tick of circling a target within hold distance, turning at irregular
+   * times. A cliff, or a ledge it would fall off, turns it round at once.
+   */
+  private strafe(bot: Player, state: BotState, target: Vector3, now: number): Vector3 {
+    const away = bot.position.clone().sub(target).setY(0);
+    if (away.lengthSq() < 0.01) away.set(1, 0, 0);
+    away.normalize();
+    if (now >= state.nextStrafeTurnAt) {
+      if (Math.random() < BOT_STRAFE_TURN_CHANCE) state.strafeSide = -state.strafeSide;
+      state.nextStrafeTurnAt = now + randomBetween(BOT_STRAFE_MIN_MS, BOT_STRAFE_MAX_MS);
+    }
+
+    const speed = state.moveSpeed * state.difficulty.fightSpeed * state.difficulty.strafe * this.speedFactor(bot);
+    if (speed < 0.1) return bot.position.clone();
+    const ground = this.terrainService.getHeight(bot.position.x, bot.position.z);
+    for (let tries = 0; tries < 2; tries++) {
+      const step = new Vector3(-away.z, 0, away.x).multiplyScalar(state.strafeSide * speed);
+      const { position, moved } = this.walkOnTerrain(bot.position, step);
+      const drop = ground - this.terrainService.getHeight(position.x, position.z);
+      if (moved >= speed * 0.5 && drop <= BOT_MAX_STEP_DOWN) return position;
+      state.strafeSide = -state.strafeSide;
+    }
+    return bot.position.clone(); // boxed in
   }
 
   /** A heading away from `blocked` along which the bot can actually walk, or null if boxed in. */
@@ -1455,8 +1558,8 @@ export class BotsService implements OnModuleDestroy {
   }
 
   // Perturbs an aim direction by a small random cone so bots don't land
-  // pixel-perfect shots every time. errorMaxRad is per-bot, scaled by
-  // BOT_VENGEANCE_RATE at spawn (see BotState.aimErrorMaxRad).
+  // pixel-perfect shots every time. errorMaxRad comes from
+  // the arena's difficulty (see skillAt).
   private applyAimError(direction: Vector3, errorMaxRad: number): Vector3 {
     const errorX = (Math.random() - 0.5) * 2 * errorMaxRad;
     const errorY = (Math.random() - 0.5) * 2 * errorMaxRad;

@@ -23,6 +23,9 @@ export interface Player {
     // When it began, and the most points of any earlier life of this visit.
     lifeStartedAt?: number;
     bestLife?: number;
+    // How good they are, 0 to 3, from their account's latest lives; missing for guests.
+    // Sets how well the bots fight (bots.difficulty.ts).
+    level?: number;
     cameraDirection: Vector3;
     isBot?: boolean;
     // Only in a room played in teams. Fixed once the match starts.

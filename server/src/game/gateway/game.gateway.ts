@@ -28,6 +28,7 @@ import { FireballService } from '../combat/fireball.service';
 import { StompService } from '../combat/stomp.service';
 import { PhysicsService } from '../physics/physics.service';
 import { BotsService } from '../bots/bots.service';
+import { LEVEL_LIVES, levelForLives } from '../bots/bots.difficulty';
 import { isSpawnShielded, type Player, type PlayerSocket } from '../players/players.types';
 import { LEAVE_COMBAT_WINDOW_MS, VISIT_KEPT_MS } from '../visits/visits.constants';
 import { type Visit, VisitsService } from '../visits/visits.service';
@@ -78,6 +79,7 @@ const publicPlayer = (player: Player) => ({
     ...player,
     // undefined fields aren't sent
     accountId: undefined,
+    level: undefined,
     away: undefined,
     bodyGone: undefined,
     lastFoughtAt: undefined,
@@ -152,8 +154,15 @@ export class GameGateway
         this.combatService.onLifeEnded((roomId, player, by) => {
             this.judgeLife(roomId, player);
             this.saveLives([[roomId, player, by.isBot ? 'bot' : 'player']]);
+            this.rate(player);
         });
         setInterval(() => this.checkpoint(), CHECKPOINT_MS).unref();
+    }
+
+    /** Works out a logged-in player's level from the lives saved so far. Guests and bots have none. */
+    private rate(player: Player): void {
+        if (player.accountId === undefined) return;
+        player.level = levelForLives(this.lives.latestKills(player.accountId, LEVEL_LIVES));
     }
 
     /** What the death screen says about a life beyond this visit. Before it is saved, to compare with those before it. */
@@ -941,13 +950,14 @@ export class GameGateway
                       this.combatService.teamScoresOf(roomId),
                   )
                 : undefined;
-        const { spawnPoint } = this.matchmakingService.enrollPlayer(
+        const { player: enrolled, spawnPoint } = this.matchmakingService.enrollPlayer(
             playerId,
             socket.username,
             roomId,
             socket.accountId,
             team,
         );
+        this.rate(enrolled);
 
         const { visit, resumeToken } = this.visits.start(playerId, roomId, socket);
         this.attach(socket, visit);
