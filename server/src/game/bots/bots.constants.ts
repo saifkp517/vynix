@@ -201,8 +201,8 @@ export const BOT_MAX_ENGAGERS_PER_TARGET = 1;
  */
 export const kingHunters = (lifeKills: number): number => levelForStreak(lifeKills);
 
-// Bots trickle into a room one at a time, waiting a random delay in this
-// range between joins, so it reads as real players joining rather than a
+// A new arena starts with its bots in it. Those missing later join one at a
+// time, waiting a random delay in this range between joins, so it reads as real players joining rather than a
 // room instantly filling up.
 export const BOT_JOIN_DELAY_MIN_MS = botNodeEnv === 'dev' ? 500 : 2000;
 export const BOT_JOIN_DELAY_MAX_MS = botNodeEnv === 'dev' ? 500 : 8000;

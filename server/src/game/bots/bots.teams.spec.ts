@@ -114,9 +114,20 @@ describe('bots in teams', () => {
     const h = harness();
     h.join('me', 'blue');
     h.bots.open(room, 'teams', h.server);
+    for (const id of Object.keys(h.store)) if (id !== 'me') delete h.store[id];
+    void h.bots.balance(room, h.server); // replacements are on their way
     h.bots.stopRoom(room);
     await h.wait();
     expect(Object.keys(h.store)).toEqual(['me']);
+  });
+
+  it('are there from the start, without being announced', () => {
+    const h = harness();
+    h.join('me', 'blue');
+    h.bots.open(room, 'teams', h.server);
+    expect(h.count()).toEqual({ blue: 3, orange: 3 });
+    expect(h.emit).not.toHaveBeenCalledWith('roomNotice', expect.anything());
+    h.bots.onModuleDestroy();
   });
 
   it('only take notice of enemies, or of everyone without teams', async () => {

@@ -247,12 +247,20 @@ export class BotsService implements OnModuleDestroy {
   ) {}
 
   /**
-   * Starts the bots of an arena. They join one at a time on a random delay, so it
-   * reads as real players joining rather than a room instantly filling up.
+   * Starts the bots of an arena. Its first ones are there before the player who
+   * opened it gets in, so it reads as a match already going on; any that are
+   * missing later join one at a time (see balance).
    */
   open(roomId: string, mode: RoomMode, server: Server): void {
     this.roomModes.set(roomId, mode);
     this.startTicking(roomId, server);
+    try {
+      for (let side = this.sideShortOfBots(roomId); side; side = this.sideShortOfBots(roomId)) {
+        this.spawnBot(roomId, server, side === 'ffa' ? undefined : side, false);
+      }
+    } catch (err) {
+      console.error(`[Bots] Could not fill room ${roomId}:`, err);
+    }
     void this.balance(roomId, server);
   }
 
@@ -378,7 +386,8 @@ export class BotsService implements OnModuleDestroy {
     this.stopRoom(roomId);
   }
 
-  private spawnBot(roomId: string, server: Server, team?: Team): void {
+  /** `announce`: tell the room it joined, as for a player. Not for those there from the start. */
+  private spawnBot(roomId: string, server: Server, team?: Team, announce = true): void {
     const botId = `${BOT_ID_PREFIX}${uuidv4()}`;
     let spawnPoint = team
       ? this.physicsService.getRespawnPosition(roomId, botId, team)
@@ -459,7 +468,7 @@ export class BotsService implements OnModuleDestroy {
       isDead: false,
     });
     // Bots come and go like players, to those who play with them.
-    server.to(roomId).emit('roomNotice', { name: bot.username, joined: true });
+    if (announce) server.to(roomId).emit('roomNotice', { name: bot.username, joined: true });
     this.combatService.shieldSpawn(roomId, bot, server);
   }
 

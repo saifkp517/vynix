@@ -128,7 +128,8 @@
   }
 
   body {
-    @apply bg-background text-foreground;
+    /* Dark, so nothing flashes white between pages. */
+    @apply bg-moon-night text-foreground;
   }
 }
 

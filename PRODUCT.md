@@ -39,7 +39,7 @@ FSM as real players) is a supporting differentiator.
 - Two surfaces today: the lobby/loadout menu (`client/app/page.tsx`) and the in-match arena
   (`client/app/forest/[id]/page.tsx`), which renders a React Three Fiber scene with an HUD
   overlay (health, ability cooldown, kill feed, ping, scoreboard).
-- Match lifecycle: land → "Find Match" → lobby fills (real players + trickled-in bots) →
+- Match lifecycle: land → "Find Match" → lobby fills (real players + bots, there from the start) →
   10-minute match → game over. Results are saved for logged-in players only, and not shown anywhere yet.
 - Accounts are optional (username + password, no email, no password reset). Guests play with a callsign
   that defaults to a random `Guest_` name; a logged-in player's callsign is their username.

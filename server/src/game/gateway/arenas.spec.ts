@@ -35,8 +35,7 @@ describe('arenas without an end', () => {
     const one = await w.enter();
     const roomId = roomOf(one);
     expect(one.last('gameStarted')).toEqual({ startTime: expect.any(Number) });
-    await pass(100);
-    expect(botsIn(roomId).length).toBeLessThanOrEqual(1); // they come one at a time
+    expect(botsIn(roomId)).toHaveLength(5); // there before the player is
     await pass(MINUTE);
     expect(botsIn(roomId)).toHaveLength(5);
 

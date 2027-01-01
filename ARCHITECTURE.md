@@ -137,7 +137,7 @@ return included. `GameGateway.endVisit` closes it (`reapIfNoRealPlayersLeft`) af
 - **Seats** (`MAX_PLAYERS`, 20) are for real players. The whole server takes `MAX_SERVER_PLAYERS` (40, or the environment
   variable); beyond that Find Match and rooms answer that it is full.
 - **Bots** (public arenas only): `clamp(15 - real players, 0, 5)`, see `botsWanted`. `BotsService.balance` runs on every
-  join and leave. Missing bots come one at a time. One too many goes when it can be spared: dead first, then not
+  join and leave. A new arena opens with its bots already in it; any missing later come one at a time. One too many goes when it can be spared: dead first, then not
   fighting, lowest score first, after 30 s at the latest (`dismissSurplus`).
 
 ### Teams
@@ -267,7 +267,7 @@ socket.emit('requestMatchmaking', { username, mode })
                                                       └─ none → createRoom, joinSocketToRoom,
                                                            startMatch (regen, potions, mana,
                                                              recording; 'gameStarted' to room),
-                                                           BotsService.open → bots come one at a time
+                                                           BotsService.open → bots are in at once
 
 joinSocketToRoom (per player):
                                           ◄────── MatchmakingService.enrollPlayer

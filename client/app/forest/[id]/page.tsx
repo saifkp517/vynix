@@ -18,7 +18,7 @@ import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import { KillToast } from '@/components/game-components/toast/KillToast';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
-import GameLoading from '@/components/game-components/loading-page/loading-page';
+import GameLoading, { LoadingCover } from '@/components/game-components/loading-page/loading-page';
 import { stopAllSounds } from '@/lib/sound';
 
 const Game: React.FC = () => {
@@ -101,15 +101,11 @@ const Game: React.FC = () => {
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
       {isTouch && <RotateToLandscape />}
-      {!(isGroundLoaded && entered) && (
-        <div className="fixed inset-0 z-50">
-          <GameLoading />
-        </div>
-      )}
+      <LoadingCover show={!(isGroundLoaded && entered)} />
       {reconnecting && entered && <Reconnecting onLeave={handleExit} />}
       <ScorePopups />
       <KillToast subscribe={stage.subscribeKillToasts} />
-      {isReady ? (
+      {isReady && (
         <>
           {process.env.NODE_ENV !== 'production' && <Stats />}
           <GameInfo
@@ -128,8 +124,6 @@ const Game: React.FC = () => {
             captureMouse={!reconnecting} // the Leave button needs the mouse
           />
         </>
-      ) : (
-        <div className="text-white absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">Joining room...</div>
       )}
     </div>
   );
@@ -137,4 +131,4 @@ const Game: React.FC = () => {
 
 // Browser only: audio and canvas setup need `window`, so rendering this on the
 // server (which a refresh does) failed with a 500.
-export default dynamic(() => Promise.resolve(Game), { ssr: false });
+export default dynamic(() => Promise.resolve(Game), { ssr: false, loading: GameLoading });

@@ -14,7 +14,7 @@ import GameInfo from '@/components/game-components/gameInfo/GameInfo';
 import { KillToast } from '@/components/game-components/toast/KillToast';
 import { ScorePopups } from '@/components/game-components/toast/ScorePopups';
 import RotateToLandscape from '@/components/game-components/touch/RotateToLandscape';
-import GameLoading from '@/components/game-components/loading-page/loading-page';
+import GameLoading, { LoadingCover } from '@/components/game-components/loading-page/loading-page';
 import TutorialWorld from '@/components/tutorial/TutorialWorld';
 import { EndScreen, GoalPanel } from '@/components/tutorial/TutorialPanel';
 import { requestGameFullscreen } from '@/lib/fullscreen';
@@ -70,11 +70,7 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
   return (
     <div className="w-full h-screen relative flex justify-center items-center" style={{ overflow: 'hidden' }}>
       {isTouch && <RotateToLandscape />}
-      {!isGroundLoaded && (
-        <div className="fixed inset-0 z-50">
-          <GameLoading />
-        </div>
-      )}
+      <LoadingCover show={!isGroundLoaded} />
       <ScorePopups />
       <KillToast subscribe={stage.subscribeKillToasts} />
       {vegetationPositions && (
@@ -115,4 +111,4 @@ function Tutorial() {
 }
 
 // Browser only, like the match page.
-export default dynamic(() => Promise.resolve(Tutorial), { ssr: false });
+export default dynamic(() => Promise.resolve(Tutorial), { ssr: false, loading: GameLoading });
