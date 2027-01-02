@@ -26,11 +26,15 @@ export interface Snapshot {
   text: string;
   objectives: { key: string; label: string; have: number; need: number }[];
   note: string;
+  /** The lesson wants the trees gone. */
+  treeless: boolean;
 }
 
 export interface RunnerOptions {
   lessons?: Lesson[];
   touch?: boolean;
+  /** The id of the lesson to start with; the first one otherwise. */
+  from?: string | null;
   now?: () => number;
 }
 
@@ -41,6 +45,7 @@ export class TutorialRunner {
   private readonly lessons: Lesson[];
   private readonly touch: boolean;
   private readonly now: () => number;
+  private readonly first: number;
   private readonly unsubscribe: () => void;
   private readonly watchers = new Set<() => void>();
 
@@ -58,6 +63,7 @@ export class TutorialRunner {
   ) {
     this.lessons = options.lessons ?? LESSONS;
     this.touch = options.touch ?? false;
+    this.first = Math.max(0, this.lessons.findIndex((l) => l.id === options.from));
     this.now = options.now ?? Date.now;
     this.context = {
       sim,
@@ -77,7 +83,7 @@ export class TutorialRunner {
     this.unsubscribe = sim.onGame((event) => {
       if (this.phase !== 'playing') return;
       // Dying restarts the lesson, once the player is back up.
-      if (event.type === 'respawned') {
+      if (event.type === 'respawned' && !this.lesson.keepsGoing) {
         this.begin();
         this.note = 'Back on your feet. Go again.';
       } else {
@@ -99,7 +105,7 @@ export class TutorialRunner {
   }
 
   start(): void {
-    if (this.phase === 'idle') this.open(0);
+    if (this.phase === 'idle') this.open(this.first);
   }
 
   /** Moves on without finishing. */
@@ -190,6 +196,7 @@ export class TutorialRunner {
       text: lesson.text(this.touch),
       objectives: lesson.objectives.map((o) => ({ key: o.key, label: o.label, need: o.need, have: this.counts[o.key] ?? 0 })),
       note: this.note,
+      treeless: lesson.treeless ?? false,
     };
   }
 

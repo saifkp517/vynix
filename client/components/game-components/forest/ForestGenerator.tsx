@@ -103,11 +103,12 @@ export const Forest: React.FC<ForestProps> = ({
   const newCenterRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
 
   // Runs on mount and again if the radius changes (e.g. touch detection
-  // resolving after the first render), rebuilding around the last centre.
+  // resolving after the first render) or the trees do (the tutorial's last
+  // lesson has none), rebuilding around the last centre.
   useEffect(() => {
     handleUpdateForest(newCenterRef.current.clone());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radius])
+  }, [radius, vegetationPositions])
 
   //update forest position as player moves
   const lastCheckRef = useRef(performance.now());

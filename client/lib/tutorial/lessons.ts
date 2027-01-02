@@ -27,7 +27,8 @@ import {
   STOMP_MANA_COST,
   STOMP_RADIUS,
 } from '../../../shared/stomp';
-import { CLIFF_YAW, TABLE_LAND_Y, YAW, atCliff, ground, onTableLand, standing, standingAtCliff, type Point } from './layout';
+import { terrainHeight } from '../../../shared/terrain';
+import { CLIFF_YAW, PLAYER_HEIGHT, TABLE_LAND_Y, YAW, atCliff, ground, onTableLand, standing, standingAtCliff, type Point } from './layout';
 import type { DummySpec, GameEvent, TutorialSim } from './sim';
 
 export interface Objective {
@@ -72,6 +73,10 @@ export interface Lesson {
   refillMana?: boolean;
   /** The player can die, and the lesson starts over. */
   lethal?: boolean;
+  /** Dying doesn't start it over: the count stands and the fight goes on. */
+  keepsGoing?: boolean;
+  /** Bare ground: no trees to see, bump into or hide behind. */
+  treeless?: boolean;
   setup?(ctx: LessonContext): void;
   onEvent?(ctx: LessonContext, event: GameEvent): void;
   onTick?(ctx: LessonContext): void;
@@ -104,6 +109,9 @@ const BACK_UP_AFTER_LOW_SLAM_MS = 1500;
 const BACK_UP_AFTER_STROLL_MS = 5000;
 
 const toTheTop = (): Start => ({ position: standingAtCliff(4), yaw: CLIFF_YAW.down });
+
+// ── The trained bot ──
+const RIVAL_KILLS = 3;
 
 // ── Potions: one box at a time, in this order ──
 const POTIONS: { type: PotionType; east: number; south: number; key: string }[] = [
@@ -416,6 +424,38 @@ export const LESSONS: Lesson[] = [
     },
     onEvent: (ctx, e) => {
       if (e.type === 'kill') ctx.reach('win', 1);
+    },
+  },
+  {
+    id: 'rival',
+    title: 'The trained bot',
+    text: () =>
+      'Nobody wrote its moves: this neural net learned to fight by playing thousands of rounds. It hunts you, dodges and shields. Your kills still count when you die.',
+    objectives: [{ key: 'kills', label: 'Beat the bot', need: RIVAL_KILLS }],
+    start: FROM_THE_MIDDLE,
+    lethal: true,
+    keepsGoing: true,
+    treeless: true, // it learned to fight without any
+    refillMana: false,
+    setup: (ctx) => {
+      ctx.data.you = ctx.data.bot = 0;
+      ctx.sim.spawnDummy(dummy('Trained bot', 46, 0, { respawnMs: 3000, script: { kind: 'rival' } }));
+    },
+    onEvent: (ctx, e) => {
+      if (e.type === 'kill') {
+        ctx.data.you++;
+        ctx.add('kills');
+      } else if (e.type === 'died') {
+        ctx.data.bot++;
+      } else if (e.type === 'respawned') {
+        // Away from the bot, and facing it.
+        const bot = ctx.sim.dummies[0]?.position ?? ground(0, 0);
+        const { x, z } = ctx.sim.openSpot(bot);
+        ctx.sim.place({ x, y: terrainHeight(x, z) + PLAYER_HEIGHT, z }, Math.atan2(x - bot.x, z - bot.z));
+      } else {
+        return;
+      }
+      ctx.note(`You ${ctx.data.you}, bot ${ctx.data.bot}`);
     },
   },
 ];

@@ -51,7 +51,10 @@ export function enterTutorial(): TutorialSession {
     username: usePlayerStore.getState().username,
     teleport: requestTeleport,
   });
-  const runner = new TutorialRunner(sim, { touch: window.matchMedia('(pointer: coarse)').matches });
+  const runner = new TutorialRunner(sim, {
+    touch: window.matchMedia('(pointer: coarse)').matches,
+    from: new URLSearchParams(window.location.search).get('lesson'), // /tutorial?lesson=rival
+  });
   const restoreSocket = setArenaSocket(sim);
 
   return {

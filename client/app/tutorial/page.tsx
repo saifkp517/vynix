@@ -2,7 +2,7 @@
 
 // The tutorial: the match's scene and HUD, with lib/tutorial's simulation in
 // place of the game server. Nothing here connects to it or saves anything.
-import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 
@@ -24,7 +24,7 @@ import { enterTutorial, type TutorialSession } from '@/lib/tutorial/session';
 
 function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }) {
   const stage = useArenaStage();
-  const { playerDataRef, playerCenterRef, cameraDirectionRef, crosshairRef, vegetationPositions, isGroundLoaded } = stage;
+  const { playerDataRef, playerCenterRef, cameraDirectionRef, crosshairRef, isGroundLoaded } = stage;
   const arena = useArenaSocket({
     onLocalDeath: stage.resetKillStreak,
     playerDataRef,
@@ -34,7 +34,9 @@ function TutorialGame({ session: { sim, runner } }: { session: TutorialSession }
   const isTouch = useIsTouch();
   const router = useRouter();
   const snapshot = useSyncExternalStore(runner.subscribe, runner.getSnapshot, runner.getSnapshot);
-  const { phase } = snapshot;
+  const { phase, treeless } = snapshot;
+  // What is drawn and what stops a shot or a player come from the same list.
+  const vegetationPositions = useMemo(() => (treeless && stage.vegetationPositions ? [] : stage.vegetationPositions), [treeless, stage.vegetationPositions]);
   // A screen with buttons is up: the mouse is theirs and the game ignores input.
   const ended = phase === 'end';
 

@@ -48,9 +48,10 @@ import {
   stompDamage,
 } from '../../../shared/stomp';
 import { killBonuses, pointsFor, stompStyle, type KillStyle, type ScoreReason } from '../../../shared/scoring';
-import { terrainHeight } from '../../../shared/terrain';
+import { isGentleGround, isInsideMap, terrainHeight } from '../../../shared/terrain';
 import { bodyEntry, firstBlocker, type Cover } from './cover';
 import { PLAYER_HEIGHT, standing, type Point } from './layout';
+import { RIVAL_STEP_S, Rival, type RivalView } from './rival';
 
 /** The local player's id, as the socket's. */
 export const PLAYER_ID = 'you';
@@ -71,6 +72,9 @@ const MOVE_EVERY_MS = 100;
 const RADAR_EVERY_MS = 1000;
 /** The client plays a death this long before dropping the body. */
 const BODY_REMOVE_MS = 2600;
+/** How far from the opponent a fighter comes back. */
+const COME_BACK_NEAR = 45;
+const COME_BACK_FAR = 80;
 const MANA_REFILL_BELOW = STOMP_MANA_COST;
 const MANA_REFILL_AFTER_MS = 2000;
 
@@ -89,7 +93,9 @@ export type DummyScript =
       /** How far from the player's feet it aims. */
       miss: number;
       area: { x0: number; x1: number; z0: number; z1: number };
-    };
+    }
+  /** The trained neural net (rival.ts). Comes back somewhere else each time. */
+  | { kind: 'rival' };
 
 export interface DummySpec {
   name: string;
@@ -112,6 +118,10 @@ export interface Dummy {
   target: { x: number; z: number };
   poison: { until: number; nextTickAt: number } | null;
   velocity: Point;
+  /** Its mind and body, if it is the rival. */
+  rival: Rival | null;
+  /** Kills since it last came back; they level it up like a player. */
+  streak: number;
 }
 
 export interface Box extends PotionBox {
@@ -394,10 +404,12 @@ export class TutorialSim {
       position: { x: spec.x, y: terrainHeight(spec.x, spec.z) + PLAYER_HEIGHT, z: spec.z },
       health: spec.health ?? MAX_HEALTH,
       lastHitAt: 0,
-      nextShotAt: script && script.kind !== 'still' ? now + script.firstMs : Infinity,
+      nextShotAt: script && 'firstMs' in script ? now + script.firstMs : Infinity,
       target: { x: spec.x, z: spec.z },
       poison: null,
       velocity: copy(ZERO),
+      rival: script?.kind === 'rival' ? new Rival(spec.x, spec.z, this.random) : null,
+      streak: 0,
     };
     this.dummies.push(dummy);
     this.send('playerJoined', {
@@ -411,6 +423,21 @@ export class TutorialSim {
     });
     this.send('playerMoved', this.movement(dummy));
     return dummy;
+  }
+
+  /** Open ground a fair distance from `from`, for a fighter to come back on. */
+  openSpot(from: { x: number; z: number }): { x: number; z: number } {
+    const turn = this.random() * Math.PI * 2;
+    const away = COME_BACK_NEAR + this.random() * (COME_BACK_FAR - COME_BACK_NEAR);
+    for (let i = 0; i < 24; i++) {
+      const angle = turn + i * 2.4; // spreads the tries all around
+      const x = from.x + Math.cos(angle) * away;
+      const z = from.z + Math.sin(angle) * away;
+      if (!isInsideMap(x, z) || !isGentleGround(x, z)) continue;
+      if (this.cover.trunks.every((t) => Math.hypot(t.x - x, t.z - z) > t.radius + 3)) return { x, z };
+    }
+    const { x, z } = standing(0, 0);
+    return { x, z };
   }
 
   clearDummies(): void {
@@ -537,7 +564,12 @@ export class TutorialSim {
     this.send('hit', { rayOrigin: center, health: p.health });
     this.send('playerHitReaction', { targetId: PLAYER_ID });
     this.send('playerHealthChanged', { id: PLAYER_ID, health: p.health });
-    if (p.health <= 0) this.die(killer);
+    if (p.health > 0) return;
+    this.die(killer);
+    const level = levelForStreak(killer.streak);
+    if (levelForStreak(++killer.streak) !== level) {
+      this.send('playerLevel', { id: killer.id, level: levelForStreak(killer.streak), username: killer.spec.name });
+    }
   }
 
   private die(killer: Dummy): void {
@@ -650,6 +682,7 @@ export class TutorialSim {
     }
 
     const hits: { id: string; damage: number }[] = [];
+    let blocked = false;
     for (const dummy of [...this.dummies]) {
       const target = bodyCenter(dummy.position);
       const away = distance(center, target);
@@ -661,11 +694,25 @@ export class TutorialSim {
       }
       const base = isDirect ? DIRECT_HIT_DAMAGE : splashDamage(away / radiusScale, EXPLOSION_RADIUS);
       const damage = Math.round(base * damageScale);
+      if (this.rivalBlocks(dummy, center, damage)) {
+        blocked = true;
+        continue;
+      }
+      dummy.rival?.push(center, radiusScale);
       hits.push({ id: dummy.id, damage });
       this.happened.push({ type: 'damage', targetId: dummy.id, damage, direct: isDirect, flight, reach });
       this.damageDummy(dummy, damage, isDirect, isDirect ? 'directHit' : null);
     }
-    this.send('fireballExploded', { id: ball.id, point: center, hits, reach, blocked: false });
+    this.send('fireballExploded', { id: ball.id, point: center, hits, reach, blocked });
+  }
+
+  /** Whether the rival's shield stops a blast of the player's. It earns mana for it, as players do. */
+  private rivalBlocks(dummy: Dummy, center: Point, damage: number): boolean {
+    const rival = dummy.rival;
+    if (!rival?.shieldUp || !shieldBlocks(dummy.position, rival.aim, center)) return false;
+    rival.mana = Math.min(MANA_MAX, rival.mana + shieldBlockGain(damage));
+    this.send('shieldHit', { id: dummy.id, by: PLAYER_ID });
+    return true;
   }
 
   /** A dummy's fireball goes off: the shield, invincibility and the health floor apply. */
@@ -673,18 +720,22 @@ export class TutorialSim {
     const p = this.player;
     const caster = this.dummies.find((d) => d.id === ball.casterId);
     const reach = distancePower(distance(ball.origin, center));
-    const radiusScale = LEVEL_BLAST_RADIUS[1] * reach;
+    const level = levelForStreak(caster?.streak ?? 0);
+    const radiusScale = LEVEL_BLAST_RADIUS[level] * reach;
     const self = bodyCenter(p.position);
     const away = distance(center, self);
     const hits: { id: string; damage: number }[] = [];
     let blocked = false;
+
+    // Its own blast shoves it too.
+    if (caster?.rival && distance(center, bodyCenter(caster.position)) <= EXPLOSION_RADIUS * radiusScale) caster.rival.push(center, radiusScale);
 
     let inBlast = !!caster && !p.isDead && away <= EXPLOSION_RADIUS * radiusScale;
     if (inBlast && !direct && away > 1e-4) {
       inBlast = firstBlocker(this.cover, center, add(ZERO, add(self, center, -1), 1 / away), away) === Infinity;
     }
     if (inBlast && caster) {
-      const damage = Math.round(direct ? DIRECT_HIT_DAMAGE : splashDamage(away / radiusScale, EXPLOSION_RADIUS));
+      const damage = Math.round((direct ? DIRECT_HIT_DAMAGE : splashDamage(away / radiusScale, EXPLOSION_RADIUS)) * LEVEL_DAMAGE[level]);
       if (p.shieldUp && shieldBlocks(p.position, p.facing, center)) {
         blocked = true;
         this.send('hitBlocked', { rayOrigin: center });
@@ -730,6 +781,7 @@ export class TutorialSim {
       const away = distance(center, bodyCenter(dummy.position));
       if (away > radius) continue;
       const damage = Math.round(stompDamage(away / radius, level) * power);
+      if (this.rivalBlocks(dummy, center, damage)) continue;
       hits.push({ id: dummy.id, damage, distance: away, position: copy(dummy.position) });
       this.damageDummy(dummy, damage, false, stompStyle(drop));
     }
@@ -755,7 +807,7 @@ export class TutorialSim {
 
   private killDummy(dummy: Dummy, direct: boolean, style: KillStyle | null): void {
     this.dummies.splice(this.dummies.indexOf(dummy), 1);
-    const bonuses = killBonuses({ king: false, victimLevel: 1, style });
+    const bonuses = killBonuses({ king: false, victimLevel: levelForStreak(dummy.streak), style });
     const points = pointsFor(bonuses);
     this.send('playerDead', {
       killerId: PLAYER_ID,
@@ -775,7 +827,9 @@ export class TutorialSim {
       if (this.bodies.delete(dummy.id)) this.send('playerDisconnected', dummy.id);
     });
     // A new id: the client remembers this one as dead.
-    if (dummy.spec.respawnMs !== undefined) this.after(dummy.spec.respawnMs, () => this.spawnDummy(dummy.spec), true);
+    if (dummy.spec.respawnMs !== undefined) {
+      this.after(dummy.spec.respawnMs, () => this.spawnDummy(dummy.rival ? { ...dummy.spec, ...this.openSpot(this.player.position) } : dummy.spec), true);
+    }
   }
 
   private stepDummies(now: number, dt: number): void {
@@ -783,6 +837,10 @@ export class TutorialSim {
       if (!this.dummies.includes(dummy)) continue;
       this.stepPoison(dummy, now);
       const script = dummy.spec.script;
+      if (dummy.rival) {
+        this.stepRival(dummy, dummy.rival, now, dt);
+        continue;
+      }
 
       // Whole again once left alone: a match's regen for the opponent, quicker for targets.
       const full = dummy.spec.health ?? MAX_HEALTH;
@@ -792,7 +850,7 @@ export class TutorialSim {
         this.send('playerHealthChanged', { id: dummy.id, health: full });
       }
 
-      if (!script || script.kind === 'still') continue;
+      if (!script || !('firstMs' in script)) continue;
       if (script.kind === 'roamer') this.roam(dummy, script, dt);
       if (now >= dummy.nextShotAt && !this.player.isDead) {
         dummy.nextShotAt = now + script.everyMs;
@@ -808,6 +866,38 @@ export class TutorialSim {
         this.launch(dummy.id, origin, add(ZERO, d, FIREBALL_SPEED), null);
       }
     }
+  }
+
+  private stepRival(dummy: Dummy, rival: Rival, now: number, dt: number): void {
+    const p = this.player;
+    const view: RivalView = {
+      enemy: p.isDead ? null : {
+        x: p.position.x, y: p.position.y - PLAYER_HEIGHT, z: p.position.z,
+        vx: p.velocity.x, vy: p.velocity.y, vz: p.velocity.z,
+        shieldUp: p.shieldUp,
+      },
+      balls: this.balls.filter((b) => b.casterId === PLAYER_ID).map((b) => ({ ...this.ballAt(b, b.testedAge), vx: b.v0.x, vy: b.v0.y, vz: b.v0.z })),
+      open: (a, b) => {
+        const away = distance(a, b);
+        return away < 1e-4 || firstBlocker(this.cover, a, add(ZERO, add(b, a, -1), 1 / away), away) === Infinity;
+      },
+      trunks: this.cover.trunks,
+    };
+    const shieldWas = rival.shieldUp;
+    for (rival.owed += dt; rival.owed >= RIVAL_STEP_S; rival.owed -= RIVAL_STEP_S) {
+      const shot = rival.step(view);
+      if (shot) this.launch(dummy.id, shot.origin, shot.velocity, null);
+      const heal = Rival.healing((now - dummy.lastHitAt) / 1000, LEVEL_REGEN[levelForStreak(dummy.streak)]);
+      if (heal && dummy.health < MAX_HEALTH) {
+        dummy.health = Math.min(MAX_HEALTH, dummy.health + heal * RIVAL_STEP_S);
+        if (dummy.health === MAX_HEALTH || Math.floor(dummy.health / 10) !== Math.floor((dummy.health - heal * RIVAL_STEP_S) / 10)) {
+          this.send('playerHealthChanged', { id: dummy.id, health: Math.round(dummy.health) });
+        }
+      }
+    }
+    dummy.position = { x: rival.x, y: rival.y + PLAYER_HEIGHT, z: rival.z };
+    dummy.velocity = { x: rival.vx, y: rival.vy, z: rival.vz };
+    if (rival.shieldUp !== shieldWas) this.send('shieldChanged', { id: dummy.id, up: rival.shieldUp });
   }
 
   private roam(dummy: Dummy, script: DummyScript & { kind: 'roamer' }, dt: number): void {
@@ -848,7 +938,8 @@ export class TutorialSim {
 
   /** A dummy as 'playerMoved' has it: standing or walking, looking at the player. */
   private movement(dummy: Dummy) {
-    const facing = fireballLaunchDirection(dummy.position, this.player.position, copy(ZERO)) as Point;
+    const looking = dummy.rival ? add(dummy.position, dummy.rival.aim) : this.player.position;
+    const facing = fireballLaunchDirection(dummy.position, looking, copy(ZERO)) as Point;
     return {
       id: dummy.id,
       position: copy(dummy.position),

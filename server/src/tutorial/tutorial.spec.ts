@@ -454,6 +454,17 @@ describe('tutorial lessons', () => {
         w.wait(1500);
       }
     },
+    rival: (w, runner) => {
+      w.sim.cover = buildCover([]); // as the page does for a treeless lesson
+      for (let i = 0; i < 60 && runner.getSnapshot().id === 'rival' && runner.getSnapshot().objectives[0].have < 3; i++) {
+        const [foe] = w.sim.dummies;
+        if (foe && !w.sim.player.isDead) {
+          const beside = { x: foe.position.x - 4, z: foe.position.z };
+          w.slam({ ...beside, y: terrainHeight(beside.x, beside.z) + 3 });
+        }
+        w.wait(1500);
+      }
+    },
   };
 
   it('can all be finished by playing them', () => {
@@ -525,6 +536,22 @@ describe('tutorial lessons', () => {
     expect(w.sim.player.isDead).toBe(false);
     expect(w.sim.dummies).toHaveLength(1);
     expect(w.sim.dummies[0].id).not.toBe(first);
+  });
+
+  it('goes on with the trained bot when the player dies, on bare ground', () => {
+    const w = world();
+    const runner = w.run();
+    expect(runner.getSnapshot().treeless).toBe(false);
+    while (runner.getSnapshot().id !== 'rival') runner.skip();
+    expect(runner.getSnapshot().treeless).toBe(true);
+    w.wait(100);
+    const first = w.sim.dummies[0].id;
+    // Stands still until the bot finds and kills them.
+    for (let i = 0; i < 60 && !w.told('playerRespawned').length; i++) w.wait(1000);
+
+    expect(w.told('youDied').length).toBeGreaterThan(0);
+    expect(runner.getSnapshot()).toMatchObject({ phase: 'playing', id: 'rival' });
+    expect(w.sim.dummies[0].id).toBe(first);
   });
 
   it('has something to show for every lesson on touch and on mouse', () => {
